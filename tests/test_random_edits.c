@@ -1,0 +1,2537 @@
+/* Random edits of random documents, held to what no chosen example shows.
+ *
+ * Correctness: after each edit, the session's source is the one this test keeps by itself, and its
+ * publication is the one a new session composes from those bytes. Where both could be wrong alike,
+ * the publication is held to what a reader sees (layout_checks.h).
+ *
+ * Cost (--cost): the same edits made in documents that differ only in how much text stands between
+ * the edited ends, so that whatever an edit costs more in the longer one is the length's. */
+#include "editor_session.h"
+#include "editor_session_internal.h"
+#include "layout_checks.h"
+#include "live_session_internal.h"
+#include "native_publication.h"
+#include "native_scene.h"
+#include "test.h"
+#include "test_live_native.h"
+#include "test_session_families.h"
+
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+enum
+{
+    TEXT_CAP = 1 << 22,
+    INSERT_CAP = 1 << 15,
+    CHANGES = 32,
+    HISTORY = 64,
+    SIZES = 3,
+    SCOPED_DEPTH = 3 /* So many lists, \\blocks and \\quotes inside one another. */
+};
+
+/* A document as this test holds it. */
+typedef struct text
+{
+    char *bytes;
+    size_t length;
+} text;
+
+typedef enum edit_kind
+{
+    EDIT_LETTER,
+    EDIT_WORD,
+    EDIT_ERASE,
+    EDIT_DELETE,
+    EDIT_ENTER,
+    EDIT_JOIN,
+    EDIT_CUT,
+    EDIT_PASTE,
+    EDIT_NOTE,
+    EDIT_NOTE_DELETE,
+    EDIT_STRONG,
+    EDIT_HEADING,
+    EDIT_LIST,
+    EDIT_TABLE,
+    EDIT_UNDO,
+    EDIT_REDO,
+    EDIT_REPLACE,
+    EDIT_SETTING,
+    EDIT_BROKEN,
+    EDIT_DRAG,
+    EDIT_WRAP,
+    EDIT_DROP,
+    EDIT_ITEM_SPLIT,
+    EDIT_ITEM_JOIN,
+    EDIT_PUT_INSIDE,
+    EDIT_TAKE_OUT,
+    EDIT_PROBLEM,
+    EDIT_CALL,
+    EDIT_PAGE,
+    EDIT_KINDS
+} edit_kind;
+
+static const char *const kind_names[EDIT_KINDS] = {
+    "letter",      "word",     "erase",   "delete", "enter",       "join",
+    "cut",         "paste",    "note",    "unnote", "strong",      "heading",
+    "list",        "table",    "undo",    "redo",   "replace all", "setting",
+    "broken text", "drag",     "wrap",    "drop",   "item split",  "item join",
+    "put inside",  "take out", "problem", "call",   "page"};
+
+/* Which edits a run draws: of any text; those within a paragraph or two, which leave it well
+ * formed; those with the ones made to the objects text goes around; those with the ones made to
+ * what stands inside something, for a text of lists and blocks inside one another; those with the
+ * ones that put calls in error, or make them right; those with the ones that put calls of the
+ * document's commands, or change them or what they read; or those with the ones made to pages,
+ * frames, threads and headers. */
+typedef enum edit_set
+{
+    EDITS_ANY,
+    EDITS_LOCAL,
+    EDITS_WRAPPED,
+    EDITS_SCOPED,
+    EDITS_PROBLEMS,
+    EDITS_CALLS,
+    EDITS_TEXTS,
+    EDIT_SETS
+} edit_set;
+
+/* How often each kind is drawn. */
+static const unsigned kind_weights[EDIT_SETS][EDIT_KINDS] = {
+    [EDITS_ANY] = {20, 6, 8, 5, 12, 8, 3, 4, 5, 3, 3, 3, 2, 2, 8, 4, 2, 1, 3},
+    [EDITS_LOCAL] = {20, 6, 8, 5, 12, 8, 3, 4, 5, 3, 3, 3, 2, 2, 8, 4},
+    /* No table stands beside a wrap (3122). */
+    [EDITS_WRAPPED] = {20, 6, 8, 5, 12, 8, 3, 4, 5, 3, 3, 3, 2, 0, 8, 4, 0, 0, 0, 25, 4, 6},
+    [EDITS_SCOPED] = {12, 4, 6, 4, 10, 8, 4, 3, 4, 3,  2, 2, 3,
+                      1,  8, 4, 1, 1,  2, 0, 0, 0, 10, 8, 6, 6},
+    [EDITS_PROBLEMS] = {20, 6, 8, 5, 12, 8, 3, 4, 5, 3, 3, 3, 2, 2,
+                        8,  4, 2, 1, 2,  0, 0, 0, 0, 0, 0, 0, 25},
+    /* Few notes: one typed into what a call shows has the text made whole from then on. */
+    [EDITS_CALLS] = {20, 6, 8, 5, 12, 8, 3, 4, 1, 3, 3, 3, 2, 1,
+                     8,  4, 2, 1, 1,  0, 0, 0, 0, 0, 0, 0, 0, 30},
+    [EDITS_TEXTS] = {14, 4, 6, 4, 10, 6, 3, 4, 3, 2, 1, 4, 1, 0, 10,
+                     4,  1, 1, 1, 0,  0, 0, 0, 0, 0, 0, 0, 0, 30}};
+
+typedef struct change
+{
+    size_t from, to; /* Bytes of the text before the edit. */
+    const char *insert;
+    size_t length;
+} change;
+
+typedef struct edit
+{
+    edit_kind kind;
+    size_t count;
+    change changes[CHANGES];
+    char inserted[INSERT_CAP];
+} edit;
+
+typedef struct random_state
+{
+    uint64_t state;
+} random_state;
+
+static uint64_t random_next(random_state *r)
+{
+    uint64_t z = r->state += 0x9e3779b97f4a7c15u;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9u;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebu;
+    return z ^ (z >> 31);
+}
+
+static size_t random_below(random_state *r, size_t bound)
+{
+    return bound ? (size_t)(random_next(r) % bound) : 0;
+}
+
+/* Text being written into a buffer of fixed room; what does not fit fails the test. */
+typedef struct writer
+{
+    char *bytes;
+    size_t length, room;
+} writer;
+
+static void put(writer *w, const char *s)
+{
+    const size_t n = strlen(s);
+    CHECK(n < w->room - w->length);
+    memcpy(w->bytes + w->length, s, n + 1);
+    w->length += n;
+}
+
+static void put_number(writer *w, const char *before, size_t number, const char *after)
+{
+    char digits[32];
+    snprintf(digits, sizeof(digits), "%zu", number);
+    put(w, before);
+    put(w, digits);
+    put(w, after);
+}
+
+/* A length in hundredths of an inch. */
+static void put_inches(writer *w, const char *before, size_t hundredths)
+{
+    char length[64];
+    snprintf(length, sizeof(length), "%s%zu.%02zuin", before, hundredths / 100, hundredths % 100);
+    put(w, length);
+}
+
+static const char *pick(random_state *r, const char *const *of, size_t count)
+{
+    return of[random_below(r, count)];
+}
+
+/* A shape text goes around, written in a paragraph or on a page. */
+static void put_object(writer *w, random_state *r, bool in_text)
+{
+    static const char *const anchors[] = {"above", "top", "bottom"};
+    static const char *const aligns[] = {"start", "center", "end"};
+    static const char *const sides[] = {"largest", "both", "left", "right"};
+    static const char *const wraps[] = {"bounds", "bounds", "bounds", "jump"};
+    put(w, random_below(r, 2) ? "\\ellipse(" : "\\rectangle(");
+    if (in_text && !random_below(r, 3))
+    {
+        put(w, "anchor: ");
+        put(w, pick(r, anchors, 3));
+        put(w, ", align: ");
+        put(w, pick(r, aligns, 3));
+    }
+    else
+    {
+        put_inches(w, in_text ? "anchor: free, x: " : "x: ", random_below(r, 600));
+        put_inches(w, ", y: ", random_below(r, 950));
+    }
+    put_inches(w, ", width: ", 30 + random_below(r, 220));
+    put_inches(w, ", height: ", 30 + random_below(r, 220));
+    put(w, ", fill: black, wrap: ");
+    put(w, !in_text && random_below(r, 2) ? "outline" : pick(r, wraps, 4));
+    put(w, ", wrap-side: ");
+    put(w, pick(r, sides, 4));
+    put(w, ")\n");
+}
+
+static const char *const words[] = {"a",
+                                    "the",
+                                    "of",
+                                    "and",
+                                    "tide",
+                                    "mill",
+                                    "water",
+                                    "harbour",
+                                    "quiet",
+                                    "early",
+                                    "boats",
+                                    "office",
+                                    "typesetting",
+                                    "paragraph",
+                                    "caf\xc3\xa9",
+                                    "na\xc3\xafve",
+                                    "responsibility",
+                                    "\xe2\x80\x93",
+                                    "interpretation",
+                                    "river",
+                                    "stone",
+                                    "field",
+                                    "light",
+                                    "between",
+                                    "afternoon",
+                                    "fjord",
+                                    "waffle"};
+
+static void put_words(writer *w, random_state *r, size_t count)
+{
+    for (size_t i = 0; i < count; ++i)
+    {
+        put(w, i ? " " : "");
+        put(w, words[random_below(r, sizeof(words) / sizeof(words[0]))]);
+    }
+}
+
+static void put_note(writer *w, random_state *r)
+{
+    put(w, "\\footnote{");
+    put_words(w, r, 3 + random_below(r, random_below(r, 8) ? 12 : 90));
+    put(w, ".}");
+}
+
+/* A call in error, which stands in as its bytes (LANGUAGE "Problems and their stand-ins"): of no
+ * command, with an option its command has not or a value it does not take, or naming nothing. */
+static void put_problem(writer *w, random_state *r)
+{
+    static const char *const calls[] = {"\\nosuch{",
+                                        "\\color(nocolour){",
+                                        "\\strong(weight: heavy){",
+                                        "\\format(font-size: 3zz){",
+                                        "\\footnote(nothing: 1){",
+                                        "\\nosuch",
+                                        "\\ref(nothing)",
+                                        "\\image(\"nothing.png\", width: 1in)"};
+    const char *call = pick(r, calls, sizeof(calls) / sizeof(calls[0]));
+    put(w, call);
+    if (call[strlen(call) - 1] == '{')
+    {
+        put_words(w, r, 1 + random_below(r, 5));
+        put(w, "}");
+    }
+}
+
+/* What a document of calls declares: values, a style and a helper its commands name, and commands
+ * that show their body, once or twice, make notes and collect them, make headings, lists,
+ * references, pictures and page numbers. Each on one line: a text's opening is found by its line's
+ * end. */
+static const char calls_declared[] =
+    "\\let(rust: (r: 180, g: 80, b: 40))\n\\let(wide: 3mm)\n\\style(quiet, font-size: 9pt)\n"
+    "\\lua{function loud(s) return s .. '!' end}\n"
+    "\\command(term, takes: inline){ return doc.strong{body = doc.forward(body)} }\n"
+    "\\command(noted, takes: inline){ return doc.content{doc.forward(body), "
+    "doc.footnote{body = doc.content{'On ', doc.forward(body), '.'}}} }\n"
+    "\\command(marked, takes: inline){ return doc.content{doc.forward(body), "
+    "doc.endnote{body = 'An aside.'}} }\n"
+    "\\command(back, returns: blocks){ return doc.content{"
+    "doc.heading{level = 2, numbering = 'arabic', body = 'Notes'}, doc.endnotes(), "
+    "doc.heading{level = 2, numbering = 'arabic', body = 'After'}} }\n"
+    "\\command(shade, takes: inline){ return doc.color{color = 'rust', "
+    "body = doc.format{style = 'quiet', body = doc.forward(body)}} }\n"
+    "\\command(patch, inputs: (w: 1mm)){ return doc.rectangle{width = w, height = 3 * mm, "
+    "fill = 'rust'} }\n"
+    "\\command(where){ return doc.content{'page ', doc.page_number(), ' of ', "
+    "doc.page_count()} }\n"
+    "\\command(sec, inputs: (name: symbol), takes: inline, returns: blocks){ return doc.content{"
+    "doc.heading{level = 2, id = name, numbering = 'arabic', body = doc.forward(body)}, "
+    "doc.content{'See ', doc.ref{target = name}, '.'}} }\n"
+    "\\command(steps, inputs: (count: 3), returns: blocks){ local items = {} for i = 1, count do "
+    "items[i] = doc.item{body = loud('Step ' .. i)} end "
+    "return doc.list{kind = 'numbered', body = items} }\n"
+    "\\command(aside, takes: blocks, returns: blocks){ return doc.block{align = 'end', "
+    "body = doc.forward(body)} }\n"
+    "\\command(listed, returns: blocks){ return doc.contents{page_numbers = true} }\n";
+
+/* A call in a paragraph, `noting` one that makes a note too, or a reference to what one may make.
+ */
+static void put_call(writer *w, random_state *r, bool noting)
+{
+    static const char *const calls[] = {"\\term{",          "\\shade{",        "\\where",
+                                        "\\patch(w: wide)", "\\patch(w: 2mm)", "\\ref(s",
+                                        "\\noted{",         "\\marked{"};
+    const char *call = pick(r, calls, sizeof(calls) / sizeof(calls[0]) - (noting ? 0 : 2));
+    put(w, call);
+    if (call[strlen(call) - 1] == '{')
+    {
+        put_words(w, r, 1 + random_below(r, 5));
+        put(w, "}");
+    }
+    else if (call[strlen(call) - 1] == 's')
+    {
+        put_number(w, "", random_below(r, 12), ")");
+    }
+}
+
+static void put_list(writer *w, random_state *r)
+{
+    put(w, random_below(r, 2) ? "\\list(kind: numbered){" : "\\list{");
+    for (size_t i = 0, n = 1 + random_below(r, 4); i < n; ++i)
+    {
+        put(w, "\\item{");
+        put_words(w, r, 1 + random_below(r, 25));
+        put(w, "}\n");
+    }
+    put(w, "}");
+}
+
+static void put_table(writer *w, random_state *r)
+{
+    put(w, "\\table{");
+    for (size_t i = 0, n = 1 + random_below(r, 8); i < n; ++i)
+    {
+        put(w, "\\row{");
+        put_words(w, r, 1 + random_below(r, 3));
+        put(w, " | ");
+        put_words(w, r, 1 + random_below(r, 14));
+        put(w, "}\n");
+    }
+    put(w, "}");
+}
+
+/* How many of a document's paragraphs have a footnote. */
+typedef enum note_use
+{
+    NOTES_NONE,
+    NOTES_SOME,
+    NOTES_EVERYWHERE
+} note_use;
+
+static void put_paragraph(writer *w, random_state *r, note_use notes)
+{
+    /* Mostly ordinary paragraphs, some of a few words and a few of several hundred. */
+    const size_t shape = random_below(r, 40);
+    const size_t count =
+        !shape ? 150 + random_below(r, 250) : 1 + random_below(r, shape < 8 ? 12 : 80);
+    const size_t half = count / 2;
+    put(w, "The ");
+    put_words(w, r, half);
+    if (notes == NOTES_EVERYWHERE || (notes && !random_below(r, 3)))
+    {
+        put_note(w, r);
+    }
+    put(w, " ");
+    if (!random_below(r, 8))
+    {
+        put(w, "\\strong{");
+        put_words(w, r, 1 + random_below(r, 5));
+        put(w, "} ");
+    }
+    put_words(w, r, count - half);
+    put(w, ".");
+}
+
+/* What a document holds besides paragraphs. */
+typedef struct document_shape
+{
+    note_use notes;
+    bool structure, contents;
+    bool objects;    /* Text goes around some, in its paragraphs, on a page and on every page. */
+    bool scoped;     /* Lists, \\blocks and \\quotes inside one another, */
+    unsigned around; /* at times all of it inside one (arounds). */
+    bool problems;   /* Some paragraphs end with a call in error, */
+    bool calls;      /* or with one of the document's commands, others are one; */
+    bool noting;     /* some of them make a note. */
+    bool ligatures;  /* Set in a face that joins letters of its words. */
+    bool texts;      /* Several texts, in paginates and through frames on pages between them. */
+    unsigned columns;
+} document_shape;
+
+/* What stands round a whole text, and what ends it. */
+static const char *const arounds[][2] = {{"", ""},
+                                         {"\\block(align: start){\n", "}\n"},
+                                         {"\\list{\\item{\n", "}}\n"}};
+
+/* The indentation of a line `level` deep, as the editor writes it. */
+static void put_indent(writer *w, size_t level)
+{
+    for (; level; --level)
+    {
+        put(w, "  ");
+    }
+}
+
+/* How a construct is written: going on from what stands before it, on lines of its own indented as
+ * the editor writes them, or with blank lines before each of these too. */
+enum
+{
+    LINES_NONE,
+    LINES_OWN,
+    LINES_APART,
+    LINE_USES
+};
+
+/* What stands before a line of a construct, `level` deep, that begins where a line ended (`begun`)
+ * or in one. */
+static void put_line(writer *w, random_state *r, size_t lines, size_t level, bool begun)
+{
+    if (lines == LINES_NONE)
+    {
+        return;
+    }
+    put(w, begun ? "" : "\n");
+    for (size_t blanks = lines == LINES_APART ? 1 + random_below(r, 2) : 0; blanks; --blanks)
+    {
+        put(w, random_below(r, 2) ? "\n" : "   \n");
+    }
+    put_indent(w, level);
+}
+
+/* A paragraph, or a list, a \\block or a \\quote of `depth` levels of them at most, SCOPED_DEPTH
+ * outermost, its lines as `put_line` writes them. */
+static void put_scoped(writer *w, random_state *r, note_use notes, unsigned depth)
+{
+    static const char *const openings[] = {"\\block(align: start){", "\\block(leading: 15pt){",
+                                           "\\quote{"};
+    const size_t at = depth ? random_below(r, 20) : 20;
+    if (at >= 8)
+    {
+        put_paragraph(w, r, notes);
+        return;
+    }
+    const bool list = at < 5;
+    const size_t lines = random_below(r, LINE_USES);
+    const size_t level = 2 * (size_t)(SCOPED_DEPTH - depth);
+    if (w->length && w->bytes[w->length - 1] == '\n')
+    {
+        put_line(w, r, lines, level, true);
+    }
+    put(w, !list                ? openings[random_below(r, 3)]
+           : random_below(r, 3) ? "\\list{"
+                                : "\\list(kind: numbered){");
+    for (size_t i = 0, n = list ? 1 + random_below(r, 5) : 1; i < n; ++i)
+    {
+        put(w, i && lines == LINES_NONE ? "\n" : "");
+        put_line(w, r, lines, list ? level + 1 : 0, false);
+        put(w, list ? "\\item{" : "");
+        for (size_t k = 0, m = 1 + random_below(r, list ? 2 : 4); k < m; ++k)
+        {
+            /* A list or a \\block on the line after a paragraph's last, as the editor puts one
+             * into an item; two paragraphs written so are one. */
+            put(w, !k ? "" : random_below(r, 3) ? "\n\n" : "\n");
+            put_scoped(w, r, notes, depth - 1);
+        }
+        put(w, list ? "}" : "");
+    }
+    put_line(w, r, lines, level, false);
+    put(w, "}");
+}
+
+/* A call that makes blocks: a heading with a reference to it, a list, or paragraphs set at the
+ * end, those written in it, with `noting` one with notes; or, `noting`, the endnotes so far between
+ * two headings. */
+static void put_blocks_call(writer *w, random_state *r, bool noting)
+{
+    const size_t at = random_below(r, noting ? 4 : 3);
+    if (at == 0)
+    {
+        put_number(w, "\\sec(name: s", random_below(r, 12), "){");
+        put_words(w, r, 1 + random_below(r, 4));
+        put(w, "}");
+    }
+    else if (at == 1)
+    {
+        put_number(w, "\\steps(count: ", 1 + random_below(r, 4), ")");
+    }
+    else if (at == 3)
+    {
+        put(w, "\\back");
+    }
+    else
+    {
+        put(w, "\\aside{");
+        put_paragraph(w, r, noting ? NOTES_SOME : NOTES_NONE);
+        put(w, "\n\n");
+        put_paragraph(w, r, NOTES_NONE);
+        put(w, "}");
+    }
+}
+
+static void put_block(writer *w, random_state *r, const document_shape *shape)
+{
+    if (shape->scoped || (shape->calls && !random_below(r, 6)))
+    {
+        if (shape->scoped)
+        {
+            put_scoped(w, r, shape->notes, SCOPED_DEPTH);
+        }
+        else
+        {
+            put_blocks_call(w, r, shape->noting);
+        }
+        put(w, "\n\n");
+        return;
+    }
+    const size_t at = shape->structure ? random_below(r, 24) : 24;
+    /* At times indented, a construct alone. */
+    put_indent(w, at < 3 || (at == 3 && !shape->objects) ? random_below(r, 2) : 0);
+    if (at < 2)
+    {
+        put(w, "\\heading(level: 2){");
+        put_words(w, r, 2 + random_below(r, 5));
+        put(w, "}");
+    }
+    else if (at == 2)
+    {
+        put_list(w, r);
+    }
+    else if (at == 3 && !shape->objects)
+    {
+        put_table(w, r);
+    }
+    else
+    {
+        if (shape->objects && !random_below(r, 6))
+        {
+            put_object(w, r, true);
+            put(w, random_below(r, 12) ? "" : "\n\\break(page)\n");
+        }
+        put_paragraph(w, r, shape->notes);
+        if (shape->problems && !random_below(r, 4))
+        {
+            put(w, " ");
+            put_problem(w, r);
+            put(w, random_below(r, 2) ? " and on." : "");
+        }
+        if (shape->calls && !random_below(r, 3))
+        {
+            put(w, " ");
+            put_call(w, r, shape->noting);
+            put(w, random_below(r, 2) ? " and on." : "");
+        }
+    }
+    put(w, "\n\n");
+}
+
+/* The marks between the edited ends and the text between them. */
+static const char front_end[] = "\\heading(level: 2){The middle begins}\n\n";
+static const char back_start[] = "\\heading(level: 2){The end begins}\n\n";
+
+/* A document of `front` blocks, `middle` and `back`: the ends are the same whatever `middle` is. */
+static text document_make(uint64_t seed, const document_shape *shape, size_t front, size_t middle,
+                          size_t back)
+{
+    static char buffer[TEXT_CAP];
+    writer w = {.bytes = buffer, .room = sizeof(buffer)};
+    buffer[0] = '\0';
+    put(&w, "\\style(basic, font-family: \"");
+    put(&w, shape->ligatures ? "EB Garamond" : "Tinos");
+    put(&w, "\", font-size: 12pt, language: \"en-us\", align: justify, hyphenate: true)\n");
+    random_state objects = {seed * 3 + 7};
+    put(&w, shape->calls && !random_below(&objects, 3)
+                ? "\\document(style: basic, header: {A \\term{draft}, \\where})\n"
+                : "\\document(style: basic)\n");
+    put(&w, shape->calls ? calls_declared : "");
+    const bool repeated = shape->objects && !random_below(&objects, 3);
+    if (repeated)
+    {
+        put(&w, "\\artwork(plaque){\\rectangle(width: 0.8in, height: 1.1in, fill: black)}\n");
+    }
+    put(&w, "\\paginate(text, margin: 0.9in");
+    if (shape->columns > 1)
+    {
+        put_number(&w, ", columns: ", shape->columns, "");
+    }
+    if (repeated)
+    {
+        put(&w, ", decorations: \\plaque(");
+        put_inches(&w, "x: ", random_below(&objects, 600));
+        put_inches(&w, ", y: ", random_below(&objects, 950));
+        put(&w, ", wrap: bounds)");
+    }
+    put(&w, "){\n");
+    put(&w, arounds[shape->around][0]);
+    if (shape->contents)
+    {
+        put(&w, shape->calls && random_below(&objects, 2) ? "\\listed\n\n"
+                                                          : "\\contents(page-numbers: true)\n\n");
+    }
+    const size_t counts[3] = {front, middle, back};
+    for (uint64_t part = 0; part < 3; ++part)
+    {
+        random_state r = {seed * 3 + part};
+        for (size_t i = 0; i < counts[part]; ++i)
+        {
+            put_block(&w, &r, shape);
+        }
+        put(&w, !part ? front_end : part == 1 ? back_start : "The last words.\n");
+    }
+    if (shape->objects && !random_below(&objects, 4))
+    {
+        put(&w, "\n");
+        put_object(&w, &objects, true);
+    }
+    put(&w, arounds[shape->around][1]);
+    put(&w, "}\n");
+    if (shape->objects)
+    {
+        put(&w, "\\page(plate){\n\\frame(plate-text, x: 0.8in, y: 0.8in, width: 6.6in, "
+                "height: 9.2in, columns: 2){\n");
+        for (size_t i = 0; i < 9; ++i)
+        {
+            put_paragraph(&w, &objects, NOTES_NONE);
+            put(&w, "\n\n");
+        }
+        put(&w, "The plate ends.\n}\n");
+        for (size_t i = 0, n = 1 + random_below(&objects, 4); i < n; ++i)
+        {
+            put_object(&w, &objects, false);
+        }
+        put(&w, "}\n");
+    }
+    text t = {.bytes = malloc(w.length + 1), .length = w.length};
+    CHECK(t.bytes);
+    memcpy(t.bytes, buffer, w.length + 1);
+    return t;
+}
+
+/* A frame's place and size on a page of a5, with room for a paragraph or two or for a few lines. */
+static void put_frame_box(writer *w, random_state *r, bool roomy)
+{
+    put_inches(w, ", x: ", 30 + random_below(r, 220));
+    put_inches(w, ", y: ", 30 + random_below(r, 420));
+    put_inches(w, ", width: ", (roomy ? 200 : 130) + random_below(r, 220));
+    put_inches(w, ", height: ",
+               roomy ? 200 + random_below(r, 250)
+                     : 30 + random_below(r, random_below(r, 3) ? 90 : 320));
+}
+
+/* Page `name` on one line, with some frames for the texts, named by their page and their place on
+ * it, some of their own words, and shapes. */
+static void put_page(writer *w, random_state *r, size_t name, bool roomy)
+{
+    static const char *const sizes[] = {", size: a5", ", size: a5", ", size: a5",
+                                        ", width: 7in, height: 6in"};
+    put_number(w, "\\page(p", name, pick(r, sizes, 4));
+    put(w, random_below(r, 4) ? "" : ", margin: 0.25in");
+    put(w, random_below(r, 8) ? "){" : ", header: {Its own}){");
+    for (size_t i = 0, n = random_below(r, 4); i < n; ++i)
+    {
+        const bool own = !random_below(r, 3);
+        put_number(w, own ? "\\frame(g" : "\\frame(f", name * 10 + i, "");
+        put_frame_box(w, r, roomy);
+        put(w, own ? "){Its own " : ")");
+        if (own)
+        {
+            put_words(w, r, 1 + random_below(r, 12));
+            put(w, ".}");
+        }
+    }
+    if (!random_below(r, 4))
+    {
+        put_inches(w, "\\rectangle(x: ", random_below(r, 400));
+        put_inches(w, ", y: ", random_below(r, 800));
+        put_inches(w, ", width: ", 30 + random_below(r, 220));
+        put_inches(w, ", height: ", 30 + random_below(r, 70));
+        put(w, ", fill: black, wrap: bounds)");
+    }
+    put(w, "}\n");
+}
+
+static size_t find_from(const text *t, size_t at, size_t end, const char *needle)
+{
+    const size_t n = strlen(needle);
+    for (; at + n <= end; ++at)
+    {
+        if (!memcmp(t->bytes + at, needle, n))
+        {
+            return at;
+        }
+    }
+    return SIZE_MAX;
+}
+
+/* A frame of t for a text that no text goes through yet, at or after a random place of it, its name
+ * written: false for none. */
+static bool put_free_frame(writer *w, random_state *r, const text *t)
+{
+    static const char opening[] = "\\frame(";
+    for (size_t at = random_below(r, t->length); at < t->length; ++at)
+    {
+        at = find_from(t, at, t->length, "\\frame(f");
+        const size_t end = at == SIZE_MAX ? at : find_from(t, at, t->length, ",");
+        if (end == SIZE_MAX || end - at > 24)
+        {
+            return false;
+        }
+        char name[32];
+        char used[2][40];
+        snprintf(name, sizeof(name), "%.*s", (int)(end - at - strlen(opening)),
+                 t->bytes + at + strlen(opening));
+        snprintf(used[0], sizeof(used[0]), "[%s", name);
+        snprintf(used[1], sizeof(used[1]), " %s", name);
+        if (find_from(t, 0, t->length, used[0]) == SIZE_MAX &&
+            find_from(t, 0, t->length, used[1]) == SIZE_MAX)
+        {
+            put(w, name);
+            return true;
+        }
+    }
+    return false;
+}
+
+static const char *const headers[] = {"header: {Draft}", "header: {Page \\page-number}",
+                                      "header: {\\page-number of \\page-count}",
+                                      "header: {\\ref(\\heading(level: 2), show: title)}"};
+
+/* A document of several texts: paginates, and stories through frames of the pages that stand
+ * between them in any order; in half of them the frames hold their texts, which a PDF needs. Each
+ * page is one line, and each declaration begins one. */
+static text document_of_texts(uint64_t seed, const document_shape *shape)
+{
+    static char buffer[TEXT_CAP];
+    writer w = {.bytes = buffer, .room = sizeof(buffer)};
+    buffer[0] = '\0';
+    random_state r = {seed * 3 + 11};
+    put(&w, "\\style(basic, font-family: \"Tinos\", font-size: 12pt, language: \"en-us\", "
+            "align: justify, hyphenate: true)\n\\document(style: basic, binding: ");
+    put(&w, random_below(&r, 2) ? "left" : "right");
+    if (random_below(&r, 4))
+    {
+        put(&w, ", ");
+        put(&w, pick(&r, headers, sizeof(headers) / sizeof(headers[0])));
+    }
+    put(&w, ")\n");
+    const bool roomy = random_below(&r, 2) != 0;
+    for (size_t k = 0, texts = 0, n = 4 + random_below(&r, 6); k < n || !texts; ++k)
+    {
+        const size_t what = random_below(&r, 5);
+        if (what < 2)
+        {
+            put_page(&w, &r, k, roomy);
+            continue;
+        }
+        if (what == 2)
+        {
+            put_number(&w, "\\paginate(t", k, ", size: a5, margin: 0.75in");
+            put(&w, random_below(&r, 4) ? "" : ", columns: 2");
+        }
+        else
+        {
+            /* Its frames are those of the pages before it. */
+            const text before = {.bytes = buffer, .length = w.length};
+            char through[128];
+            writer names = {.bytes = through, .room = sizeof(through)};
+            through[0] = '\0';
+            if (!put_free_frame(&names, &r, &before))
+            {
+                continue;
+            }
+            put_number(&w, "\\story(s", k, ", through: [");
+            put(&w, through);
+            put(&w, "]");
+        }
+        put(&w, "){\n");
+        for (size_t i = 0, blocks = 1 + random_below(&r, what == 2 ? 14
+                                                         : roomy   ? 1
+                                                                   : 4);
+             i < blocks; ++i)
+        {
+            const bool outward = !random_below(&r, 8);
+            put(&w, outward ? "\\block(align: outside){" : "");
+            if (outward)
+            {
+                put_paragraph(&w, &r, NOTES_NONE);
+                put(&w, "}\n\n");
+            }
+            else
+            {
+                put_block(&w, &r, shape);
+            }
+        }
+        put(&w, "The last words.\n}\n");
+        ++texts;
+    }
+    put(&w, "\\let(end: 1)\n"); /* What stands after the last text is no text's. */
+    text t = {.bytes = malloc(w.length + 1), .length = w.length};
+    CHECK(t.bytes);
+    memcpy(t.bytes, buffer, w.length + 1);
+    return t;
+}
+
+static bool lower(char c)
+{
+    return c >= 'a' && c <= 'z';
+}
+
+/* The first space between two words at or after a random place of [from, to). */
+static size_t word_space(const text *t, random_state *r, size_t from, size_t to)
+{
+    for (size_t at = from + 1 + random_below(r, to - from); at + 1 < to; ++at)
+    {
+        if (t->bytes[at] == ' ' && lower(t->bytes[at - 1]) && lower(t->bytes[at + 1]))
+        {
+            return at;
+        }
+    }
+    return SIZE_MAX;
+}
+
+/* The first paragraph separator at or after a random place of [from, to). */
+static size_t separator(const text *t, random_state *r, size_t from, size_t to)
+{
+    return find_from(t, from + random_below(r, to - from), to, "\n\n");
+}
+
+/* The brace open at byte `at`, SIZE_MAX for none: a text here writes none that is not one. */
+static size_t brace_open(const text *t, size_t at)
+{
+    for (size_t closed = 0; at > 0;)
+    {
+        const char c = t->bytes[--at];
+        if (c == '{' && !closed)
+        {
+            return at;
+        }
+        closed += c == '}';
+        closed -= c == '{';
+    }
+    return SIZE_MAX;
+}
+
+/* The first brace of [at, end) that closes one opened before `at`, SIZE_MAX for none; *opened how
+ * many are left open there without one. */
+static size_t brace_closed(const text *t, size_t at, size_t end, size_t *opened)
+{
+    *opened = 0;
+    for (; at < end; ++at)
+    {
+        if (t->bytes[at] == '}' && !*opened)
+        {
+            return at;
+        }
+        *opened += t->bytes[at] == '{';
+        *opened -= t->bytes[at] == '}';
+    }
+    return SIZE_MAX;
+}
+
+/* Whether [from, to) opens and closes the same braces. */
+static bool balanced(const text *t, size_t from, size_t to)
+{
+    size_t opened;
+    return brace_closed(t, from, to, &opened) == SIZE_MAX && !opened;
+}
+
+static void one_change(edit *e, size_t from, size_t to)
+{
+    e->count = 1;
+    e->changes[0] =
+        (change){.from = from, .to = to, .insert = e->inserted, .length = strlen(e->inserted)};
+}
+
+/* An object's call in [from, to), at or after a random place of it: SIZE_MAX for none. */
+static size_t object_at(const text *t, random_state *r, size_t from, size_t to, size_t *end)
+{
+    const size_t start = from + random_below(r, to - from);
+    const size_t ellipse = find_from(t, start, to, "\\ellipse(");
+    const size_t rectangle = find_from(t, start, to, "\\rectangle(");
+    const size_t at = ellipse < rectangle ? ellipse : rectangle;
+    const size_t close = at == SIZE_MAX ? at : find_from(t, at, to, ")");
+    *end = close == SIZE_MAX ? close : close + 1;
+    return close == SIZE_MAX ? close : at;
+}
+
+/* One of the lengths of the call at [at, end), mostly by a little, as a drag's steps are. */
+static bool length_edit(edit *e, const text *t, random_state *r, size_t at, size_t end)
+{
+    static const char *const lengths[] = {" y: ", " y: ", " y: ", " x: ", " width: ", " height: "};
+    const char *name = pick(r, lengths, 6);
+    const size_t number = find_from(t, at, end, name);
+    const size_t unit = number == SIZE_MAX ? number : find_from(t, number, end, "in");
+    if (unit == SIZE_MAX)
+    {
+        return false;
+    }
+    const double was = strtod(t->bytes + number + strlen(name), NULL);
+    const size_t now = (size_t)(was * 100 + 0.5);
+    const bool size = name[1] == 'w' || name[1] == 'h';
+    const size_t step = random_below(r, 40);
+    size_t next = random_below(r, 4) ? (random_below(r, 2) ? now + step
+                                        : now > step       ? now - step
+                                                           : 0)
+                                     : random_below(r, size ? 260 : 950);
+    next = size && next < 5 ? 5 : next;
+    writer w = {.bytes = e->inserted, .room = sizeof(e->inserted)};
+    put_inches(&w, name, next);
+    one_change(e, number, unit + 2);
+    return true;
+}
+
+/* An edit of an object text goes around: one of its lengths; how text goes around it; or its call
+ * written at the start of another paragraph. */
+static bool object_edit(edit *e, edit_kind kind, const text *t, random_state *r, size_t from,
+                        size_t to)
+{
+    writer w = {.bytes = e->inserted, .room = sizeof(e->inserted)};
+    size_t end;
+    const size_t at = object_at(t, r, from, to, &end);
+    if (at == SIZE_MAX)
+    {
+        return false;
+    }
+    if (kind == EDIT_WRAP)
+    {
+        static const char *const wraps[] = {"bounds", "jump", "jump-column", "none"};
+        const size_t word = find_from(t, at, end, "wrap: ");
+        const size_t stop = word == SIZE_MAX ? word : find_from(t, word, end, ", ");
+        const size_t side = stop == SIZE_MAX ? stop : find_from(t, stop, end, ")");
+        if (side == SIZE_MAX)
+        {
+            return false;
+        }
+        const char *now = pick(r, wraps, 4);
+        put(&w, "wrap: ");
+        put(&w, now);
+        /* A side is the wrap's own. */
+        put(&w, strcmp(now, "none") ? ", wrap-side: both" : "");
+        one_change(e, word, side);
+        return true;
+    }
+    if (kind == EDIT_DROP)
+    {
+        /* From one paragraph's first line to another's, both of text. */
+        const size_t after = separator(t, r, from, to);
+        const size_t line = end + 1;
+        if (after == SIZE_MAX || after + 3 >= to || t->bytes[after + 2] != 'T' ||
+            t->bytes[end] != '\n' || find_from(t, at, end, "(anchor: ") == SIZE_MAX)
+        {
+            return false;
+        }
+        CHECK(line - at < sizeof(e->inserted));
+        memcpy(e->inserted, t->bytes + at, line - at);
+        e->inserted[line - at] = '\0';
+        const change gone = {.from = at, .to = line, .insert = "", .length = 0};
+        const change there = {
+            .from = after + 2, .to = after + 2, .insert = e->inserted, .length = line - at};
+        e->count = 2;
+        e->changes[at > after] = gone;
+        e->changes[at <= after] = there;
+        return true;
+    }
+    return length_edit(e, t, r, at, end);
+}
+
+/* The line of t that begins with `with`, at or after a random place of it, SIZE_MAX for none; *end
+ * past its line end. */
+static size_t line_at(const text *t, random_state *r, const char *with, size_t *end)
+{
+    char needle[32];
+    snprintf(needle, sizeof(needle), "\n%s", with);
+    const size_t at = find_from(t, random_below(r, t->length), t->length, needle);
+    const size_t close = at == SIZE_MAX ? at : find_from(t, at + 1, t->length, "\n");
+    *end = close == SIZE_MAX ? close : close + 1;
+    return close == SIZE_MAX ? close : at + 1;
+}
+
+/* Where a declaration of t may stand: before a random one of them. */
+static size_t root_place(const text *t, random_state *r)
+{
+    static const char *const before[] = {"\\paginate(", "\\story(", "\\page(p", "\\let(end"};
+    size_t end;
+    return line_at(t, r, pick(r, before, 4), &end);
+}
+
+/* A thread's frames in another order, one fewer, or one more. */
+static bool thread_edit(edit *e, const text *t, random_state *r)
+{
+    writer w = {.bytes = e->inserted, .room = sizeof(e->inserted)};
+    size_t line_end;
+    const size_t at = line_at(t, r, "\\story(", &line_end);
+    const size_t from = at == SIZE_MAX ? at : find_from(t, at, line_end, "[");
+    const size_t to = from == SIZE_MAX ? from : find_from(t, from, line_end, "]");
+    if (to == SIZE_MAX)
+    {
+        return false;
+    }
+    const size_t comma = find_from(t, from, to, ", ");
+    if (comma == SIZE_MAX || random_below(r, 2))
+    {
+        const bool first = random_below(r, 2) != 0;
+        put(&w, first ? "" : ", ");
+        if (!put_free_frame(&w, r, t))
+        {
+            return false;
+        }
+        put(&w, first ? ", " : "");
+        one_change(e, first ? from + 1 : to, first ? from + 1 : to);
+        return true;
+    }
+    if (random_below(r, 2))
+    {
+        one_change(e, from + 1, comma + 2);
+        return true;
+    }
+    /* Its first frame behind the others. */
+    e->count = 2;
+    const size_t name = comma - from - 1;
+    CHECK(name + 3 < sizeof(e->inserted));
+    memcpy(e->inserted, ", ", 2);
+    memcpy(e->inserted + 2, t->bytes + from + 1, name);
+    e->inserted[name + 2] = '\0';
+    e->changes[0] = (change){.from = from + 1, .to = comma + 2, .insert = e->inserted};
+    e->changes[1] =
+        (change){.from = to, .to = to, .insert = e->inserted, .length = strlen(e->inserted)};
+    return true;
+}
+
+/* An edit of what several texts stand on: a page more, one fewer or one in another place, a frame
+ * drawn elsewhere, a thread's frames, a page written in a text, a break to the next page, or what
+ * all pages take from the document. */
+static bool page_edit(edit *e, const text *t, random_state *r)
+{
+    static const char *const settings[][2] = {{"binding: left", "binding: right"},
+                                              {"size: a5, margin: 0.75in", "size: a5, margin: 1in"},
+                                              {"margin: 0.25in", "margin: 0.5in"},
+                                              {"{Its own}", "{\\page-number}"}};
+    writer w = {.bytes = e->inserted, .room = sizeof(e->inserted)};
+    const size_t what = random_below(r, 12);
+    size_t end;
+    if (what < 2)
+    {
+        const size_t at = root_place(t, r);
+        const size_t name = 100 + random_below(r, 9900);
+        put_page(&w, r, name, random_below(r, 2) != 0);
+        one_change(e, at, at);
+        return at != SIZE_MAX;
+    }
+    if (what < 5)
+    {
+        const size_t at = line_at(t, r, "\\page(", &end);
+        const size_t to = root_place(t, r);
+        if (at == SIZE_MAX)
+        {
+            return false;
+        }
+        if (what == 2 || to == SIZE_MAX || (to >= at && to <= end))
+        {
+            one_change(e, at, end);
+            return true;
+        }
+        CHECK(end - at < sizeof(e->inserted));
+        memcpy(e->inserted, t->bytes + at, end - at);
+        e->inserted[end - at] = '\0';
+        e->count = 2;
+        e->changes[at > to] = (change){.from = at, .to = end, .insert = ""};
+        e->changes[at <= to] =
+            (change){.from = to, .to = to, .insert = e->inserted, .length = end - at};
+        return true;
+    }
+    if (what < 7)
+    {
+        const size_t at = find_from(t, random_below(r, t->length), t->length, "\\frame(");
+        const size_t close = at == SIZE_MAX ? at : find_from(t, at, t->length, ")");
+        return close != SIZE_MAX && length_edit(e, t, r, at, close + 1);
+    }
+    if (what < 9)
+    {
+        return thread_edit(e, t, r);
+    }
+    if (what == 9)
+    {
+        const size_t at = separator(t, r, 0, t->length);
+        put(&w, "\n\n");
+        if (random_below(r, 2))
+        {
+            put(&w, "\\break(page)");
+        }
+        else
+        {
+            const size_t name = 100 + random_below(r, 9900);
+            put_page(&w, r, name, random_below(r, 2) != 0);
+            w.bytes[--w.length] = '\0';
+        }
+        one_change(e, at, at);
+        return at != SIZE_MAX;
+    }
+    const size_t now = random_below(r, 2);
+    const char *of[2] = {pick(r, headers, 4), pick(r, headers, 4)};
+    if (what == 11)
+    {
+        const char *const *setting = settings[random_below(r, 4)];
+        of[0] = setting[0];
+        of[1] = setting[1];
+    }
+    const size_t at = find_from(t, 0, t->length, of[now]);
+    put(&w, of[!now]);
+    one_change(e, at, at == SIZE_MAX ? at : at + strlen(of[now]));
+    return at != SIZE_MAX;
+}
+
+/* Paragraphs put into a \\block or a list of one item, or the braces of what holds some taken away:
+ * one edit of two places, or of one where nothing stands between them. */
+static bool scope_edit(edit *e, edit_kind kind, const text *t, random_state *r, size_t from,
+                       size_t to)
+{
+    if (kind == EDIT_PUT_INSIDE)
+    {
+        const size_t at = separator(t, r, from, to);
+        size_t end = at == SIZE_MAX ? at : find_from(t, at + 2, to, "\n\n");
+        for (size_t n = random_below(r, 4); n && end != SIZE_MAX; --n)
+        {
+            const size_t next = find_from(t, end + 2, to, "\n\n");
+            end = next == SIZE_MAX ? end : next;
+        }
+        if (end == SIZE_MAX || !balanced(t, at, end))
+        {
+            return false;
+        }
+        const char *const *around = arounds[1 + random_below(r, 2)];
+        const size_t opener = strlen(around[0]);
+        const size_t closer = strlen(around[1]) - 1;
+        if (end == at + 2)
+        {
+            writer w = {.bytes = e->inserted, .room = sizeof(e->inserted)};
+            put(&w, around[0]);
+            put(&w, around[1]);
+            e->inserted[opener + closer] = 0;
+            one_change(e, end, end);
+            return true;
+        }
+        e->count = 2;
+        e->changes[0] =
+            (change){.from = at + 2, .to = at + 2, .insert = around[0], .length = opener};
+        e->changes[1] = (change){.from = end, .to = end, .insert = around[1], .length = closer};
+        return true;
+    }
+    const size_t start = from + random_below(r, to - from);
+    const size_t at = find_from(t, start, to, random_below(r, 3) ? "\\block(" : "\\quote{");
+    const size_t open = at == SIZE_MAX ? at : find_from(t, at, to, "{");
+    size_t opened;
+    const size_t close = open == SIZE_MAX ? open : brace_closed(t, open + 1, to, &opened);
+    if (close == SIZE_MAX)
+    {
+        return false;
+    }
+    e->count = 2;
+    e->changes[0] = (change){.from = at, .to = open + 1, .insert = e->inserted};
+    e->changes[1] = (change){.from = close, .to = close + 1, .insert = e->inserted};
+    return true;
+}
+
+/* A call or a value in error made one its command takes, or one it takes put in error. */
+static bool problem_edit(edit *e, const text *t, random_state *r, size_t from, size_t to)
+{
+    static const char *const turned[][2] = {{"nocolour", "black"},
+                                            {"3zz", "13pt"},
+                                            {"\\nosuch{", "\\emph{"},
+                                            {"\\strong(weight: heavy){", "\\strong{"}};
+    const char *const *of = turned[random_below(r, 4)];
+    const size_t now = random_below(r, 2);
+    const size_t at = find_from(t, from + random_below(r, to - from), to, of[now]);
+    if (at == SIZE_MAX)
+    {
+        return false;
+    }
+    writer w = {.bytes = e->inserted, .room = sizeof(e->inserted)};
+    put(&w, of[!now]);
+    one_change(e, at, at + strlen(of[now]));
+    return true;
+}
+
+/* Whether calls make or show notes in the text, as few do: such a text is made whole at every
+ * edit. */
+static bool notes_by_calls(const text *t)
+{
+    return find_from(t, 0, t->length, "\\noted{") != SIZE_MAX;
+}
+
+/* A call written as a format of its body or a format as a call, or another value, style or Lua for
+ * all that name it. */
+static bool call_edit(edit *e, const text *t, random_state *r, size_t from, size_t to)
+{
+    static const char *const turned[][2] = {{"\\term{", "\\strong{"},
+                                            {"\\aside{", "\\quote{"},
+                                            {"(w: wide)", "(w: 2mm)"},
+                                            {"(count: 2)", "(count: 4)"},
+                                            {"\\noted{", "\\emph{"}};
+    static const char *const declared[][2] = {{"r: 180", "r: 90"},
+                                              {"wide: 3mm", "wide: 7mm"},
+                                              {"quiet, font-size: 9pt", "quiet, font-size: 13pt"},
+                                              {"'!'", "' once'"},
+                                              {"'On '", "'About '"}};
+    const bool all = !random_below(r, 3);
+    const char *const *of =
+        all ? declared[random_below(r, 5)] : turned[random_below(r, notes_by_calls(t) ? 5 : 4)];
+    const size_t now = random_below(r, 2);
+    const size_t at = all ? find_from(t, 0, t->length, of[now])
+                          : find_from(t, from + random_below(r, to - from), to, of[now]);
+    if (at == SIZE_MAX)
+    {
+        return false;
+    }
+    writer w = {.bytes = e->inserted, .room = sizeof(e->inserted)};
+    put(&w, of[!now]);
+    one_change(e, at, at + strlen(of[now]));
+    return true;
+}
+
+/* Where from `from` on, and before `to`, an item ends and the next begins on a line after it: *end
+ * past the second's opening, both SIZE_MAX for nowhere. */
+static size_t between_items(const text *t, size_t from, size_t to, size_t *end)
+{
+    static const char item[] = "\\item{";
+    size_t at = find_from(t, from, to, "}\n");
+    *end = SIZE_MAX;
+    while (at != SIZE_MAX && *end == SIZE_MAX)
+    {
+        size_t opening = at + 2;
+        while (opening < to && (t->bytes[opening] == ' ' || t->bytes[opening] == '\n'))
+        {
+            ++opening;
+        }
+        if (opening + strlen(item) <= to && !memcmp(t->bytes + opening, item, strlen(item)))
+        {
+            *end = opening + strlen(item);
+        }
+        else
+        {
+            at = find_from(t, opening, to, "}\n");
+        }
+    }
+    return at;
+}
+
+/* A random edit of `kind` within [from, to) of t; false where the text there offers none. */
+static bool edit_make(edit *e, edit_kind kind, const text *t, random_state *r, size_t from,
+                      size_t to)
+{
+    e->kind = kind;
+    e->count = 0;
+    e->inserted[0] = '\0';
+    writer w = {.bytes = e->inserted, .room = sizeof(e->inserted)};
+    if (kind == EDIT_UNDO || kind == EDIT_REDO)
+    {
+        return true;
+    }
+    if (to < from + 8)
+    {
+        return false;
+    }
+    if (kind == EDIT_DRAG || kind == EDIT_WRAP || kind == EDIT_DROP)
+    {
+        return object_edit(e, kind, t, r, from, to);
+    }
+    if (kind == EDIT_PUT_INSIDE || kind == EDIT_TAKE_OUT)
+    {
+        return scope_edit(e, kind, t, r, from, to);
+    }
+    if (kind == EDIT_PAGE)
+    {
+        return page_edit(e, t, r);
+    }
+    if (kind == EDIT_PROBLEM && random_below(r, 3))
+    {
+        return problem_edit(e, t, r, from, to);
+    }
+    const size_t calling = kind == EDIT_CALL ? random_below(r, 6) : 0;
+    if (calling > 2)
+    {
+        return call_edit(e, t, r, from, to);
+    }
+    if (kind == EDIT_ITEM_JOIN)
+    {
+        size_t end = SIZE_MAX;
+        const size_t at = between_items(t, from + random_below(r, to - from), to, &end);
+        put(&w, random_below(r, 2) ? " " : "\n\n");
+        one_change(e, at, end);
+        return at != SIZE_MAX;
+    }
+    if (kind == EDIT_CUT || kind == EDIT_PASTE || kind == EDIT_HEADING || kind == EDIT_LIST ||
+        kind == EDIT_TABLE || kind == EDIT_JOIN || calling == 2)
+    {
+        const size_t at = separator(t, r, from, to);
+        if (at == SIZE_MAX)
+        {
+            return false;
+        }
+        if (kind == EDIT_JOIN)
+        {
+            /* Two paragraphs, not a paragraph and a command. */
+            if (t->bytes[at - 1] != '.' || at + 2 >= to || t->bytes[at + 2] != 'T')
+            {
+                return false;
+            }
+            put(&w, " ");
+            one_change(e, at, at + 2);
+            return true;
+        }
+        if (kind == EDIT_CUT)
+        {
+            size_t end = at;
+            for (size_t i = 0, n = 1 + random_below(r, 5); i < n; ++i)
+            {
+                const size_t next = find_from(t, end + 2, to, "\n\n");
+                end = next == SIZE_MAX ? end : next;
+            }
+            one_change(e, at, end);
+            return end > at && balanced(t, at, end);
+        }
+        put(&w, "\n\n");
+        if (kind == EDIT_PASTE)
+        {
+            for (size_t i = 0, n = 1 + random_below(r, 12); i < n; ++i)
+            {
+                put(&w, i ? "\n\n" : "");
+                put_paragraph(&w, r, false);
+            }
+        }
+        else if (kind == EDIT_HEADING)
+        {
+            put(&w, "\\heading(level: 2){");
+            put_words(&w, r, 1 + random_below(r, 5));
+            put(&w, "}");
+        }
+        else if (kind == EDIT_LIST)
+        {
+            put_list(&w, r);
+        }
+        else if (kind == EDIT_CALL)
+        {
+            put_blocks_call(&w, r, notes_by_calls(t));
+        }
+        else
+        {
+            put_table(&w, r);
+        }
+        one_change(e, at, at);
+        return true;
+    }
+    if (kind == EDIT_NOTE_DELETE)
+    {
+        const size_t at = find_from(t, from + random_below(r, to - from), to, "\\footnote{");
+        const size_t end = at == SIZE_MAX ? at : find_from(t, at, to, "}");
+        if (end == SIZE_MAX)
+        {
+            return false;
+        }
+        one_change(e, at, end + 1);
+        return true;
+    }
+    if (kind == EDIT_SETTING)
+    {
+        const size_t at = find_from(t, 0, t->length, "font-size: 1");
+        if (at == SIZE_MAX)
+        {
+            return false;
+        }
+        put(&w, (const char *[]){"0", "1", "2", "3"}[random_below(r, 4)]);
+        one_change(e, at + strlen("font-size: 1"), at + strlen("font-size: 1") + 1);
+        return true;
+    }
+    if (kind == EDIT_BROKEN)
+    {
+        static const char *const pieces[] = {"{",
+                                             "}",
+                                             "\\",
+                                             "|",
+                                             "[[",
+                                             "]]",
+                                             "\\unknown{x}",
+                                             "\\(",
+                                             ")",
+                                             "\n",
+                                             "\\footnote{",
+                                             "\\strong",
+                                             "\xf0\x9f\x9b\xb6" /* No face here has it. */};
+        size_t at = from + random_below(r, to - from);
+        while (at > from && ((unsigned char)t->bytes[at] & 0xc0u) == 0x80u)
+        {
+            --at;
+        }
+        put(&w, pieces[random_below(r, sizeof(pieces) / sizeof(pieces[0]))]);
+        one_change(e, at, at);
+        return true;
+    }
+    if (kind == EDIT_REPLACE)
+    {
+        const char *needle = words[1 + random_below(r, 5)];
+        const size_t n = strlen(needle);
+        put(&w, words[random_below(r, sizeof(words) / sizeof(words[0]))]);
+        for (size_t at = from + 1; e->count < CHANGES && at + n < to; ++at)
+        {
+            at = find_from(t, at, to, needle);
+            if (at == SIZE_MAX || at + n >= to)
+            {
+                break;
+            }
+            if (t->bytes[at - 1] == ' ' && t->bytes[at + n] == ' ')
+            {
+                e->changes[e->count++] =
+                    (change){.from = at, .to = at + n, .insert = e->inserted, .length = w.length};
+                at += n;
+            }
+        }
+        return e->count != 0;
+    }
+    const size_t at = word_space(t, r, from, to);
+    if (at == SIZE_MAX)
+    {
+        return false;
+    }
+    size_t end = at;
+    switch (kind)
+    {
+        case EDIT_LETTER:
+            put(&w, (const char *[]){"x", "e", "W", "\xc3\xa9"}[random_below(r, 4)]);
+            break;
+        case EDIT_WORD:
+            put(&w, " ");
+            put_words(&w, r, 1 + random_below(r, 4));
+            break;
+        case EDIT_ENTER:
+            put(&w, "\n\nThe");
+            break;
+        case EDIT_ITEM_SPLIT:
+        {
+            static const char item[] = "\\item";
+            const size_t open = brace_open(t, at);
+            if (open == SIZE_MAX || open < strlen(item) ||
+                memcmp(t->bytes + open - strlen(item), item, strlen(item)))
+            {
+                return false;
+            }
+            put(&w, random_below(r, 3) ? "}\n" : "}\n\n");
+            put_indent(&w, random_below(r, 3));
+            put(&w, "\\item{The");
+            break;
+        }
+        case EDIT_NOTE:
+            put_note(&w, r);
+            break;
+        case EDIT_PROBLEM:
+            put(&w, " ");
+            put_problem(&w, r);
+            break;
+        case EDIT_CALL:
+            put(&w, " ");
+            put_call(&w, r, notes_by_calls(t));
+            break;
+        case EDIT_STRONG:
+            put(&w, " \\strong{");
+            put_words(&w, r, 1 + random_below(r, 3));
+            put(&w, "}");
+            break;
+        case EDIT_ERASE:
+            one_change(e, at - 1, at);
+            return true;
+        default: /* EDIT_DELETE: up to eight words, all of them ordinary letters. */
+            for (size_t i = at + 1, spaces = 0; i < to && spaces < 8; ++i)
+            {
+                if (t->bytes[i] != ' ' && !lower(t->bytes[i]))
+                {
+                    break;
+                }
+                if (t->bytes[i] == ' ')
+                {
+                    end = i;
+                    ++spaces;
+                }
+            }
+            one_change(e, at, end);
+            return end > at;
+    }
+    one_change(e, at, at);
+    return true;
+}
+
+static text text_copy(const text *t)
+{
+    text copy = {.bytes = malloc(t->length + 1), .length = t->length};
+    CHECK(copy.bytes);
+    memcpy(copy.bytes, t->bytes, t->length + 1);
+    return copy;
+}
+
+static void text_free(text *t)
+{
+    free(t->bytes);
+    *t = (text){0};
+}
+
+static text text_edited(const text *t, const edit *e)
+{
+    size_t length = t->length;
+    for (size_t i = 0; i < e->count; ++i)
+    {
+        length = length - (e->changes[i].to - e->changes[i].from) + e->changes[i].length;
+    }
+    text out = {.bytes = malloc(length + 1)};
+    CHECK(out.bytes);
+    size_t at = 0;
+    for (size_t i = 0; i <= e->count; ++i)
+    {
+        const size_t end = i < e->count ? e->changes[i].from : t->length;
+        memcpy(out.bytes + out.length, t->bytes + at, end - at);
+        out.length += end - at;
+        if (i < e->count)
+        {
+            memcpy(out.bytes + out.length, e->changes[i].insert, e->changes[i].length);
+            out.length += e->changes[i].length;
+            at = e->changes[i].to;
+        }
+    }
+    out.bytes[out.length] = '\0';
+    CHECK(out.length == length);
+    return out;
+}
+
+/* The session under test with the text it should hold and the texts Undo and Redo go to. */
+typedef struct subject
+{
+    litryn_live_native_policy native;
+    litryn_live_policy policy;
+    litryn_editor_session *s;
+    litryn_live_report report;
+    litryn_u64 sequence;
+    bool trusts; /* Whatever Lua the text holds. */
+    text now;
+    text undo[HISTORY], redo[HISTORY];
+    size_t undos, redos;
+} subject;
+
+/* The pages the editor would have in view: two at the edited end, or every page. */
+static void view_set(subject *t, bool view, bool at_end)
+{
+    t->native.exact_from = 0;
+    t->native.exact_pages = view ? 2 : 0;
+    litryn_live_snapshot snap;
+    litryn_native_edit_view edits;
+    if (view && at_end && litryn_editor_session_snapshot(t->s, &snap) == LITRYN_OK &&
+        snap.interaction && litryn_native_edit_get(snap.interaction, &edits) == LITRYN_OK &&
+        edits.pages > 2)
+    {
+        t->native.exact_from = edits.pages - 2;
+        t->native.exact_pages = edits.pages;
+    }
+}
+
+/* The Lua the session holds trusted, if it holds any that is not. */
+static void session_trusts(litryn_editor_session *s, litryn_u64 *sequence)
+{
+    if (!litryn_editor_session_authorized(s))
+    {
+        const litryn_editor_command trust = {.sequence = ++*sequence,
+                                             .revision = litryn_editor_session_state(s).revision,
+                                             .kind = LITRYN_EDITOR_TRUST};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(s, &trust, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && litryn_editor_session_authorized(s));
+    }
+}
+
+static void subject_open(subject *t, const text *source, bool verify, bool trusts)
+{
+    *t = (subject){.native = session_native, .trusts = trusts, .now = text_copy(source)};
+    t->native.reuse_plans = t->native.update_sections = true;
+    t->native.queries_elsewhere = t->native.glyph_runs = true;
+    t->native.publication_reuse =
+        verify ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
+    t->native.retention_allocator = test_allocator_filled(false);
+    t->policy = session_policy();
+    t->policy.native = &t->native;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_filled(false), 8, &t->policy,
+                                                  source->bytes, source->length, NULL, 0, NULL,
+                                                  &t->s) == LITRYN_OK);
+    if (trusts)
+    {
+        session_trusts(t->s, &t->sequence);
+    }
+    CHECK(litryn_editor_session_prepare(t->s, &t->report) == LITRYN_OK);
+}
+
+static void texts_free(text *texts, size_t *count)
+{
+    while (*count)
+    {
+        text_free(&texts[--*count]);
+    }
+}
+
+static void subject_close(subject *t)
+{
+    litryn_editor_session_destroy(t->s);
+    texts_free(t->undo, &t->undos);
+    texts_free(t->redo, &t->redos);
+    text_free(&t->now);
+}
+
+static void text_push(text *texts, size_t *count, text t)
+{
+    if (*count == HISTORY)
+    {
+        text_free(&texts[0]);
+        memmove(texts, texts + 1, (HISTORY - 1) * sizeof(*texts));
+        --*count;
+    }
+    texts[(*count)++] = t;
+}
+
+/* The UTF-16 units of the text before byte `at`, counted on from an earlier place. */
+static size_t units_to(const text *t, size_t *byte, size_t *units, size_t at)
+{
+    for (; *byte < at; ++*byte)
+    {
+        const unsigned char b = (unsigned char)t->bytes[*byte];
+        *units += (b & 0xc0u) == 0x80u ? 0 : b >= 0xf0u ? 2 : 1;
+    }
+    return *units;
+}
+
+/* The command and its publication: what a key costs, in a function of its own for a profiler to
+ * count (callgrind --toggle-collect=measured_edit --dump-after=measured_edit). */
+__attribute__((noinline)) static litryn_result
+measured_edit(subject *t, const litryn_editor_command *command, litryn_editor_receipt *receipt)
+{
+    const litryn_result r = litryn_editor_session_execute(t->s, command, receipt);
+    if (r != LITRYN_OK || receipt->status != LITRYN_OK)
+    {
+        return r;
+    }
+    if (t->trusts)
+    {
+        session_trusts(t->s, &t->sequence);
+    }
+    return litryn_editor_session_prepare(t->s, &t->report);
+}
+
+static double now_ms(void)
+{
+    struct timespec t;
+    CHECK(timespec_get(&t, TIME_UTC));
+    return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
+
+/* One edit made and published. False with a reason where the session does not take it as this
+ * test's own text does. */
+static bool subject_edit(subject *t, const edit *e, double *ms, const char **why)
+{
+    litryn_editor_source_change changes[CHANGES];
+    litryn_editor_command command = {.sequence = ++t->sequence,
+                                     .revision = litryn_editor_session_state(t->s).revision,
+                                     .kind = e->kind == EDIT_UNDO   ? LITRYN_EDITOR_UNDO
+                                             : e->kind == EDIT_REDO ? LITRYN_EDITOR_REDO
+                                                                    : LITRYN_EDITOR_SOURCE_EDIT,
+                                     .changes = changes,
+                                     .count = e->count};
+    text next;
+    if (e->kind == EDIT_UNDO || e->kind == EDIT_REDO)
+    {
+        const bool undo = e->kind == EDIT_UNDO;
+        text *from = undo ? t->undo : t->redo;
+        size_t *count = undo ? &t->undos : &t->redos;
+        CHECK(*count);
+        next = from[--*count];
+        text_push(undo ? t->redo : t->undo, undo ? &t->redos : &t->undos, t->now);
+        command.changes = NULL;
+    }
+    else
+    {
+        size_t byte = 0, units = 0;
+        for (size_t i = 0; i < e->count; ++i)
+        {
+            const change *c = &e->changes[i];
+            changes[i].from = units_to(&t->now, &byte, &units, c->from);
+            changes[i].to = units_to(&t->now, &byte, &units, c->to);
+            changes[i].text = c->insert;
+            changes[i].length = c->length;
+        }
+        next = text_edited(&t->now, e);
+        text_push(t->undo, &t->undos, t->now);
+        texts_free(t->redo, &t->redos);
+    }
+    t->now = next;
+    litryn_editor_receipt receipt = {0};
+    const double before = now_ms();
+    const litryn_result r = measured_edit(t, &command, &receipt);
+    *ms = now_ms() - before;
+    if (r != LITRYN_OK || receipt.status != LITRYN_OK)
+    {
+        *why = "the session refused the edit";
+        return false;
+    }
+    size_t length = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(t->s, &length);
+    if (length != t->now.length || memcmp(bytes, t->now.bytes, length))
+    {
+        *why = "the source is not the edited text";
+        return false;
+    }
+    return true;
+}
+
+static bool same_bytes(litryn_vector *a, litryn_vector *b)
+{
+    const bool same =
+        a->length == b->length && (!a->length || !memcmp(a->data, b->data, a->length));
+    litryn_vector_destroy(a);
+    litryn_vector_destroy(b);
+    return same;
+}
+
+static bool same_cells(const litryn_native_edit *warm, const litryn_native_edit *cold)
+{
+    litryn_native_edit_view w, c;
+    if (!warm || !cold)
+    {
+        return !warm == !cold;
+    }
+    CHECK(litryn_native_edit_get(warm, &w) == LITRYN_OK &&
+          litryn_native_edit_get(cold, &c) == LITRYN_OK);
+    if (w.count != c.count || w.targets != c.targets || w.lines != c.lines || w.pages != c.pages)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < w.count; ++i)
+    {
+        litryn_native_edit_cell a, b;
+        CHECK(litryn_native_edit_read_cell(warm, i, &a) == LITRYN_OK &&
+              litryn_native_edit_read_cell(cold, i, &b) == LITRYN_OK);
+        if (a.target != b.target || a.cluster != b.cluster || a.start != b.start ||
+            a.navigation_group != b.navigation_group || a.left != b.left || a.top != b.top ||
+            a.right != b.right || a.bottom != b.bottom || a.page != b.page || a.line != b.line ||
+            a.length != b.length || a.kind != b.kind ||
+            a.logical_before_word != b.logical_before_word ||
+            a.logical_after_word != b.logical_after_word || a.rtl != b.rtl ||
+            a.suppressed != b.suppressed || a.singleton_right != b.singleton_right)
+        {
+            const litryn_native_edit_cell *const both[2] = {&a, &b};
+            for (size_t k = 0; k < 2; ++k)
+            {
+                const litryn_native_edit_cell *x = both[k];
+                fprintf(stderr,
+                        "%s cell %zu: page %zu line %zu start %zu length %zu kind %d left %lld "
+                        "right %lld word %zu to %zu\n",
+                        k ? "new session's" : "session's", i, (size_t)x->page, (size_t)x->line,
+                        (size_t)x->start, (size_t)x->length, (int)x->kind, (long long)x->left,
+                        (long long)x->right, (size_t)x->logical_before_word,
+                        (size_t)x->logical_after_word);
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Whether the report says that a text may not go around an object: it is set as if no wrap
+ * reached it (3122, 3160 to 3164), or the texts' places had not settled before the last pass. */
+static bool wraps_refused(const litryn_editor_session *s, const litryn_live_report *report)
+{
+    litryn_editor_problem problems[16];
+    const size_t room = sizeof(problems) / sizeof(problems[0]);
+    size_t held = room;
+    for (size_t first = 0; held == room; first += held)
+    {
+        held = litryn_editor_session_problems_from(s, report, first, problems, room);
+        for (size_t i = 0; i < held; ++i)
+        {
+            const size_t code = problems[i].code;
+            if (code == 3122 || (code >= 3160 && code <= 3164))
+            {
+                return true;
+            }
+        }
+    }
+    return report->wrap_passes >= LITRYN_PUBLISHING_WRAP_PASSES;
+}
+
+/* Whether the lines of every text stand as a reader expects them (layout_checks.h). */
+static bool lines_stand(const char *name, litryn_editor_session *s,
+                        const litryn_live_report *report)
+{
+    litryn_publishing_report graph = {0};
+    if (!wraps_refused(s, report))
+    {
+        CHECK(litryn_editor_session_publishing(s, report->revision, &graph) == LITRYN_OK);
+    }
+    const size_t faults = scene_faults(name, snapshot_scene(&s->live->good), graph.result);
+    litryn_publishing_destroy(graph.result);
+    return !faults;
+}
+
+/* Why a document is refused: the phase and the status its report gives, and the code of its first
+ * problem that is no warning, 0 for none; and how often. */
+typedef struct refusal
+{
+    litryn_live_phase phase;
+    litryn_result status;
+    size_t code, count;
+} refusal;
+
+enum
+{
+    REFUSALS = 8 /* The reasons told of one document; more are counted with the last. */
+};
+
+/* What was compared with a new session's: publications, those of them written as a PDF, and the
+ * documents both refuse, each reason once. */
+typedef struct tally
+{
+    size_t compared, written, refused;
+    refusal reasons[REFUSALS];
+    size_t reason_count;
+} tally;
+
+/* Counts a document the session refuses, as a new one does. False where that is no fault of the
+ * document but one of the engine: an invalid argument with no problem listed, or given the layout,
+ * which names the problem that refuses it. */
+static bool refusal_counted(const litryn_editor_session *s, const litryn_live_report *report,
+                            tally *done)
+{
+    refusal is = {.phase = report->phase, .status = report->status};
+    litryn_editor_problem problems[16];
+    const size_t room = sizeof(problems) / sizeof(problems[0]);
+    size_t held = room;
+    for (size_t first = 0; !is.code && held == room; first += held)
+    {
+        held = litryn_editor_session_problems_from(s, report, first, problems, room);
+        for (size_t i = 0; !is.code && i < held; ++i)
+        {
+            is.code = problems[i].code < LITRYN_PUBLISHING_WARNING_BASE ? problems[i].code : 0;
+        }
+    }
+    size_t k = 0;
+    while (k < done->reason_count &&
+           (done->reasons[k].phase != is.phase || done->reasons[k].status != is.status ||
+            done->reasons[k].code != is.code))
+    {
+        ++k;
+    }
+    if (k == done->reason_count && k < REFUSALS)
+    {
+        done->reasons[done->reason_count++] = is;
+    }
+    ++done->reasons[k < REFUSALS ? k : REFUSALS - 1].count;
+    ++done->refused;
+    return is.status != LITRYN_ERROR_INVALID_ARGUMENT ||
+           (is.code && (is.phase != LITRYN_LIVE_NATIVE_LAYOUT ||
+                        report->publishing_hint != LITRYN_PUBLISHING_HINT_NONE));
+}
+
+/* Says how many documents both refused and, in brackets, of what. */
+static void refusals_print(const tally *done)
+{
+    static const char *const phases[] = {"none",          "frontend", "evaluation", "projection",
+                                         "serialization", "layout",   "outlines",   "inspection"};
+    printf("%zu refused as its are", done->refused);
+    for (size_t i = 0; i < done->reason_count; ++i)
+    {
+        const refusal *of = &done->reasons[i];
+        printf("%s%zu by the %s, %s", i ? "; " : " (", of->count, phases[of->phase],
+               litryn_result_string(of->status));
+        if (of->code)
+        {
+            printf(", problem %zu", of->code);
+        }
+    }
+    printf("%s\n", done->reason_count ? ")" : "");
+}
+
+/* The PDF a session writes of its publication, every page and each problem standing in: true when
+ * it is written. Refused, preflight must name a story for it that no stand-in mends, set overset,
+ * unplaced or overfull, or say that there are no pages: a PDF asked for wrongly is refused too, and
+ * would be the same nothing in any two sessions. */
+static bool pdf_written(litryn_editor_session *s, const litryn_live_report *r, litryn_vector *out)
+{
+    litryn_native_preflight checked = {0};
+    CHECK(litryn_editor_session_preflight(s, r->revision, r->publication, &checked) == LITRYN_OK);
+    bool refused = !checked.pages;
+    for (size_t i = 0; i < checked.stories; ++i)
+    {
+        refused = refused || (checked.flags[i] & ~(unsigned)LITRYN_NATIVE_PROOF_PROBLEM);
+    }
+    litryn_native_preflight_release(&checked);
+    CHECK(litryn_editor_session_proof(s, r->revision, r->publication, true, SIZE_MAX,
+                                      (size_t)1 << 30, true, out) ==
+          (refused ? LITRYN_ERROR_INVALID_ARGUMENT : LITRYN_OK));
+    CHECK(refused == !out->length);
+    return !refused;
+}
+
+/* Whether both sessions write the same PDF, or neither one. */
+static bool same_pdf(litryn_editor_session *a, const litryn_live_report *ra,
+                     litryn_editor_session *b, const litryn_live_report *rb, size_t *written)
+{
+    litryn_vector of_a = {0}, of_b = {0};
+    const bool x = pdf_written(a, ra, &of_a);
+    const bool y = pdf_written(b, rb, &of_b);
+    *written += x;
+    return same_bytes(&of_a, &of_b) && x == y;
+}
+
+/* The facts round byte `at`, a dot for each byte that prints nothing. */
+static void facts_print(const char *whose, const litryn_vector *facts, size_t at)
+{
+    const unsigned char *const bytes = facts->data;
+    fprintf(stderr, "%s facts round byte %zu of %zu: ", whose, at, facts->length);
+    for (size_t i = at < 120 ? 0 : at - 120; i < facts->length && i < at + 80; ++i)
+    {
+        fputc(bytes[i] < 32 || bytes[i] > 126 ? '.' : bytes[i], stderr);
+    }
+    fputc('\n', stderr);
+}
+
+/* Whether both hold the same facts; where they first differ is printed. */
+static bool same_facts(const litryn_vector *a, const litryn_vector *b)
+{
+    const unsigned char *const x = a->data, *const y = b->data;
+    size_t at = 0;
+    while (at < a->length && at < b->length && x[at] == y[at])
+    {
+        ++at;
+    }
+    if (at == a->length && at == b->length)
+    {
+        return true;
+    }
+    facts_print("its", a, at);
+    facts_print("a new session's", b, at);
+    return false;
+}
+
+/* The publication is the one a new session composes from the same bytes, trusted alike: the facts,
+ * every editing cell and the PDF, or the same refusal; of a text with Lua not trusted, which has
+ * neither facts nor PDF, the cells. Says what differs. */
+static bool equals_cold(litryn_editor_session *s, const litryn_live_report *warm, const text *t,
+                        bool trusts, tally *done, const char **why)
+{
+    litryn_u64 sequence = 0;
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *cold = NULL;
+    litryn_live_report report;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_filled(true), 7, &policy, t->bytes,
+                                                  t->length, NULL, 0, NULL, &cold) == LITRYN_OK);
+    if (trusts)
+    {
+        session_trusts(cold, &sequence);
+    }
+    CHECK(litryn_editor_session_prepare(cold, &report) == LITRYN_OK);
+    *why = NULL;
+    if (warm->phase != report.phase || warm->status != report.status)
+    {
+        fprintf(stderr, "phase %d status %d, new session: phase %d status %d\n", (int)warm->phase,
+                (int)warm->status, (int)report.phase, (int)report.status);
+        *why = "the outcome is not a new session's";
+    }
+    else if (report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK)
+    {
+        ++done->compared;
+        const size_t cap = (size_t)1 << 30;
+        litryn_vector a = {0}, b = {0};
+        const litryn_result ra =
+            litryn_editor_session_facts(s, warm->revision, warm->publication, cap, &a);
+        const litryn_result rb =
+            litryn_editor_session_facts(cold, report.revision, report.publication, cap, &b);
+        *why = !same_facts(&a, &b) || ra != rb ? "the facts differ" : NULL;
+        litryn_vector_destroy(&a);
+        litryn_vector_destroy(&b);
+        litryn_live_snapshot ws, cs;
+        CHECK(litryn_editor_session_snapshot(s, &ws) == LITRYN_OK &&
+              litryn_editor_session_snapshot(cold, &cs) == LITRYN_OK);
+        *why = !*why && !same_cells(ws.interaction, cs.interaction) ? "the editing cells differ"
+                                                                    : *why;
+        const bool painted = !litryn_editor_session_authorized(cold) ||
+                             same_pdf(s, warm, cold, &report, &done->written);
+        *why = !*why && !painted ? "the PDF differs" : *why;
+        *why =
+            !*why && !lines_stand("a new session", cold, &report) ? "its lines stand wrong" : *why;
+    }
+    else if (!refusal_counted(cold, &report, done))
+    {
+        *why = "it is refused, a new session's too, for a wrong argument and not for a problem";
+    }
+    litryn_editor_session_destroy(cold);
+    return !*why;
+}
+
+/* Every page of the current text exact, as the editor completes a publication made for a view. */
+static void subject_complete(subject *t)
+{
+    view_set(t, false, false);
+    CHECK(litryn_editor_session_prepare(t->s, &t->report) == LITRYN_OK);
+}
+
+static bool subject_ready(const subject *t)
+{
+    return t->report.phase == LITRYN_LIVE_READY && t->report.status == LITRYN_OK;
+}
+
+/* Whether an edit of `set` would say little about what the set is for: the text is refused, or a
+ * list or block of a text of them may stand in it as its own source, one long paragraph. */
+static bool subject_says_little(const subject *t, edit_set set)
+{
+    litryn_editor_problem problem;
+    return !subject_ready(t) || (set == EDITS_SCOPED && litryn_editor_session_problems_from(
+                                                            t->s, &t->report, 0, &problem, 1));
+}
+
+static edit_kind kind_draw(random_state *r, const subject *t, edit_set set)
+{
+    /* It is mostly undone at once. */
+    if (t->undos && subject_says_little(t, set) && random_below(r, 4))
+    {
+        return EDIT_UNDO;
+    }
+    for (;;)
+    {
+        size_t total = 0;
+        for (size_t k = 0; k < EDIT_KINDS; ++k)
+        {
+            total += kind_weights[set][k];
+        }
+        size_t at = random_below(r, total);
+        size_t k = 0;
+        for (; at >= kind_weights[set][k]; ++k)
+        {
+            at -= kind_weights[set][k];
+        }
+        if ((k != EDIT_UNDO || t->undos) && (k != EDIT_REDO || t->redos))
+        {
+            return (edit_kind)k;
+        }
+    }
+}
+
+/* A change to the bytes already there makes no step Undo could take back. */
+static bool edit_is_nothing(const text *t, const edit *e)
+{
+    bool nothing = e->count != 0;
+    for (size_t i = 0; i < e->count; ++i)
+    {
+        const change *c = &e->changes[i];
+        nothing = nothing && c->to - c->from == c->length &&
+                  !memcmp(t->bytes + c->from, c->insert, c->length);
+    }
+    return nothing;
+}
+
+/* The next edit of t within the text's start or its end. */
+static void edit_draw(edit *e, random_state *r, const subject *t, edit_set set, bool *at_end)
+{
+    for (;;)
+    {
+        *at_end = random_below(r, 2) != 0;
+        const text *now = &t->now;
+        const size_t body = find_from(now, 0, now->length, "){\n");
+        const size_t middle = find_from(now, 0, now->length, front_end);
+        const size_t end = find_from(now, 0, now->length, back_start);
+        /* A text whose marks an edit broke is edited anywhere. */
+        size_t from = body == SIZE_MAX ? 0 : body + 3, to = now->length;
+        if (middle != SIZE_MAX && end != SIZE_MAX && middle < end && from < middle)
+        {
+            to = *at_end ? to : middle;
+            from = *at_end ? end + strlen(back_start) : from;
+        }
+        if (edit_make(e, kind_draw(r, t, set), now, r, from, to) && !edit_is_nothing(now, e))
+        {
+            return;
+        }
+    }
+}
+
+static void keep_text(const char *directory, uint64_t seed, size_t number, const char *name,
+                      const text *t)
+{
+    char path[1024];
+    const int n = snprintf(path, sizeof(path), "%s/random-%llu-%zu-%s.litryn", directory,
+                           (unsigned long long)seed, number, name);
+    CHECK(n > 0 && (size_t)n < sizeof(path));
+    FILE *f = fopen(path, "wb");
+    CHECK(f && fwrite(t->bytes, 1, t->length, f) == t->length && !fclose(f));
+    fprintf(stderr, "  %s\n", path);
+}
+
+/* Whether the last build went on from the one before, failed, and was composed whole instead: its
+ * publication is right and shows nothing of the fault. */
+static bool subject_fell_back(const subject *t)
+{
+    if (!subject_ready(t) || t->report.flow_speculation_failure == LITRYN_OK)
+    {
+        return false;
+    }
+    fprintf(stderr, "a build's own attempt failed with status %d\n",
+            (int)t->report.flow_speculation_failure);
+    return true;
+}
+
+/* The publication after an edit, all its pages composed, compared with a new session's. What a
+ * build that goes on from the last one refuses, as a verified one does what it finds wrong, a
+ * later build composes whole and takes: the edit's own must have been taken too. */
+static void edit_compared(subject *t, tally *done, const char **why)
+{
+    const bool edited = subject_ready(t);
+    bool whole = subject_fell_back(t);
+    subject_complete(t);
+    whole = whole || subject_fell_back(t);
+    if (whole)
+    {
+        *why = "a build going on from the last one failed and was composed whole";
+        return;
+    }
+    if (!edited && subject_ready(t))
+    {
+        *why = "only a build after the edit's own takes it";
+        return;
+    }
+    equals_cold(t->s, &t->report, &t->now, t->trusts, done, why);
+}
+
+/* The documents a run makes: of anything; with a footnote in every paragraph and nothing but
+ * paragraphs about them, where the edits are to their words and nearly every build goes on from
+ * the last; with objects their text goes around, which the edits move; of lists and blocks inside
+ * one another, which the edits split, join, make and take away; with calls in error, which the
+ * edits put and make right; with calls of the document's own commands, which the edits put and
+ * change, and what they read, most of them trusted; or of several texts, whose pages, frames and
+ * headers the edits change too; or of anything in EB Garamond, which draws the ffi of "office",
+ * the ff of "waffle" and the fi of "field" as one glyph. */
+typedef enum document_kind
+{
+    DOCUMENT_ANY,
+    DOCUMENT_NOTED,
+    DOCUMENT_WRAPPED,
+    DOCUMENT_SCOPED,
+    DOCUMENT_PROBLEMS,
+    DOCUMENT_CALLS,
+    DOCUMENT_LIGATURES,
+    DOCUMENT_TEXTS,
+    DOCUMENT_KINDS
+} document_kind;
+
+static const char *const document_names[DOCUMENT_KINDS] = {
+    "", " noted", " wrapped", " scoped", " problems", " calls", " ligatures", " texts"};
+
+/* `edits` random edits of the document of `kind` that `seed` makes, each compared with a new
+ * session. */
+static bool check_seed(uint64_t seed, size_t edits, document_kind kind)
+{
+    static const edit_set sets[DOCUMENT_KINDS] = {EDITS_ANY,    EDITS_LOCAL,    EDITS_WRAPPED,
+                                                  EDITS_SCOPED, EDITS_PROBLEMS, EDITS_CALLS,
+                                                  EDITS_ANY,    EDITS_TEXTS};
+    const edit_set set = sets[kind];
+    const bool scoped = kind == DOCUMENT_SCOPED;
+    random_state r = {seed ^ 0x5bd1e995u};
+    /* One draw to a statement: within one, each compiler orders them its own way and would make
+     * another document of the seed. */
+    document_shape shape = {0};
+    shape.notes = random_below(&r, 2) ? NOTES_SOME : NOTES_NONE;
+    shape.structure = random_below(&r, 3) != 0;
+    shape.contents = !random_below(&r, 4);
+    shape.columns = 1 + (unsigned)random_below(&r, 3) / 2;
+    if (kind == DOCUMENT_NOTED)
+    {
+        shape = (document_shape){.notes = NOTES_EVERYWHERE, .columns = shape.columns};
+    }
+    shape.objects = kind == DOCUMENT_WRAPPED;
+    shape.problems = kind == DOCUMENT_PROBLEMS;
+    shape.calls = kind == DOCUMENT_CALLS;
+    shape.noting = shape.calls && !random_below(&r, 4);
+    const bool trusts = shape.calls && random_below(&r, 4);
+    shape.ligatures = kind == DOCUMENT_LIGATURES;
+    shape.scoped = scoped;
+    shape.around = scoped ? (unsigned)random_below(&r, sizeof(arounds) / sizeof(arounds[0])) : 0;
+    /* A block of the scoped text holds several paragraphs. */
+    const size_t part = scoped ? 4 : 1;
+    const size_t middle = random_below(&r, 60 / part);
+    const size_t before_it = 4 + random_below(&r, 30 / part);
+    const size_t after_it = 2 + random_below(&r, 20 / part);
+    shape.texts = kind == DOCUMENT_TEXTS;
+    text source = shape.texts ? document_of_texts(seed, &shape)
+                              : document_make(seed, &shape, before_it, middle, after_it);
+    static subject t;
+    const char *asked = getenv("LITRYN_RANDOM_VERIFY");
+    const bool verified = asked ? *asked != '0' : kind == DOCUMENT_NOTED || seed % 4 == 3;
+    subject_open(&t, &source, verified, trusts);
+    text_free(&source);
+    /* A document neither session sets would agree with anything. */
+    if (!subject_ready(&t) || !lines_stand("the document", t.s, &t.report))
+    {
+        fprintf(stderr, "FAIL seed %llu%s: %s: phase %d status %d\n", (unsigned long long)seed,
+                document_names[kind],
+                subject_ready(&t) ? "its lines stand wrong" : "the document does not open",
+                (int)t.report.phase, (int)t.report.status);
+        const char *directory = getenv("LITRYN_RANDOM_KEEP");
+        if (directory)
+        {
+            keep_text(directory, seed, 0, "opened", &t.now);
+        }
+        subject_close(&t);
+        return false;
+    }
+    tally done = {0};
+    static edit e;
+    const char *why = NULL;
+    size_t k = 0;
+    for (; k < edits && !why; ++k)
+    {
+        bool at_end = false;
+        edit_draw(&e, &r, &t, set, &at_end);
+        /* Mostly as the editor publishes, two pages exact and then the rest; some edits leave the
+         * rest to a later one, as keys typed faster than the pages are completed do. */
+        view_set(&t, random_below(&r, 4) != 0, at_end);
+        text before = text_copy(&t.now);
+        double ms;
+        /* One that sets nothing is always compared: a new session refuses it too. */
+        if (subject_edit(&t, &e, &ms, &why) &&
+            (k + 1 == edits || random_below(&r, 3) || !subject_ready(&t)))
+        {
+            edit_compared(&t, &done, &why);
+        }
+        if (why)
+        {
+            /* Whether the last edit alone shows it, on a session opened at the text before it. */
+            const char *alone = NULL;
+            static subject again;
+            subject_open(&again, &before, verified, trusts);
+            if (e.count && subject_edit(&again, &e, &ms, &alone))
+            {
+                edit_compared(&again, &done, &alone);
+            }
+            subject_close(&again);
+            fprintf(stderr, "FAIL seed %llu%s edit %zu (%s): %s; %s\n", (unsigned long long)seed,
+                    document_names[kind], k, kind_names[e.kind], why,
+                    alone ? "this edit alone shows it" : "only after the edits before it");
+            for (size_t i = 0; i < e.count && i < 3; ++i)
+            {
+                fprintf(stderr, "  bytes %zu to %zu become \"%.*s\"\n", e.changes[i].from,
+                        e.changes[i].to, (int)e.changes[i].length, e.changes[i].insert);
+            }
+            const char *directory = getenv("LITRYN_RANDOM_KEEP");
+            if (directory)
+            {
+                keep_text(directory, seed, k, "before", &before);
+                keep_text(directory, seed, k, "after", &t.now);
+            }
+        }
+        text_free(&before);
+    }
+    subject_close(&t);
+    if (!why)
+    {
+        printf("PASS seed %llu%s: %zu edits, %zu publications a new session's (%zu PDFs), ",
+               (unsigned long long)seed, document_names[kind], k, done.compared, done.written);
+        refusals_print(&done);
+    }
+    return !why;
+}
+
+/* The same `edits` local edits in documents whose middles hold 0 blocks, `middle` and three times
+ * that: a line for each, the milliseconds and the capacity passes at each length.
+ * An edit is made in the shortest text and carried to the others by its distance from the nearer
+ * end, where all three are the same. */
+static bool cost_seed(uint64_t seed, size_t edits, size_t middle, const document_shape *shape)
+{
+    static subject t[SIZES];
+    random_state r = {seed ^ 0x5bd1e995u};
+    for (size_t i = 0; i < SIZES; ++i)
+    {
+        text source = document_make(seed, shape, 90, (size_t[]){150, middle, middle * 3}[i], 60);
+        subject_open(&t[i], &source, false, false);
+        text_free(&source);
+        CHECK(t[i].report.phase == LITRYN_LIVE_READY && t[i].report.status == LITRYN_OK);
+        litryn_live_snapshot snap;
+        litryn_native_edit_view view;
+        CHECK(litryn_editor_session_snapshot(t[i].s, &snap) == LITRYN_OK && snap.interaction &&
+              litryn_native_edit_get(snap.interaction, &view) == LITRYN_OK);
+        printf("%s%zu", i ? " " : "pages ", view.pages);
+    }
+    printf("\n");
+    static edit e;
+    static edit carried;
+    for (size_t k = 0; k < edits; ++k)
+    {
+        bool at_end = false;
+        edit_draw(&e, &r, &t[0], EDITS_LOCAL, &at_end);
+        const size_t shortest = t[0].now.length;
+        printf("edit %zu %s %s", k, kind_names[e.kind], at_end ? "end" : "start");
+        for (size_t i = 0; i < SIZES; ++i)
+        {
+            carried = e;
+            for (size_t c = 0; c < e.count; ++c)
+            {
+                const size_t moved =
+                    at_end ? t[i].now.length - (i ? shortest : t[i].now.length) : 0;
+                carried.changes[c].from += moved;
+                carried.changes[c].to += moved;
+                carried.changes[c].insert = e.inserted;
+            }
+            view_set(&t[i], true, at_end);
+            double ms;
+            const char *why = NULL;
+            const bool made = subject_edit(&t[i], &carried, &ms, &why);
+            if (!made)
+            {
+                fprintf(stderr, "\nseed %llu edit %zu: %s\n", (unsigned long long)seed, k, why);
+            }
+            CHECK(made && t[i].report.phase == LITRYN_LIVE_READY);
+            printf(" | %.2f %zu", ms, t[i].report.flow_passes);
+        }
+        printf("\n");
+        fflush(stdout);
+    }
+    for (size_t i = 0; i < SIZES; ++i)
+    {
+        subject_close(&t[i]);
+    }
+    return true;
+}
+
+/* A publication compared with a new session's of a text one letter apart: must be found to differ.
+ */
+static bool difference_found(void)
+{
+    const document_shape shape = {.notes = true, .columns = 1};
+    text source = document_make(1, &shape, 12, 0, 4);
+    static subject t;
+    subject_open(&t, &source, false, false);
+    tally done = {0};
+    const char *why = NULL;
+    CHECK(equals_cold(t.s, &t.report, &source, false, &done, &why) && done.compared == 1 &&
+          done.written == 1);
+    const size_t at = find_from(&source, 0, source.length, "The last words.");
+    CHECK(at != SIZE_MAX);
+    source.bytes[at + 4] = 'm';
+    CHECK(!equals_cold(t.s, &t.report, &source, false, &done, &why) && done.compared == 2);
+    text_free(&source);
+    subject_close(&t);
+    printf("PASS a difference of one letter is found: %s\n", why);
+    return true;
+}
+
+/* One edit of the text in the file at `path`: bytes [from, to) become `insert`. A failure the
+ * random edits found, made small enough to read. */
+static bool replay(const char *path, size_t from, size_t to, const char *insert)
+{
+    static char buffer[TEXT_CAP];
+    FILE *f = fopen(path, "rb");
+    CHECK(f);
+    text source = {.bytes = buffer, .length = fread(buffer, 1, sizeof(buffer) - 1, f)};
+    CHECK(!fclose(f) && from <= to && to <= source.length && strlen(insert) < INSERT_CAP);
+    buffer[source.length] = '\0';
+    static subject t;
+    static edit e;
+    const char *asked = getenv("LITRYN_RANDOM_VERIFY");
+    subject_open(&t, &source, asked && *asked != '0', getenv("LITRYN_RANDOM_TRUST") != NULL);
+    if (!subject_ready(&t))
+    {
+        printf("the document does not open: phase %d status %d, layout phase %zu, flow outcome %u, "
+               "story %zu\n",
+               (int)t.report.phase, (int)t.report.status, t.report.layout_phase,
+               t.report.flow_outcome, t.report.flow_failed);
+        subject_close(&t);
+        return false;
+    }
+    strcpy(e.inserted, insert);
+    one_change(&e, from, to);
+    double ms;
+    tally done = {0};
+    const char *why = NULL;
+    const bool same = subject_edit(&t, &e, &ms, &why) &&
+                      equals_cold(t.s, &t.report, &t.now, t.trusts, &done, &why);
+    printf("%s\n", same ? "a new session's" : why);
+    subject_close(&t);
+    return same;
+}
+
+/* The faces of every family a text may name. */
+static litryn_font_resource *every_family_open(void)
+{
+    const char *families[64];
+    size_t named = 0;
+    for (size_t k = 0; k < litryn_font_catalogue_family_count(); ++k)
+    {
+        const litryn_font_catalogue_family *family = litryn_font_catalogue_family_at(k);
+        CHECK(named < sizeof(families) / sizeof(families[0]));
+        families[named] = family->name;
+        named += family->kind != LITRYN_FONT_CATALOGUE_FALLBACK;
+    }
+    return session_families_open(families, named);
+}
+
+/* Opens each file, its Lua trusted, and says what stands wrong on its pages, or why it is refused.
+ * How many do not stand as they should. */
+static size_t files_opened(char **paths, size_t count)
+{
+    static char buffer[TEXT_CAP];
+    size_t wrong = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        FILE *f = fopen(paths[i], "rb");
+        CHECK(f);
+        const text source = {.bytes = buffer, .length = fread(buffer, 1, sizeof(buffer) - 1, f)};
+        CHECK(!fclose(f));
+        static subject t;
+        subject_open(&t, &source, false, true);
+        tally done = {0};
+        if (!subject_ready(&t))
+        {
+            wrong += !refusal_counted(t.s, &t.report, &done);
+            printf("%s: ", paths[i]);
+            refusals_print(&done);
+        }
+        else
+        {
+            const bool stand = lines_stand(paths[i], t.s, &t.report);
+            wrong += !stand;
+            printf("%s: %s\n", paths[i], stand ? "stands" : "its lines stand wrong");
+        }
+        fflush(stdout);
+        subject_close(&t);
+    }
+    return wrong;
+}
+
+/* The kind of documents an option names, DOCUMENT_KINDS for none. */
+static unsigned kind_named(const char *option)
+{
+    static const char *const options[DOCUMENT_KINDS] = {"--seeds",     "--noted",    "--wrapped",
+                                                        "--scoped",    "--problems", "--calls",
+                                                        "--ligatures", "--texts"};
+    unsigned kind = 0;
+    while (kind < DOCUMENT_KINDS && strcmp(option, options[kind]))
+    {
+        ++kind;
+    }
+    return kind;
+}
+
+/* No arguments: the fixed seeds of every kind of documents (document_kind); --seeds, --noted,
+ * --wrapped, --scoped, --problems, --calls, --ligatures, --texts, one or more: of those kinds.
+ * LITRYN_FUZZ_ROUNDS=N makes them N times as many. One of these with FROM COUNT EDITS: those seeds
+ * of its documents, going on past a failure. LITRYN_RANDOM_VERIFY=0 or 1: no session, or each,
+ * checks its own work as it goes on (else some).
+ * --replay FILE FROM TO TEXT: one edit of a file, compared with a new session; its Lua trusted with
+ * LITRYN_RANDOM_TRUST set.
+ * --open FILE...: each file opened, to see how its lines stand.
+ * --cost SEED EDITS MIDDLE plain|notes|structure: what the same edits cost at three lengths. */
+int main(int argc, char **argv)
+{
+    test_allocator_state fonts = {0};
+    if (!session_fonts(&fonts))
+    {
+        return 1;
+    }
+    const bool opens = argc > 2 && !strcmp(argv[1], "--open");
+    litryn_font_resource *const faces =
+        opens ? every_family_open() : session_families_open(session_usual_families, 2);
+    CHECK(faces);
+    size_t failed = 0;
+    if (opens)
+    {
+        failed = files_opened(argv + 2, (size_t)argc - 2);
+    }
+    else if (argc == 6 && !strcmp(argv[1], "--cost"))
+    {
+        const document_shape shape = {.notes = strcmp(argv[5], "notes") ? NOTES_NONE : NOTES_SOME,
+                                      .structure = !strcmp(argv[5], "structure"),
+                                      .columns = 1};
+        failed = !cost_seed(strtoull(argv[2], NULL, 10), (size_t)strtoull(argv[3], NULL, 10),
+                            (size_t)strtoull(argv[4], NULL, 10), &shape);
+    }
+    else if (argc == 6 && !strcmp(argv[1], "--replay"))
+    {
+        failed = !replay(argv[2], (size_t)strtoull(argv[3], NULL, 10),
+                         (size_t)strtoull(argv[4], NULL, 10), argv[5]);
+    }
+    else
+    {
+        const bool given = argc == 5 && kind_named(argv[2]) == DOCUMENT_KINDS;
+        bool run[DOCUMENT_KINDS] = {0};
+        for (int i = 1; i < (given ? 2 : argc); ++i)
+        {
+            const unsigned kind = kind_named(argv[i]);
+            CHECK(kind < DOCUMENT_KINDS);
+            run[kind] = true;
+        }
+        const char *rounds = getenv("LITRYN_FUZZ_ROUNDS");
+        const uint64_t from = given ? strtoull(argv[2], NULL, 10) : 1;
+        const uint64_t count =
+            given ? strtoull(argv[3], NULL, 10)
+                  : (test_size_reduced() ? 2u : 12u) * (rounds ? strtoull(rounds, NULL, 10) : 1u);
+        const size_t edits = given ? (size_t)strtoull(argv[4], NULL, 10) : 25;
+        CHECK(difference_found());
+        size_t documents = 0;
+        for (uint64_t seed = from; seed < from + count; ++seed)
+        {
+            for (unsigned kind = 0; kind < DOCUMENT_KINDS; ++kind)
+            {
+                if (argc == 1 || run[kind])
+                {
+                    ++documents;
+                    failed += !check_seed(seed, edits, (document_kind)kind);
+                }
+            }
+            fflush(stdout);
+        }
+        printf("%zu of %zu documents failed\n", failed, documents);
+    }
+    session_families_close(faces);
+    litryn_font_opentype_destroy(session_native.fonts);
+    return failed ? 1 : 0;
+}

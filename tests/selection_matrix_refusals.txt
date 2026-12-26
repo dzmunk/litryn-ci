@@ -1,0 +1,145 @@
+What test_selection_matrix.c finds a command does not do, by construct, command, outcome, reason and selection (written by its --list), and with --ligatures alone. A line goes when it is no longer so.
+ligatures: page-number | type | wrong | no caret left | before, ^
+artwork-use | strong | unavailable | target | whole, backward whole
+artwork-use | emphasis | unavailable | target | whole, backward whole
+artwork-use | strike | unavailable | target | whole, backward whole
+artwork-use | superscript | unavailable | target | whole, backward whole
+artwork-use | subscript | unavailable | target | whole, backward whole
+artwork-use | underline | unavailable | target | whole, backward whole
+artwork-use | font | refused | target | whole, backward whole
+artwork-use | size | refused | target | whole, backward whole
+artwork-use | colour | refused | target | whole, backward whole
+artwork-use | text-style | refused | target | whole, backward whole
+command | paste-over | unavailable | lua | whole, backward whole, spans, backward spans, from-above, backward from-above, to-below, backward to-below, from-it, backward from-it, to-it, backward to-it
+command | paste-below | unavailable | lua | whole, backward whole, spans, backward spans, from-above, backward from-above, to-below, backward to-below, from-it, backward from-it, to-it, backward to-it
+command-alone | delete | nothing | - | caret
+command-alone | backspace | nothing | - | caret
+command-alone | - | unselectable | - | starts-in, ends-in
+command-alone | paste-over | unavailable | lua | spans, backward spans, from-above, backward from-above, to-below, backward to-below
+command-alone | paste-below | unavailable | lua | spans, backward spans, from-above, backward from-above, to-below, backward to-below
+command-blocks | delete | nothing | - | caret
+command-blocks | backspace | nothing | - | caret
+command-blocks | - | unselectable | - | starts-in, ends-in
+command-blocks | paste-over | unavailable | lua | spans, backward spans, from-above, backward from-above, to-below, backward to-below
+command-blocks | paste-below | unavailable | lua | spans, backward spans, from-above, backward from-above, to-below, backward to-below
+command-body | - | unselectable | - | starts-in, ends-in
+command-body | paste-over | unavailable | lua | spans, backward spans, from-above, backward from-above, to-below, backward to-below
+command-body | paste-below | unavailable | lua | spans, backward spans, from-above, backward from-above, to-below, backward to-below
+command-in-block | backspace | nothing | - | caret
+command-in-block | delete | nothing | - | caret
+command-in-block | - | unselectable | - | starts-in, ends-in
+command-in-block | paste-over | unavailable | lua | spans, backward spans, from-above, backward from-above, to-below, backward to-below
+command-in-block | paste-below | unavailable | lua | spans, backward spans, from-above, backward from-above, to-below, backward to-below
+comment-line-between | - | unselectable | - | from-it, to-it
+figure | delete | nothing | - | caret
+figure | backspace | nothing | - | caret
+figure | enter | refused | caption | caret
+figure | heading | refused | boundary | inside, backward inside, whole, backward whole
+figure | list | refused | boundary | inside, backward inside, whole, backward whole
+figure | numbered | refused | boundary | inside, backward inside, whole, backward whole
+figure | quote | refused | boundary | inside, backward inside, whole, backward whole
+figure | paste-over | unavailable | place | starts-in, backward starts-in, ends-in, backward ends-in
+item-literal | heading | refused | boundary | inside, backward inside, whole, backward whole
+item-literal | quote | refused | boundary | inside, backward inside, whole, backward whole
+list-item | heading | refused | boundary | inside, backward inside, whole, backward whole
+list-item | quote | refused | boundary | inside, backward inside, whole, backward whole
+list-items | heading | refused | boundary | inside, backward inside, whole, backward whole
+list-items | quote | refused | boundary | inside, backward inside, whole, backward whole
+maths | strong | unavailable | target | whole, backward whole
+maths | emphasis | unavailable | target | whole, backward whole
+maths | superscript | unavailable | target | whole, backward whole
+maths | subscript | unavailable | target | whole, backward whole
+newline | strong | unavailable | target | whole, backward whole
+newline | emphasis | unavailable | target | whole, backward whole
+newline | strike | unavailable | target | whole, backward whole
+newline | superscript | unavailable | target | whole, backward whole
+newline | subscript | unavailable | target | whole, backward whole
+newline | underline | unavailable | target | whole, backward whole
+newline | font | refused | target | whole, backward whole
+newline | size | refused | target | whole, backward whole
+newline | colour | refused | target | whole, backward whole
+newline | text-style | refused | target | whole, backward whole
+object | strong | unavailable | target | whole, backward whole
+object | emphasis | unavailable | target | whole, backward whole
+object | strike | unavailable | target | whole, backward whole
+object | superscript | unavailable | target | whole, backward whole
+object | subscript | unavailable | target | whole, backward whole
+object | underline | unavailable | target | whole, backward whole
+object | font | refused | target | whole, backward whole
+object | size | refused | target | whole, backward whole
+object | colour | refused | target | whole, backward whole
+object | text-style | refused | target | whole, backward whole
+problem-name | delete | nothing | - | caret
+problem-name | backspace | nothing | - | caret
+problem-name | strong | unavailable | malformed-text | whole, backward whole
+problem-name | emphasis | unavailable | malformed-text | whole, backward whole
+problem-name | strike | unavailable | malformed-text | whole, backward whole
+problem-name | superscript | unavailable | malformed-text | whole, backward whole
+problem-name | subscript | unavailable | malformed-text | whole, backward whole
+problem-name | underline | unavailable | malformed-text | whole, backward whole
+problem-name | font | refused | malformed-text | whole, backward whole
+problem-name | size | refused | malformed-text | whole, backward whole
+problem-name | colour | refused | malformed-text | whole, backward whole
+problem-name | text-style | refused | malformed-text | whole, backward whole
+problem-name | paste-over | unavailable | command | whole, backward whole, spans, backward spans, from-above, backward from-above, to-below, backward to-below, from-it, backward from-it, to-it, backward to-it
+problem-name | paste-below | unavailable | command | whole, backward whole, spans, backward spans, from-above, backward from-above, to-below, backward to-below, from-it, backward from-it, to-it, backward to-it
+problem-word | strong | unavailable | malformed-text | whole, backward whole
+problem-word | emphasis | unavailable | malformed-text | whole, backward whole
+problem-word | strike | unavailable | malformed-text | whole, backward whole
+problem-word | superscript | unavailable | malformed-text | whole, backward whole
+problem-word | subscript | unavailable | malformed-text | whole, backward whole
+problem-word | underline | unavailable | malformed-text | whole, backward whole
+problem-word | font | refused | malformed-text | whole, backward whole
+problem-word | size | refused | malformed-text | whole, backward whole
+problem-word | colour | refused | malformed-text | whole, backward whole
+problem-word | text-style | refused | malformed-text | whole, backward whole
+problem-word | paste-over | unavailable | command | whole, backward whole, spans, backward spans, from-above, backward from-above, to-below, backward to-below, from-it, backward from-it, to-it, backward to-it
+problem-word | paste-below | unavailable | command | whole, backward whole, spans, backward spans, from-above, backward from-above, to-below, backward to-below, from-it, backward from-it, to-it, backward to-it
+table-cell | delete | nothing | - | caret
+table-cell | backspace | nothing | - | caret
+table-cell | heading | refused | boundary | inside, backward inside, whole, backward whole
+table-cell | list | refused | selection | inside, backward inside, whole, backward whole
+table-cell | numbered | refused | selection | inside, backward inside, whole, backward whole
+table-cell | quote | refused | selection | inside, backward inside, whole, backward whole
+table-cell | paste-over | unavailable | place | starts-in, backward starts-in, ends-in, backward ends-in
+table-cells | delete | nothing | - | caret
+table-cells | backspace | nothing | - | caret
+table-cells | heading | refused | boundary | inside, backward inside, whole, backward whole
+table-cells | list | refused | selection | inside, backward inside, whole, backward whole
+table-cells | numbered | refused | selection | inside, backward inside, whole, backward whole
+table-cells | quote | refused | selection | inside, backward inside, whole, backward whole
+table-cells | paste-over | unavailable | place | whole, backward whole, starts-in, backward starts-in, ends-in, backward ends-in
+verb | paste-over | unavailable | place | starts-in, backward starts-in, ends-in, backward ends-in
+verbatim | type-formatted | unavailable | profile | caret
+verbatim | strong | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim | emphasis | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim | strike | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim | superscript | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim | subscript | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim | underline | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim | font | refused | profile | inside, backward inside, whole, backward whole
+verbatim | size | refused | profile | inside, backward inside, whole, backward whole
+verbatim | colour | refused | profile | inside, backward inside, whole, backward whole
+verbatim | text-style | refused | profile | inside, backward inside, whole, backward whole
+verbatim | align | refused | profile | inside, backward inside, whole, backward whole
+verbatim | keep | refused | profile | inside, backward inside, whole, backward whole
+verbatim | heading | refused | profile | inside, backward inside, whole, backward whole
+verbatim | paste-over | unavailable | place | starts-in, backward starts-in, ends-in, backward ends-in
+verbatim-line | type-formatted | unavailable | profile | caret
+verbatim-line | strong | unavailable | profile | inside, backward inside
+verbatim-line | emphasis | unavailable | profile | inside, backward inside
+verbatim-line | strike | unavailable | profile | inside, backward inside
+verbatim-line | superscript | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim-line | subscript | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim-line | underline | unavailable | profile | inside, backward inside
+verbatim-line | font | refused | profile | inside, backward inside
+verbatim-line | size | refused | profile | inside, backward inside
+verbatim-line | colour | refused | profile | inside, backward inside
+verbatim-line | text-style | refused | profile | inside, backward inside
+verbatim-line | align | refused | profile | inside, backward inside, whole, backward whole
+verbatim-line | keep | refused | profile | inside, backward inside, whole, backward whole
+verbatim-line | heading | refused | profile | inside, backward inside, whole, backward whole
+verbatim-line | paste-over | unavailable | place | starts-in, backward starts-in, ends-in, backward ends-in
+verb-bracket | paste-over | unavailable | place | starts-in, backward starts-in, ends-in, backward ends-in
+verb-literal | paste-over | unavailable | place | starts-in, backward starts-in, ends-in, backward ends-in
+verb-literal-dot | paste-over | unavailable | place | starts-in, backward starts-in, ends-in, backward ends-in

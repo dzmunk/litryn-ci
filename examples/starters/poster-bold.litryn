@@ -1,0 +1,28 @@
+-- A bold landscape poster on A3 for a film night, with big type over coloured stripes. Click any
+-- text to type over it; the stripes are ordinary rectangles you can recolour or move.
+\document(width: 420mm, height: 297mm, font-family: "Inter", hyphenate: false)
+\let(black-ink: (r: 18, g: 18, b: 18), red: (r: 230, g: 57, b: 70), cream: (r: 241, g: 233, b: 218),
+  teal: (r: 42, g: 157, b: 143), mustard: (r: 233, g: 196, b: 106))
+
+\style(kicker, font-size: 20pt, font-weight: 700, caps: all, tracking: 0.3em, color: mustard,
+  space-after: 12pt)
+\style(headline, font-size: 150pt, leading: 170pt, font-weight: 900, tracking: -0.04em,
+  color: cream, space-after: 10pt)
+\style(lede, font-size: 26pt, leading: 34pt, color: cream)
+\style(when, font-size: 34pt, leading: 40pt, font-weight: 800, color: black-ink, space-after: 6pt)
+\style(where, font-size: 18pt, leading: 26pt, font-weight: 500, color: black-ink)
+
+\page(poster){
+  \rectangle(area: page, fill: black-ink)
+  \rectangle(x: 330mm, y: 0mm, width: 30mm, height: 297mm, fill: red)
+  \rectangle(x: 360mm, y: 0mm, width: 30mm, height: 297mm, fill: mustard)
+  \rectangle(x: 390mm, y: 0mm, width: 30mm, height: 297mm, fill: teal)
+  \frame(main, x: 28mm, y: 34mm, width: 290mm){\block(kicker){The Rialto Film Club presents}
+
+\block(headline){Cinema\newline Paradiso}
+
+\block(lede){An outdoor screening under the stars. Bring a blanket; we bring the popcorn.}}
+  \rectangle(x: 28mm, y: 222mm, width: 280mm, height: 48mm, fill: cream)
+  \frame(when, x: 40mm, y: 232mm, width: 130mm, text-style: when){Friday 16 July\newline 9:30 pm}
+  \frame(where, x: 180mm, y: 234mm, width: 122mm, text-style: where){Castle Gardens, Northam\newline Tickets £6 at rialto.example}
+}

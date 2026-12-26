@@ -1,0 +1,27 @@
+-- A modern exhibition poster on A3, with a drawn landscape that you can replace with your own
+-- photograph: select the picture and choose another file. Click any text to type over it.
+\document(size: a3, font-family: "Inter")
+\let(night: (r: 38, g: 54, b: 92), sand: (r: 246, g: 231, b: 207), coral: (r: 226, g: 110, b: 76))
+
+\style(kicker, font-size: 16pt, font-weight: 600, caps: all, tracking: 0.3em, color: coral,
+  space-after: 10pt)
+\style(headline, font-size: 104pt, leading: 98pt, font-weight: 800, tracking: -0.035em,
+  color: night, space-after: 18pt)
+\style(lede, font-size: 22pt, leading: 30pt, color: night)
+\style(dates, font-size: 26pt, leading: 32pt, font-weight: 700, color: night, space-after: 4pt)
+\style(venue, font-size: 15pt, leading: 21pt, color: night)
+
+\page(poster){
+  \rectangle(area: page, fill: sand)
+  \group(x: 0mm, y: 0mm, width: 297mm, height: 210mm, fit: cover, clip: bounds){
+    \image("images/mountains.svg", alt: "Mountains at sunset")
+  }
+  \frame(main, x: 24mm, y: 232mm, width: 250mm){\block(kicker){Photographs by Ingrid Solberg}
+
+\block(headline){Northern Light}
+
+\block(lede){Forty years of the Lofoten islands, from winter darkness to the midnight sun.}}
+  \line(x: 24mm, y: 362mm, to: (x: 249mm, y: 0mm), stroke: (paint: night, width: 1pt))
+  \frame(dates, x: 24mm, y: 370mm, width: 130mm, text-style: dates){12 May – 30 August 2027}
+  \frame(venue, x: 160mm, y: 371mm, width: 113mm, text-style: venue){Harbour Gallery, Bergen\newline Open daily 10–17 · Free entry}
+}

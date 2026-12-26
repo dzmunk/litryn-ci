@@ -1,0 +1,1651 @@
+#ifndef LITRYN_PARAGRAPH_OPTIMIZER_INTERNAL_H
+#define LITRYN_PARAGRAPH_OPTIMIZER_INTERNAL_H
+#include "chunk_driver.h"
+#include "justification_internal.h"
+#include "line_compose_internal.h"
+#include "litryn/vector.h"
+#include "paragraph_optimizer.h"
+#include "paragraph_plan_stage.h"
+
+/* The most hyphens one paragraph's `hyphenate-across` bars, one composition each. */
+#define LITRYN_OPTIMIZER_ACROSS_BARS 4
+
+typedef struct litryn_optimizer_region_sample
+{
+    litryn_layout_unit measure, extent;
+    litryn_u64 start;
+    /* Its first line's baseline (litryn_paragraph_flow.first_kinds): the kind and the length. */
+    litryn_u64 first;
+    litryn_layout_unit first_length;
+    /* The end of the run of regions equal to this one from it. */
+    size_t run_end;
+} litryn_optimizer_region_sample;
+
+/* A staged generation owns the same region samples and range partition
+ * supplied by its flow, independently of the borrowed input's lifetime; and its wraps' blocks, as
+ * the flow lists them, and where a region of it is shaped, every region's shape. */
+typedef struct litryn_optimizer_region_store
+{
+    litryn_layout_unit widest, narrowest; /* Of the measures its regions have. */
+    litryn_vector samples, ranges, wraps, shapes;
+    size_t count;
+} litryn_optimizer_region_store;
+
+litryn_result litryn_optimizer_region_store_init(litryn_optimizer_region_store *, litryn_allocator);
+void litryn_optimizer_region_store_destroy(litryn_optimizer_region_store *);
+litryn_result litryn_optimizer_regions_stage(litryn_optimizer_region_store *,
+                                             const litryn_paragraph_flow *);
+
+/* The regions [first, end) where text may be placed otherwise than a store's flow placed it from
+ * the same cursor: first SIZE_MAX for none, end SIZE_MAX where the two have not as many. */
+typedef struct litryn_optimizer_regions_change
+{
+    size_t first, end;
+} litryn_optimizer_regions_change;
+
+/* As their columns differ: measures, extents, page starts and first baselines. Text in a region
+ * reads the extent of the one after it too, which a keep asks (litryn_optimizer_keep_violation). */
+litryn_optimizer_regions_change
+litryn_optimizer_columns_changed(const litryn_optimizer_region_store *was,
+                                 const litryn_paragraph_flow *now);
+/* As those do, given, or their wraps' blocks or shapes. */
+litryn_optimizer_regions_change
+litryn_optimizer_rooms_changed(const litryn_optimizer_region_store *was,
+                               const litryn_paragraph_flow *now,
+                               litryn_optimizer_regions_change columns);
+
+/* Whether text from region `from` on, the virtual suffix past the last, reads of the regions what
+ * the store's flow had there, `c` being how the two differ. */
+bool litryn_optimizer_regions_stand(const litryn_optimizer_region_store *was,
+                                    const litryn_paragraph_flow *now,
+                                    const litryn_optimizer_regions_change *c, size_t from);
+
+const litryn_optimizer_region_sample *
+litryn_optimizer_region_at(const litryn_optimizer_region_store *, size_t position);
+litryn_result litryn_optimizer_region_key(const litryn_optimizer_region_store *,
+                                          const litryn_paragraph_flow *, size_t first,
+                                          litryn_vector *key, size_t cap);
+
+typedef struct litryn_optimizer_range
+{
+    size_t start, end;
+} litryn_optimizer_range;
+
+/* Optimizer implementations only: shared storage/topology/evaluation/publication.
+ * Candidate line/mandatory/authored values are immutable after collection;
+ * first_state/state_count are destination search bookkeeping, reset per segment. */
+struct litryn_paragraph_optimizer_result
+{
+    litryn_allocator allocator;
+    const litryn_linebreak_result *linebreak;
+    const litryn_hyphenation_result *hyphenation;
+    litryn_vector paragraphs, lines, expansion_lines;
+    size_t line_count; /* Current numbering, including the held ranges. */
+    /* After a local edit's walk, its generation's plans and where each stands
+     * (paragraph_starts.h): the paragraphs and lines these ranges name are read there. */
+    const litryn_driver_sequence *plans, *starts;
+    litryn_plan_ranges held_paragraphs, held_lines;
+    size_t held_region; /* The region of the last held line, while the walk places after it. */
+    /* The walk's (litryn_paragraph_optimizer_report.stretches). */
+    litryn_stretch_list stretch_list;
+    litryn_paragraph_stretches stretches;
+    bool keep_floors;
+    litryn_paragraph_totals totals;
+    litryn_line_compose_result *composition;
+    litryn_justification_result *justification;
+    litryn_font_expansion_result *expansion;
+    litryn_tracking_result *tracking;
+    litryn_vector tracking_lines;
+    litryn_paragraph_balance balance;
+    /* With spans: the regions as composition made them, and their bands (view.regions). */
+    litryn_vector regions, bands;
+    /* With tables, where each row placed in this build ended (litryn_optimizer_foot); a held one's
+     * place follows from its plans (litryn_paragraph_row_read). */
+    litryn_vector feet;
+    /* With footnotes: each region's area (view.areas), from which a note line's place follows with
+     * the notes' own measurements. The first notes_placed of their lines fill the areas in order;
+     * the others stack in the virtual suffix past region_count from notes_virtual. */
+    litryn_driver_sequence *areas;
+    struct litryn_note_measurements *notes;
+    size_t notes_placed, region_count;
+    litryn_layout_unit notes_virtual;
+    /* With the flow's own objects: each where it stands, as written (litryn_paragraph_object), and
+     * the flow's blocks with theirs (view.objects and wraps). */
+    litryn_vector objects, wraps;
+};
+
+static inline size_t litryn_optimizer_paragraph_count(const litryn_paragraph_optimizer_result *r)
+{
+    return r->paragraphs.length + r->held_paragraphs.held;
+}
+
+enum
+{
+    LITRYN_PLAN_HAS_OVERFLOW = 1,
+    LITRYN_PLAN_HAS_BEYOND = 2,
+    LITRYN_PLAN_OPENS_TABLE = 4,
+    LITRYN_PLAN_ENDS_TABLE = 8
+};
+
+/* What a whole generation's plans add up to. */
+void litryn_optimizer_plan_totals(litryn_paragraph_totals *t, const litryn_driver_sequence *plans);
+
+const litryn_paragraph_optimizer_paragraph *
+litryn_optimizer_plan_summary(const struct litryn_optimizer_plan *, litryn_u64 *identity);
+
+litryn_paragraph_optimizer_paragraph
+litryn_optimizer_plan_paragraph(const struct litryn_optimizer_plan *, size_t index,
+                                size_t first_line, bool keep_floors);
+
+/* A search writes only after the last held range. Its group, including
+ * any trial lines, is contiguous in the fresh array. Earlier groups and
+ * the complete result are read through the selection directory. */
+static inline size_t litryn_optimizer_active_index(const litryn_paragraph_optimizer_result *r,
+                                                   size_t line)
+{
+    return line - r->held_lines.held;
+}
+
+typedef struct litryn_optimizer_candidate
+{
+    litryn_line_plan_line line;
+    bool mandatory, terminal, authored;
+    /* A base break right after a hard hyphen (U+002D, U+2010) or an en dash: its line ends in a
+     * hyphen as a hyphenated one does, for the consecutive-hyphen and final-hyphen demerits. */
+    bool hyphen_end;
+    /* A break inside inline maths (math_parse.h): TeX's penalty there, squared into its line's
+     * demerits; zero for any other break. */
+    litryn_u32 penalty;
+    size_t first_state, state_count;
+    /* The line count of its best state, set once its states are admitted (litryn_optimizer_
+     * line_window_mark): the window of lines measures from it. */
+    size_t best_lines;
+    bool preparation_checked;
+    litryn_compose_prepared_boundary *prepared;
+} litryn_optimizer_candidate;
+
+/* Where a keep group started (litryn_optimizer_build's loop): its first paragraph, the result's
+ * line count, the automatic hyphenation candidates collected and the fast selection then, the
+ * cursor, and the region of the line before it where that is held (litryn_optimizer_line_region).
+ * Placing it again rewinds to it. */
+typedef struct litryn_optimizer_group
+{
+    size_t paragraph, line, automatic, selected;
+    litryn_optimizer_cursor cursor;
+    size_t held_region;
+} litryn_optimizer_group;
+
+/* What the search knows of the lines that can begin where a state ends: the least measure one of
+ * them has no overflow at (zero: none was looked at), and whether no other can have less. */
+typedef struct litryn_optimizer_least
+{
+    litryn_layout_unit measure;
+    bool whole;
+} litryn_optimizer_least;
+
+typedef struct litryn_optimizer_state
+{
+    size_t predecessor, candidate;
+    size_t automatic, discretionaries, lines;
+    litryn_u64 score, overflow;
+    litryn_u32 parts; /* 65536ths of a demerit beyond score (LITRYN_PARAGRAPH_DEMERIT_PARTS). */
+    litryn_paragraph_fitness fitness;
+    /* Its last line ends in a hyphen (litryn_optimizer_candidate.hyphen_end, or a discretionary
+     * break), which the next line's consecutive-hyphen and final-hyphen demerits read. */
+    bool discretionary;
+    /* With a hyphenate limit (litryn_paragraph_scoring.hyphenate_limit), the consecutive lines
+     * ending here in a hyphen, at most the limit (each more bars the same); zero without one, so
+     * that states merge as they do with no limit. */
+    litryn_u32 hyphens;
+    bool retired; /* Overfull here and on every later break: extend it no further. */
+    litryn_optimizer_least least; /* Of the lines from it on, beside a wrap or in a shape. */
+    /* The furthest from tolerance of the lines its last edge set (litryn_paragraph_tolerance). */
+    litryn_paragraph_tolerance tolerance;
+    litryn_compose_prefix *prefix;
+    litryn_paragraph_optimizer_line records[2];
+    litryn_paragraph_expansion_line expansion_records[2];
+    litryn_paragraph_tracking_line tracking_records[2];
+    size_t record_count;
+    litryn_optimizer_cursor cursor;
+    /* Paths that stood elsewhere are merged into it (litryn_optimizer_admit), and the furthest
+     * place one of them could stand at. */
+    bool merged;
+    litryn_paragraph_depth furthest;
+    bool fast_records;
+    litryn_optimizer_range expansion_range;
+    litryn_compose_prepared_boundary *prepared;
+    litryn_compose_prepared_use prepared_use;
+    /* Made from a kept search without its prepared boundary (PARAGRAPH_OPTIMIZATION "Resumed
+     * search"): its candidate is prepared again if the state is selected. */
+    bool prepare_selected;
+    /* The last state of a tail's selection taken past a convergence (PARAGRAPH_OPTIMIZATION
+     * "Resumed search"), standing for every state of it from the convergence on: its lines before
+     * its own are read from the tail's plan where the selection is set
+     * (litryn_optimizer_fast_take), and none is a state of the search. */
+    bool taken;
+    /* A loaded frontier's state that a graft's own frontier holds too, its start open at both: it
+     * is state `predecessor`, which the graft loaded (litryn_optimizer_itself). */
+    bool again;
+} litryn_optimizer_state;
+
+/* The state n is: itself, or the one it is again. */
+static inline size_t litryn_optimizer_itself(const litryn_optimizer_state *states, size_t n)
+{
+    while (states[n].again)
+    {
+        n = states[n].predecessor;
+    }
+    return n;
+}
+
+/* A table's cell whose last row is still to close: its paragraphs [paragraph, past) and lines
+ * [first, end), where they and its bottom inset end, the rows still to close and its alignment in
+ * them (0 top, 1 center, 2 bottom). */
+typedef struct litryn_optimizer_cell
+{
+    size_t paragraph, past, first, end;
+    litryn_optimizer_cursor foot;
+    unsigned rows;
+    unsigned char align;
+} litryn_optimizer_cell;
+
+/* A table opened (paragraph_tables.c): what its rows read beside the cursor from one keep group to
+ * the next. */
+typedef struct litryn_optimizer_table
+{
+    size_t first;  /* The paragraph that opens it, and */
+    size_t region; /* the region its first row stands in. */
+    /* Its header rows' extent, and what its body rows hold back for its footer rows. */
+    litryn_layout_unit header, reserve;
+    litryn_optimizer_group group; /* The keep group with that paragraph, unless */
+    bool held;                    /* a walk holds that (litryn_optimizer_walk). */
+    /* What it holds back is known to be right; else the objects of its keep groups wait until its
+     * footer rows are placed, and `waiting` says that some do. */
+    bool settled, waiting;
+} litryn_optimizer_table;
+
+/* How the table that paragraph `first` opens is placed whenever it opens again: what its body rows
+ * hold back, settled as its footer rows' extent or, for nothing, to learn that. */
+typedef struct litryn_optimizer_table_learnt
+{
+    size_t first;
+    litryn_layout_unit reserve;
+    bool settled;
+} litryn_optimizer_table_learnt;
+
+/* What the plan of a cell's paragraph has beside its paragraph's own. */
+typedef struct litryn_optimizer_row
+{
+    /* Its lines stand that much lower than where it starts says: their cell's alignment. */
+    litryn_layout_unit down;
+    /* It closes a cell: from where it starts to where the next paragraph does, the row's top or,
+     * where it closes a row too, past that row, its notes and the space below its table; and the
+     * row's own foot, as the region it stands in has it from there, and what it held back. */
+    bool closes;
+    litryn_optimizer_cursor next;
+    litryn_layout_unit foot, reserved;
+    /* It opens or ends a table; opening it, the litryn_optimizer_table's. */
+    bool opens, ends;
+    litryn_layout_unit header, reserve;
+} litryn_optimizer_row;
+
+/* Where a table's row ended, one placed in this build (litryn_paragraph_row_foot): the paragraph
+ * that closes it, the result's lines then, and what it left free for its table's footer rows. */
+typedef struct litryn_optimizer_foot
+{
+    size_t paragraph, end, region;
+    litryn_layout_unit used, reserved;
+} litryn_optimizer_foot;
+
+/* A free paragraph's break search as a keep group first made it (free_breaks): its forced
+ * path, plan and kept lines at [*_at, + *_count) of the builder's group vectors, its kept record
+ * (one reference), the pass that selected and its peak states, and the work it did. */
+typedef struct litryn_optimizer_group_breaks
+{
+    size_t paragraph, forced_at, forced_count, plan_at, plan_count, found_at, found_count;
+    litryn_layout_unit measure; /* builder.free_measure. */
+    struct litryn_optimizer_resume *resume;
+    unsigned pass;
+    size_t peak_active_states, states, edges, refused_edges, materialized_edges, safe;
+} litryn_optimizer_group_breaks;
+
+/* A note line where bodies are split (`split`): its lane, how far the lane is filled above it, and
+ * the heights of the lines before it stacked in one lane, as the virtual suffix sets them. */
+typedef struct litryn_note_lane
+{
+    litryn_u64 lane;
+    litryn_layout_unit used, stacked;
+} litryn_note_lane;
+
+typedef struct litryn_note_measurements
+{
+    litryn_allocator allocator;
+    size_t references;
+    /* The heights of the bodies' lines summed, in order, from zero (one more than the lines), and
+     * each note's first line among them (note_count + 1 entries), known after their phase; a short
+     * drop cap's missing lines are its last line's, and a split paragraph's lanes' band is its last
+     * line's, its other lines' zero. joins: per line, a litryn_note_join to the next. lanes: per
+     * line where some paragraph is split, else empty. */
+    litryn_vector tops, first, joins, lanes;
+    litryn_layout_unit gap, measure; /* The bodies' (litryn_optimizer_body_measure). */
+    litryn_vector request, groups;
+} litryn_note_measurements;
+
+static inline size_t litryn_note_line_count(const litryn_note_measurements *m)
+{
+    return m->tops.length ? m->tops.length - 1 : 0;
+}
+
+/* The height of the notes' lines [from, to), of the one line `line`, and whether it goes with the
+ * next. */
+static inline litryn_layout_unit litryn_note_extent(const litryn_note_measurements *m, size_t from,
+                                                    size_t to)
+{
+    const litryn_layout_unit *tops = m->tops.data;
+    return tops[to] - tops[from];
+}
+
+static inline litryn_layout_unit litryn_note_height(const litryn_note_measurements *m, size_t line)
+{
+    return litryn_note_extent(m, line, line + 1);
+}
+
+/* How a note's line goes with the next: not, as its paragraph's keeps ask (`orphans`, `widows`,
+ * `keep-together`), which can give way, or placed as one (a drop cap's, a split paragraph's). */
+typedef enum litryn_note_join
+{
+    LITRYN_NOTE_PARTS,
+    LITRYN_NOTE_KEPT,
+    LITRYN_NOTE_ONE
+} litryn_note_join;
+
+static inline litryn_note_join litryn_note_joined(const litryn_note_measurements *m, size_t line)
+{
+    return (litryn_note_join)((const unsigned char *)m->joins.data)[line];
+}
+
+/* The notes marked in what is placed as one (a line, a table's row, a lane part): the notes
+ * [first, last), the end of the last one's lines that stand with it, what they add to the region's
+ * area, the gap included where it was empty, and of that the lines owed before them. `cut`: only
+ * as many of them stand with it as its region holds. */
+typedef struct litryn_note_claim
+{
+    size_t first, last, end;
+    litryn_layout_unit demand, owed;
+    bool cut;
+} litryn_note_claim;
+
+/* What is placed as one, as its notes ask: its logical bytes [start, end) and its paragraph (a
+ * table row's closing one), of whose lines `before` stand before it and `lines` with it, its last
+ * or not. `row`: a table's row; what a cell holds leaves its notes to it. */
+typedef struct litryn_note_text
+{
+    size_t start, end, paragraph, before, lines;
+    bool last, row;
+} litryn_note_text;
+
+/* The flow's own objects while the text is set (paragraph_objects.c). */
+typedef struct litryn_optimizer_objects
+{
+    litryn_paragraph_flow *flow; /* The builder's own, whose blocks are the result's; NULL: none. */
+    /* Whose each block of the result is; the keep groups placed so far; the blocks of the object
+     * being placed. */
+    litryn_vector owners, groups, blocks;
+    size_t end; /* One past the last region a block of theirs was put in; zero: none was. */
+    /* The furthest the text had asked where it placed one by its line (its end INT64_MIN: it placed
+     * none): one at a column's top or foot that stands there has it placed again. */
+    litryn_paragraph_depth placed;
+    /* The region its keep group was moved on to for the object placed next; zero: none. */
+    size_t on;
+} litryn_optimizer_objects;
+
+/* What a build left its store (paragraph_reuse_internal.h). */
+typedef struct litryn_plan_generation litryn_plan_generation;
+
+typedef struct litryn_optimizer_builder
+{
+    const litryn_paragraph_optimizer_request *request;
+    litryn_paragraph_optimizer_request active_request;
+    litryn_paragraph_optimizer_result *result;
+    litryn_paragraph_optimizer_report report;
+    litryn_linebreak_view breaks;
+    litryn_hyphenation_view hyphens;
+    litryn_typesetting_view text;
+    litryn_line_compose_request composition;
+    litryn_compose_evaluator *evaluator;
+    /* floors: each paragraph's keep floor, the region it starts in at the least; cuts: its
+     * litryn_optimizer_cut, beside them. notes_give: the paragraph's being placed. */
+    litryn_vector candidates, states, reverse, floors, cuts;
+    size_t notes_give;
+    litryn_vector floor_reason_store, floor_cause_store;
+    litryn_paragraph_keep_reason *floor_reasons; /* NULL without keeps; recorded, not derived. */
+    size_t *floor_causes;
+    litryn_paragraph_interactive_options options;
+    litryn_spacing_intrinsic_policy_fn intrinsic;
+    void *intrinsic_user;
+    struct litryn_optimizer_fast_index *fast;
+    litryn_plan_generation *reuse_staging;
+    /* The entry, plus one, whose plan this paragraph replays at another cursor; zero none. It is
+     * one of reuse_replayed_from's entries: the store's last generation or its partner's. */
+    size_t reuse_replayed;
+    const litryn_plan_generation *reuse_replayed_from;
+    /* The runs shared by composition, justification and expansion until the next build. */
+    litryn_vector kept_takes;
+    /* Every paragraph outside the runs reuse_changes states has the signature of the one it was of
+     * the store's last generation's reuse_was (reuse_keep), and so its plan inputs. */
+    litryn_edit_index reuse_changes;
+    size_t reuse_was;
+    /* The regions other than the last generation's, by their columns and by their room, and other
+     * than its partner's by their columns. */
+    litryn_optimizer_regions_change reuse_columns, reuse_rooms, reuse_partner_columns;
+    /* The last region a line of the keep group being placed was tried in, in any of its tries, and
+     * how far those asked; and whether its last paragraph was set beside what its lines meet. */
+    size_t reached;
+    litryn_paragraph_depth asked;
+    bool beside;
+    litryn_optimizer_objects objects;
+    /* One offset for each changed run. A single splice needs no allocation. */
+    size_t reuse_offset;
+    litryn_vector reuse_offsets;
+    litryn_plan_claim *origin_claims; /* Active paragraphs, newest first. */
+    bool interactive;
+    bool reuse_keep;
+    bool candidates_ready;
+    /* A reader per store for the last generation's plans. */
+    litryn_driver_reader reuse_reader[2];
+    litryn_paragraph_start_reader reuse_starts[2];
+    /* The paragraph being keyed's numbers (litryn_paragraph_numbers), and their digits; and the
+     * keying's place in the text. */
+    litryn_vector reuse_numbers, reuse_digits;
+    litryn_text_cursor reuse_text;
+    /* The head of every key this build makes, its first reuse_request_common bytes the request's
+     * and the rest what a position-free key reads of the flow (key_head in paragraph_reuse.c). */
+    litryn_vector reuse_request;
+    size_t reuse_request_common;
+    size_t paragraph_first_line;
+    /* The paragraph's automatic hyphenation candidates, [hyphen_base, + hyphen_count), and
+     * whether its candidate lines are collected yet: a kept paragraph's are only when needed
+     * (litryn_optimizer_candidates). */
+    litryn_linebreak_reader break_reader;
+    litryn_linebreak_paragraph break_range;
+    size_t hyphen_base, hyphen_count;
+    /* A kept paragraph's candidate count, admitted when its plan is taken: reported alike with
+     * or without verify, which collects them anyway. */
+    size_t candidates_kept;
+    litryn_layout_unit paragraph_indent;
+    /* The paragraph's drop cap (litryn_paragraph_flow.cap_lines): its lines (zero: none), the
+     * width it narrows its next lines by, where it ends, and where the first break after its word
+     * may fall (SIZE_MAX until the search finds it). */
+    litryn_layout_unit cap_width;
+    size_t cap_end, cap_bar;
+    /* Where the paragraph's first line must end (litryn_paragraph_flow.first_line_ends),
+     * SIZE_MAX for anywhere; the narrowest region the caller gave, which a first line's break is
+     * chosen at (litryn_paragraph_optimizer_first_lines). */
+    size_t first_end;
+    litryn_layout_unit narrowest;
+    /* The paragraph's first-line indent (litryn_paragraph_flow.line_indents), signed: its first
+     * line, the one from the paragraph's start, takes first_measure, every other line
+     * body_measure, both the uniform measure less the paragraph's indents. */
+    litryn_layout_unit first_indent, first_measure, body_measure;
+    unsigned cap_lines;
+    /* The paragraph's lanes (litryn_paragraph_flow.split_lanes; zero: none): then first_measure
+     * and body_measure are its lanes' (litryn_paragraph_flow.split_measures). */
+    unsigned split_lanes;
+    /* With spans (litryn_paragraph_flow.span_columns): the builder's own flow, whose regions,
+     * region_starts, balance and first baselines are the bands made so far and the default
+     * continuation past the cursor (result->regions, band_starts, band_balance); the flow's frames
+     * as given (`band frames`: first region, columns, extent, page start, balanced), and the given
+     * regions. A spanning paragraph's measure is span_measure in every region (zero: none). */
+    litryn_paragraph_flow *band_flow;
+    litryn_vector band_frames, band_starts, band_balance, band_kinds, band_lengths;
+    const unsigned char *given_kinds;
+    const litryn_layout_unit *given_lengths;
+    const litryn_paragraph_region *given_regions;
+    litryn_paragraph_region_map given_map;
+    litryn_layout_unit span_measure;
+    /* The measure the indexed edge facts target: the uniform measure less this
+     * paragraph's indent (its first line's for an edge from its start), or the region measure
+     * of the edge being evaluated; following_measure, that of a two-line edge's second line. */
+    litryn_layout_unit search_measure, following_measure;
+    /* The state the last value litryn_optimizer_admit took went to: appended or merged with. */
+    size_t admitted;
+    litryn_optimizer_cursor cursor;
+    /* `hyphenate-across` (litryn_paragraph_scoring.across): the automatic hyphens, by their
+     * consumed boundary, the current paragraph may not take because a line ending at them stood
+     * before a column, frame or page turn it may not end (litryn_optimizer_break). */
+    size_t across_barred[LITRYN_OPTIMIZER_ACROSS_BARS];
+    size_t across_count;
+    /* The measure every region has, the virtual suffix too; zero where two differ. uniform_flow:
+     * besides, none is shaped and no wrap blocks any, so that a paragraph set free is set. */
+    litryn_layout_unit one_measure;
+    bool uniform_flow;
+    /* The paragraph being set free (PARAGRAPH_OPTIMIZATION "Free and beside"): its lines have this
+     * measure wherever they stand, as if every region had it and nothing stood in any, so its
+     * breaks do not depend on its placement. They are selected alone (free_breaks); the exact flow
+     * search then places exactly that candidate path: forced holds ascending candidate indices,
+     * forced_plan the selected lines it must reproduce. Zero: it is set beside what its lines
+     * meet, each at the measure its place leaves. */
+    litryn_layout_unit free_measure;
+    bool forced_capture;
+    /* It is a table's cell's. Where two regions' measures differ it is set free at the narrowest's
+     * and stands so in every region: a row takes the same wherever it stands. */
+    bool in_cell;
+    /* Some region of the flow is shaped; its lines' measures differ (scaled_unequal). */
+    bool shaped_flow, unequal_lines;
+    /* A quarter-turned cell's paragraph (litryn_paragraph_flow.cell_measures): its lines end only
+     * at its mandatory breaks, every other candidate barred (litryn_optimizer_break). */
+    bool unbroken;
+    /* Flow searched through the index with certified vertical metrics: unequal measures or wraps,
+     * or a story with a drop cap, whose paragraph's lines have their own measures; a paragraph set
+     * free without one keeps the uniform route. */
+    bool indexed_flow;
+    /* A flow with a paragraph composed line by line (litryn_optimizer_line_segment), whose
+     * candidate lines are measured through the index, certified vertical metrics placing them,
+     * in any flow. */
+    bool line_flow;
+    /* What the search of a paragraph set beside what its lines meet reads of the flow
+     * (litryn_optimizer_exact_segment): its regions up to `seen`, the last one a line of it had
+     * been tried in when the search began; those past it are taken for alike. From stable_region
+     * on the regions seen are alike: one measure, no wrap's block, no shape. A state's future
+     * depends on neither its line count nor its cursor there, so states merge, the furthest place
+     * of a merged path kept. Where a line, or a merged path's, is tried past `seen` in a region
+     * that is not alike, the search looks up to there and begins again: a paragraph depends on the
+     * regions up to the last one reached and on nothing past it. SIZE_MAX outside such a search. */
+    size_t seen, stable_region;
+    /* The most footnotes can take of a region while that paragraph is placed. Where it cannot tell
+     * a merged path's place (`lost`), the search begins again and merges none (`apart`). */
+    litryn_layout_unit owed;
+    bool lost, apart;
+    /* `relaxed` merges every state of that search, wherever it stands, for one real complete path;
+     * its overflow and score then bound the full search (`bounded`), which admits no state worse
+     * than both, since a state's overflow and score only grow along its path. */
+    bool relaxed, bounded;
+    size_t widest; /* The region sample of the widest measure (flow_widest). */
+    /* The pass's search without automatic hyphenation breaks (passes): its lines are kept only
+     * where they prove every hyphenated path worse (litryn_optimizer_finish_segment). */
+    bool hyphen_free;
+    litryn_u32 bound_parts;
+    /* The tolerance pass (litryn_optimizer_pass, PARAGRAPH_OPTIMIZATION "Tolerance passes"). */
+    unsigned pass;
+    litryn_u64 bound_overflow, bound_score;
+    litryn_vector forced, forced_plan;
+    /* The current keep group's free paragraphs' break searches as first made
+     * (litryn_optimizer_group_breaks; PARAGRAPH_OPTIMIZATION "Free breaks kept"), their forced
+     * paths, plans and kept lines in the three vectors after it. */
+    litryn_vector group_breaks, group_forced, group_plan, group_found;
+    /* The paragraph being composed: for the lines its resumed search selected so far, in runs,
+     * the lines of the store's last generation they keep (litryn_optimizer_found;
+     * PARAGRAPH_OPTIMIZATION "Kept lines"; litryn_optimizer_resume_found). */
+    litryn_vector found;
+    /* The paragraph's kept record as it is made: each of its searches kept, the last first, one
+     * reference, which its plan's body takes once saved (litryn_optimizer_reuse_save); NULL for
+     * none. */
+    struct litryn_optimizer_resume *paragraph_resume;
+    /* The exact search's open starts (exact_search): each a `from`, the candidate after its
+     * line's start, ascending; one whose states have all retired, or that the window of lines has
+     * closed, leaves it. */
+    litryn_vector starts;
+    /* Balancing (litryn_optimizer_balance): with flow.balance, each paragraph's incoming cursor
+     * as the loop last entered it, and the caller's floors. During a trial the balanced frame's
+     * regions [limit_first, limit_end) hold limit_extent, limit_next is the least extent above it
+     * at which a test of theirs that failed would pass (INT64_MAX: none), and note_cuts counts
+     * the footnotes carried from one of them to the next. */
+    litryn_vector entries;
+    /* The band being set, of a flow with spans (litryn_optimizer_band_change), else all the text:
+     * its first paragraph, and the notes owed as its first region is entered, from the region
+     * before that one (SIZE_MAX before the text's first). */
+    size_t band_paragraph;
+    litryn_optimizer_cursor band_enters;
+    /* The flow as the caller gives it, or NULL: the request's own takes the floors and the blocks
+     * of what is placed. */
+    const litryn_paragraph_flow *given;
+    bool limited;
+    /* The cursor's region was filled by cut spacing (litryn_optimizer_flow_spacing), so its use
+     * follows the trial extent until the cut stops. */
+    bool limit_cut;
+    size_t limit_first, limit_end, note_cuts;
+    litryn_layout_unit limit_extent, limit_next;
+    /* The table row being placed (litryn_paragraph_flow.cells): its top, first paragraph and first
+     * line, the last region one of its cells began in, the first paragraph and line of its cell
+     * being placed, its cells placed and those of rows above that span into it or past it
+     * (litryn_optimizer_cell), at most one a column, and whether a row of its keep group reaches
+     * past its region's end.
+     * The tables this build opened (litryn_optimizer_table), and one a walk held up to its middle:
+     * the last is the one being placed, table_rows_top the top of its header or footer rows being
+     * placed. table_redo asks for the keep group table_again to be placed again: the one with a
+     * table's first paragraph, or a row's from its floor. What was learnt of tables so placed again
+     * (litryn_optimizer_table_learnt), by their first paragraphs, holds to the build's end: a keep
+     * group may have several. */
+    litryn_optimizer_cursor row_top, table_rows_top;
+    litryn_vector cells, tables, learnt;
+    litryn_optimizer_group table_again;
+    size_t row_first, row_line, row_region, cell_first, cell_line;
+    /* A quarter-turned cell (litryn_paragraph_flow.cell_measures) being set: its lines stack in
+     * the virtual overset suffix from its row's top (turn_top), then stand in the row's region;
+     * turn_inset is its top inset, its first paragraph's space before. */
+    litryn_optimizer_cursor turn_top;
+    litryn_layout_unit turn_inset;
+    bool turning;
+    bool table_overflow, table_redo;
+    /* Footnotes (litryn_paragraph_flow.note_bodies): the first paragraph of the notes' bodies (the
+     * paragraph count without notes), and the cursor the text's last line left, which their
+     * carries go on from. */
+    size_t notes_from;
+    litryn_optimizer_cursor text_end;
+    litryn_note_measurements *notes;
+    /* While the footnotes' bodies are composed alone, the generation this build stages; the one
+     * it saves to then is a scratch one (litryn_optimizer_reuse_bodies). */
+    litryn_plan_generation *reuse_bodies;
+    /* With footnotes, the first line of the rows whose notes are placed together when the last
+     * spanning cell among them closes (SIZE_MAX: none open). */
+    size_t note_rows;
+    /* The caller's local edit as the walk reads it: runs of paragraphs, each with one now and one
+     * in the last generation at the least; `stated` where they account for both. */
+    litryn_vector edit_runs, edit_offsets;
+    litryn_edit_index edits;
+    bool stated;
+    litryn_paragraph_splice splice;         /* How the build took it (litryn_optimizer_walk). */
+    struct litryn_optimizer_walker *walker; /* That walk while it places; NULL outside it. */
+} litryn_optimizer_builder;
+
+/* Whether the paragraph being set has first lines of its own, which only the exact search reads: a
+ * drop cap's, each narrowed by it, or one whose break is forced. */
+static inline bool litryn_optimizer_own_lines(const litryn_optimizer_builder *b)
+{
+    return b->cap_lines || b->first_end != SIZE_MAX;
+}
+
+/* A keep group is to be placed from `region` on. */
+static inline void litryn_optimizer_group_opens(litryn_optimizer_builder *b, size_t region)
+{
+    b->reached = region;
+    b->asked = (litryn_paragraph_depth){.end = INT64_MIN};
+}
+
+/* A line of the keep group being placed is tried in `region`. */
+static inline void litryn_optimizer_reached(litryn_optimizer_builder *b, size_t region)
+{
+    b->reached = region > b->reached ? region : b->reached;
+}
+
+/* Whether text that asked that far could have met a block from `top` in `region`. */
+static inline bool litryn_optimizer_asked(litryn_paragraph_depth asked, size_t region,
+                                          litryn_layout_unit top)
+{
+    return asked.region != region ? asked.region > region : asked.end > top;
+}
+
+static inline litryn_paragraph_depth litryn_optimizer_deeper(litryn_paragraph_depth a,
+                                                             litryn_paragraph_depth b)
+{
+    return litryn_optimizer_asked(a, b.region, b.end) ? a : b;
+}
+
+/* How far one paragraph set from `start` asked, its last line `last` (NULL: it has none), tried in
+ * the regions up to `reached`. Set free, its lines asked for their own places alone. */
+static inline litryn_paragraph_depth
+litryn_optimizer_paragraph_asked(const litryn_optimizer_cursor *start,
+                                 const litryn_paragraph_flow_line *last, size_t reached,
+                                 bool beside)
+{
+    return !last ? (litryn_paragraph_depth){start->region, start->used}
+           : beside || last->region != reached
+               ? (litryn_paragraph_depth){reached, INT64_MAX}
+               : (litryn_paragraph_depth){reached, last->block_start + last->above + last->below};
+}
+
+/* The line-break opportunity a candidate at a base opportunity (line.source_index) ends at: read
+ * from its own paragraph in a step. */
+static inline litryn_linebreak_opportunity
+litryn_optimizer_opportunity(const litryn_optimizer_builder *b, const litryn_optimizer_candidate *c)
+{
+    const size_t i = c->line.source_index;
+    const litryn_linebreak_paragraph *p = &b->break_range;
+    if (p->input_paragraph == c->line.paragraph && i >= p->first_opportunity &&
+        i - p->first_opportunity < p->opportunity_count)
+    {
+        return litryn_linebreak_paragraph_opportunity(p, i - p->first_opportunity);
+    }
+    litryn_linebreak_paragraph at = {0};
+    return litryn_linebreak_opportunity_at(&b->breaks, &at, i);
+}
+
+typedef struct litryn_optimizer_evaluated
+{
+    litryn_compose_evaluation composed;
+    litryn_justification_line facts[2];
+    litryn_paragraph_expansion_line expansion[2];
+    litryn_paragraph_tracking_line tracking[2];
+    litryn_line_compose_line lines[2];
+    size_t count;
+    litryn_optimizer_cursor cursor;
+    litryn_paragraph_flow_line flow[2];
+    bool usable;
+    litryn_optimizer_range expansion_range;
+    bool fast, compact_prefix;
+    litryn_compose_prepared_boundary *prepared;
+    litryn_compose_prepared_use prepared_use;
+    litryn_paragraph_vertical certified_vertical; /* Valid on a fast single line. */
+    /* A single line kept past its composition (flow_evaluate's inline_kept): its composed view is
+     * gone, and certified_vertical holds the ordinary vertical callback's value for it. */
+    bool vertical_kept;
+} litryn_optimizer_evaluated;
+
+typedef litryn_result (*litryn_optimizer_segment_fn)(litryn_optimizer_builder *, size_t, size_t,
+                                                     size_t, litryn_optimizer_state *,
+                                                     litryn_paragraph_optimizer_paragraph *);
+litryn_result litryn_optimizer_build_common(litryn_allocator,
+                                            const litryn_paragraph_optimizer_request *,
+                                            const litryn_paragraph_interactive_options *, bool,
+                                            litryn_optimizer_segment_fn,
+                                            litryn_paragraph_optimizer_report *,
+                                            litryn_paragraph_first_line *first_lines,
+                                            size_t first_line_count, litryn_layout_unit *unbroken);
+/* A line as a search measures it: from byte `from`, after the state `previous`, to candidate `c`,
+ * in the mandatory segment that begins at `start`. */
+typedef litryn_result litryn_optimizer_line_fn(litryn_optimizer_builder *,
+                                               litryn_optimizer_candidate *c, size_t from,
+                                               size_t start, const litryn_optimizer_state *previous,
+                                               litryn_optimizer_evaluated *);
+
+/* Whether a line may not end at a candidate, and whether knowing it took measuring another line,
+ * which replaces the evaluator's last composition. */
+typedef struct litryn_optimizer_bar
+{
+    bool barred, measured;
+} litryn_optimizer_bar;
+
+/* The parts of litryn_optimizer_break few paragraphs have: a drop cap, and a hyphenate zone. */
+bool litryn_optimizer_cap_barred(litryn_optimizer_builder *, const litryn_optimizer_candidate *);
+litryn_result litryn_optimizer_zone_barred(litryn_optimizer_builder *, size_t ci, size_t from,
+                                           size_t start, const litryn_optimizer_state *previous,
+                                           litryn_optimizer_line_fn *, litryn_optimizer_bar *);
+
+/* Whether a line from byte `from`, after the state `previous`, may end at candidate `ci` at all, in
+ * the mandatory segment whose text is [start, end) and whose lines `line` measures (LANGUAGE §4,
+ * §6). Every search asks here, and nowhere else is it decided. */
+static inline litryn_result litryn_optimizer_break(litryn_optimizer_builder *b, size_t ci,
+                                                   size_t from, size_t start, size_t end,
+                                                   const litryn_optimizer_state *previous,
+                                                   litryn_optimizer_line_fn *line,
+                                                   litryn_optimizer_bar *out)
+{
+    const litryn_optimizer_candidate *c =
+        &((const litryn_optimizer_candidate *)b->candidates.data)[ci];
+    *out = (litryn_optimizer_bar){0};
+    /* The text that the last line's break reshaped ends past here. */
+    out->barred =
+        previous->prefix && litryn_compose_prefix_end(previous->prefix) > c->line.visible_end;
+    /* A first line whose end is given (litryn_paragraph_flow.first_line_ends) ends there only. */
+    out->barred |=
+        !previous->lines && b->first_end != SIZE_MAX && c->line.consumed_boundary != b->first_end;
+    if (c->mandatory || out->barred)
+    {
+        return LITRYN_OK;
+    }
+    out->barred = b->unbroken || (b->cap_lines && litryn_optimizer_cap_barred(b, c));
+    if (out->barred || c->line.source != LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_paragraph_scoring *scoring = &b->request->scoring;
+    const size_t word = c->line.word_start;
+    out->barred = b->hyphen_free ||
+                  (scoring->hyphenate_limit && previous->hyphens >= scoring->hyphenate_limit) ||
+                  word < start || word > end || c->line.word_length > end - word;
+    for (size_t i = 0; i < b->across_count; ++i)
+    {
+        out->barred |= b->across_barred[i] == c->line.consumed_boundary;
+    }
+    return out->barred || scoring->hyphenate_zone <= 0
+               ? LITRYN_OK
+               : litryn_optimizer_zone_barred(b, ci, from, start, previous, line, out);
+}
+
+litryn_result litryn_optimizer_exact_segment(litryn_optimizer_builder *, size_t, size_t, size_t,
+                                             litryn_optimizer_state *,
+                                             litryn_paragraph_optimizer_paragraph *);
+litryn_result litryn_optimizer_line_segment(litryn_optimizer_builder *, size_t, size_t, size_t,
+                                            litryn_optimizer_state *,
+                                            litryn_paragraph_optimizer_paragraph *);
+void litryn_optimizer_clear_states(litryn_optimizer_builder *);
+/* Paragraph pi's candidate lines, collected if they are not yet. */
+litryn_result litryn_optimizer_candidates(litryn_optimizer_builder *, size_t pi);
+/* Whether paragraph pi is one the shaping kept, whose plan inputs and candidates are its last. */
+bool litryn_optimizer_reuse_kept(litryn_optimizer_builder *, size_t pi);
+/* Count of retained prepared selections, and rewind to an earlier count. */
+size_t litryn_optimizer_fast_selected(const litryn_optimizer_builder *);
+void litryn_optimizer_fast_rewind(litryn_optimizer_builder *, size_t);
+/* The window of lines (PARAGRAPH_OPTIMIZATION "Window of lines"): where width retirement does
+ * not bound a start's lines (protrusion, a search repeated without it), a start stays open while
+ * its best state's line count is within this many lines of the latest reached break's. */
+#define LITRYN_OPTIMIZER_LINE_WINDOW ((size_t)8)
+/* Placements at a break are kept apart within this many lines of its best state's line count, */
+#define LITRYN_OPTIMIZER_PLACEMENT_LINES ((size_t)32)
+/* and of those alike but for where in one region they stand, this many, the best. */
+#define LITRYN_OPTIMIZER_PLACEMENTS ((size_t)8)
+/* Set a finished destination's best_lines from its states (unchanged without states). */
+void litryn_optimizer_line_window_mark(const litryn_optimizer_builder *,
+                                       litryn_optimizer_candidate *);
+
+/* Whether `lines` lies at most `window` lines below `frontier`. */
+static inline bool litryn_optimizer_line_window_open(size_t lines, size_t frontier, size_t window)
+{
+    return lines >= frontier || frontier - lines <= window;
+}
+
+/* Drop a finished destination's placements whose line counts lie more than the window of lines
+ * from its best state's, where its search keeps placements apart. */
+void litryn_optimizer_line_window_cap(litryn_optimizer_builder *, litryn_optimizer_candidate *);
+/* Whether input paragraph pi is composed line by line (litryn_paragraph_flow.line_oriented). */
+bool litryn_optimizer_line_oriented(const litryn_optimizer_builder *, size_t pi);
+litryn_result litryn_optimizer_admit(litryn_optimizer_builder *, litryn_optimizer_candidate *,
+                                     const litryn_optimizer_state *);
+
+/* The tolerance passes, in the order a segment is searched in them (PARAGRAPH_OPTIMIZATION
+ * "Tolerance passes"): edges whose lines are all WITHIN tolerance, then WIDENED ones too, then
+ * every edge. The first that reaches the segment's end selects; a paragraph reports its number. */
+typedef enum litryn_optimizer_pass
+{
+    LITRYN_OPTIMIZER_PASS_WITHIN = 1,
+    LITRYN_OPTIMIZER_PASS_WIDENED,
+    LITRYN_OPTIMIZER_PASS_ANY
+} litryn_optimizer_pass;
+
+/* Whether the builder's pass admits a scored edge (builder.pass); a refusal is counted. */
+bool litryn_optimizer_tolerated(litryn_optimizer_builder *, const litryn_optimizer_state *);
+/* Put one finished destination's states in value order; see "Dynamic program". */
+void litryn_optimizer_order_states(litryn_optimizer_builder *, litryn_optimizer_candidate *);
+litryn_result litryn_optimizer_evaluate(litryn_optimizer_builder *,
+                                        const litryn_optimizer_candidate *, size_t,
+                                        const litryn_compose_prefix *, size_t line_ordinal,
+                                        litryn_optimizer_evaluated *);
+/* A candidate's line from byte `start` at a measure, its following line's at `following`; the
+ * line is number `line_in_paragraph` of its paragraph (litryn_optical_fitting_request). */
+litryn_result litryn_optimizer_evaluate_measure(litryn_optimizer_builder *,
+                                                const litryn_optimizer_candidate *, size_t start,
+                                                const litryn_compose_prefix *, litryn_layout_unit,
+                                                litryn_layout_unit following,
+                                                size_t line_in_paragraph,
+                                                litryn_optimizer_evaluated *);
+litryn_result litryn_optimizer_flow_spacing(litryn_optimizer_builder *, litryn_layout_unit);
+litryn_result litryn_optimizer_flow_before(litryn_optimizer_builder *, size_t);
+/* Past a full region to the next one's top. */
+void litryn_optimizer_along_full(litryn_optimizer_builder *, litryn_optimizer_cursor *);
+void litryn_optimizer_skip_full(litryn_optimizer_builder *, litryn_optimizer_cursor *);
+
+/* Whether `height` more fits in a region from `used`; always in the virtual overset suffix. */
+/* What a paragraph is placed again with. A widow cut (LANGUAGE §6 `widows`): its line `line` (from
+ * its first) starts region `region` at the least, so the region before it ends early and the last
+ * run keeps its lines; `line` SIZE_MAX for none. `notes`: the region where its keep group's
+ * footnotes give way to the lines that must share it, SIZE_MAX for none: the lines stand without
+ * them, and as many of them as fit follow once the column may end. */
+typedef struct litryn_optimizer_cut
+{
+    size_t line, region, notes;
+} litryn_optimizer_cut;
+
+#define LITRYN_OPTIMIZER_UNCUT ((litryn_optimizer_cut){SIZE_MAX, 0, SIZE_MAX})
+
+static inline bool litryn_optimizer_uncut(const litryn_optimizer_cut *a)
+{
+    return a->line == SIZE_MAX && a->notes == SIZE_MAX;
+}
+
+static inline bool litryn_optimizer_same_cut(const litryn_optimizer_cut *a,
+                                             const litryn_optimizer_cut *b)
+{
+    return a->line == b->line && a->region == b->region && a->notes == b->notes;
+}
+
+/* A held paragraph's, its plan's. */
+const litryn_optimizer_cut *litryn_optimizer_plan_cut(const struct litryn_optimizer_plan *);
+
+/* The paragraph's as it is placed, LITRYN_OPTIMIZER_UNCUT without keeps. */
+static inline litryn_optimizer_cut litryn_optimizer_cut_of(const litryn_optimizer_builder *b,
+                                                           size_t paragraph)
+{
+    return paragraph < b->cuts.length ? ((const litryn_optimizer_cut *)b->cuts.data)[paragraph]
+                                      : LITRYN_OPTIMIZER_UNCUT;
+}
+
+/* Move `cursor` to the region the paragraph's widow cut asks before its line `line`. */
+void litryn_optimizer_cut_cursor(litryn_optimizer_builder *, size_t paragraph, size_t line,
+                                 litryn_optimizer_cursor *cursor);
+/* Whether region `region` holds `lines` lines `height` high from its top: a path frame's one. */
+bool litryn_optimizer_region_holds(const litryn_optimizer_builder *, size_t region, size_t lines,
+                                   litryn_layout_unit height);
+bool litryn_optimizer_fits(litryn_optimizer_builder *, size_t region, litryn_layout_unit used,
+                           litryn_layout_unit height);
+/* The first keep rule paragraphs [first, last] break as placed, and the paragraph breaking it;
+ * for a widow, the cut that mends it (cut->line SIZE_MAX: none, the group moves on). An orphans
+ * or widows rule the lines cannot keep is recorded on its paragraph (unkept) and broken by none. */
+litryn_paragraph_keep_reason litryn_optimizer_keep_violation(litryn_optimizer_builder *,
+                                                             size_t first, size_t last,
+                                                             size_t *cause,
+                                                             litryn_optimizer_cut *cut);
+/* Sets a split paragraph's lines [first, end) in its lanes from the cursor, which then stands
+ * below them (litryn_paragraph_flow.split_lanes); every fit is tested as litryn_optimizer_fits. */
+litryn_result litryn_optimizer_place_lanes(litryn_optimizer_builder *, unsigned lanes, size_t from,
+                                           size_t to);
+/* The height of line `line` of those a caller speaks of, counted from their first. */
+typedef litryn_layout_unit (*litryn_optimizer_line_height_fn)(void *user, size_t line);
+/* Of the lines set in this build from `user` on, a litryn_paragraph_optimizer_line of them. */
+litryn_layout_unit litryn_optimizer_fresh_height(void *user, size_t line);
+/* The least height whose `lanes` hold `count` lines, each lane taking lines while they fit; the
+ * lanes so filled reach it exactly. */
+litryn_result litryn_optimizer_least_band(litryn_optimizer_line_height_fn, void *user, size_t count,
+                                          unsigned lanes, litryn_layout_unit *);
+/* What a paragraph of `lines` lines takes below its last one where it is shorter than its drop cap,
+ * whose lines stand in one region (LANGUAGE §4). */
+litryn_result litryn_optimizer_cap_rest(const litryn_paragraph_flow *, size_t pi, size_t lines,
+                                        litryn_layout_unit *rest);
+/* Whether paragraph pi's keep group goes on with the next one. */
+bool litryn_optimizer_kept_on(const litryn_optimizer_builder *, size_t pi);
+/* Whether paragraph pi may part below its line `lines` (from one), `run` of whose lines stand in
+ * the column: by its `orphans` and `widows`, below its drop cap's lines and those the paragraph
+ * before it keeps with it. */
+bool litryn_optimizer_may_part(const litryn_optimizer_builder *, size_t pi, size_t lines,
+                               size_t run);
+/* Footnotes (litryn_paragraph_flow.note_bodies, paragraph_notes.c). A line's claim; whether the
+ * line fits with it; placing its notes after the line; the next region, its carried note lines
+ * placed first; and, after the paragraph loop, the regions' areas, filled again from the placed
+ * lines by the same rules: after a local edit's walk only those of the regions it placed text in,
+ * the others the last generation's. */
+litryn_result litryn_optimizer_notes_begin(litryn_optimizer_builder *);
+/* First mark at or past a logical byte, or note_count. notes_begin checked the order. */
+size_t litryn_optimizer_note_lower_bound(const litryn_paragraph_flow *, size_t start);
+/* The claim of the text: the last note's lines as its keeps ask, or, not `kept`, as few as are
+ * placed as one; none of them where its keep group's notes give way (notes_yield). */
+void litryn_optimizer_note_claimed(const litryn_optimizer_builder *,
+                                   const litryn_optimizer_cursor *, const litryn_note_text *,
+                                   bool kept, litryn_note_claim *);
+/* Whether the text, `height` high from `top` in the cursor's region, fits there with its notes.
+ * Their keeps give way in a region less than twice as high as they ask for, and where it `opens`
+ * its region: moving on gains nothing. There its claim is cut too, unless a region after it, up to
+ * the next frame's or page's first, holds it whole. */
+litryn_result litryn_optimizer_note_fits(litryn_optimizer_builder *,
+                                         const litryn_optimizer_cursor *, const litryn_note_text *,
+                                         litryn_layout_unit top, litryn_layout_unit height,
+                                         bool opens, litryn_note_claim *, bool *fits);
+/* The text was placed with its foot at the cursor: its claim's notes stand below it, and the rest
+ * of the last of them follows, at once or once a line is placed after which the column may end. */
+void litryn_optimizer_note_place(litryn_optimizer_builder *, litryn_optimizer_cursor *,
+                                 const litryn_note_text *, const litryn_note_claim *);
+/* Whether the footnotes of a keep group, whose paragraphs up to `last` cannot stand where they were
+ * placed, give way there from now on (litryn_optimizer_cut): it opens its region, with no carried
+ * notes to wait for, and no region after it, up to the next frame's or page's first, holds what
+ * must share a column with what its notes ask. */
+bool litryn_optimizer_notes_yield(litryn_optimizer_builder *, const litryn_optimizer_group *,
+                                  size_t last);
+/* The most any region's area holds, its gap included, while lines from `c` up to the logical
+ * byte `end` are placed: the lines owed at c and those of every note marked before `end`, with
+ * the gap (zero without footnotes, INT64_MAX past the unit's range); c's own region's area may
+ * hold c->area more. */
+litryn_layout_unit litryn_optimizer_note_bound(const litryn_optimizer_builder *,
+                                               const litryn_optimizer_cursor *, size_t end);
+void litryn_optimizer_next_region(litryn_optimizer_builder *, litryn_optimizer_cursor *);
+litryn_result litryn_optimizer_notes_finish(litryn_optimizer_builder *);
+/* The areas of the generation a build goes on from, if any, and what makes this one's. */
+const litryn_driver_sequence *litryn_optimizer_reuse_areas(const litryn_optimizer_builder *,
+                                                           litryn_allocator *);
+/* Objects at their column's top or bottom (litryn_paragraph_flow.anchors, paragraph_anchors.c):
+ * after the paragraph loop, each region's blocks moved to its top or foot and its other lines past
+ * them. */
+litryn_result litryn_optimizer_anchors_finish(litryn_optimizer_builder *);
+
+/* The measure the notes' bodies are set at, wherever their areas stand. */
+static inline litryn_layout_unit litryn_optimizer_body_measure(const litryn_paragraph_flow *f)
+{
+    return f->note_measure ? f->note_measure
+                           : litryn_paragraph_flow_region(f, f->region_count - 1).measure;
+}
+
+/* Whether a paragraph set free (litryn_optimizer_builder.free_measure) stands as set, a line of it
+ * in the band [top, top + height) of `region`: the region has that measure, and there all of it. */
+bool litryn_optimizer_line_free(const litryn_optimizer_builder *, size_t region,
+                                litryn_layout_unit top, litryn_layout_unit height);
+/* Whether a wrap's block, or a shaped region's outline, meets the band [top, top + height) of
+ * `region` (litryn_paragraph_flow.wraps, .shaped): a line there is set to its stretch. */
+/* Down to where lines from `from` on in `region` meet no wrap's block: none do in a shaped region,
+ * all do past the last. */
+litryn_layout_unit litryn_optimizer_free_to(const litryn_optimizer_builder *, size_t region,
+                                            litryn_layout_unit from);
+bool litryn_optimizer_meets_wrap(const litryn_optimizer_builder *, size_t region,
+                                 litryn_layout_unit top, litryn_layout_unit height);
+/* The footnotes' bodies composed alone (begin) take and give plans through a scratch store whose
+ * entries start at their first paragraph, discarded at the end: an unchanged body is found by
+ * its key as in the text's phase. */
+litryn_result litryn_optimizer_reuse_bodies(litryn_optimizer_builder *, bool begin);
+/* The bodies' measured lines belong to the plans' generation, which lends them (*lent) to a build
+ * that may take its plans, unless `fresh`: else a new measurement is begun. An edit of a body is
+ * found out once the walk has placed it (litryn_optimizer_body_measured). */
+litryn_result litryn_optimizer_measure_bodies(litryn_optimizer_builder *, bool fresh, bool *lent);
+/* Whether the bodies' paragraph pi, of `lines` lines, each as high as `own` says, stands as
+ * measured from the note line `at` on. */
+litryn_result litryn_optimizer_body_measured(const litryn_optimizer_builder *, size_t pi,
+                                             size_t lines, size_t at,
+                                             litryn_optimizer_line_height_fn own, void *user,
+                                             bool *same);
+litryn_result litryn_note_measurements_create(litryn_optimizer_builder *, litryn_allocator);
+bool litryn_optimizer_simple_flow(const litryn_optimizer_builder *);
+bool litryn_note_measurements_match(const litryn_optimizer_builder *,
+                                    const litryn_note_measurements *);
+bool litryn_note_measurements_equal(const litryn_note_measurements *,
+                                    const litryn_note_measurements *);
+void litryn_note_measurements_drop(litryn_note_measurements *);
+/* Where the text's paragraphs before pi, in the band being set, leave the notes, as the rule
+ * litryn_optimizer_notes_finish runs gives it over those reaching into region `first`; *height is
+ * raised to what each region of [first, end) holds of them and their notes. Entries are kept. */
+litryn_result litryn_optimizer_notes_left(litryn_optimizer_builder *, size_t pi, size_t first,
+                                          size_t end, litryn_layout_unit *height,
+                                          litryn_optimizer_cursor *left);
+/* After the bodies' phase: their lines' heights, as composed. */
+litryn_result litryn_optimizer_notes_heights(litryn_optimizer_builder *);
+/* The extent of a region (a balancing trial's for a balanced one). */
+litryn_layout_unit litryn_optimizer_region_extent(const litryn_optimizer_builder *, size_t region);
+/* Spans (litryn_paragraph_flow.span_columns): makes the first bands, when the flow has spans. */
+litryn_result litryn_optimizer_bands_begin(litryn_optimizer_builder *);
+/* Before paragraph pi: closes the band holding the cursor when pi is of another span class, and
+ * opens the next band for it; *changed when it did. */
+litryn_result litryn_optimizer_band_change(litryn_optimizer_builder *, size_t pi, bool *changed);
+/* Whether paragraphs pi and pi + 1 are of one span class: a keep group never crosses a change. */
+bool litryn_optimizer_same_band(const litryn_optimizer_builder *, size_t pi);
+/* Whether a region's top is no column, frame or page top: a span band below another band. */
+bool litryn_optimizer_inner_top(const litryn_optimizer_builder *, size_t region);
+/* A region's top below its frame's columns' top: a span band's top within its frame, else 0. */
+litryn_layout_unit litryn_optimizer_region_origin(const litryn_optimizer_builder *, size_t region);
+/* Where line `line` of paragraph `paragraph`, of extents `v` about its baseline, stands in a
+ * region from `used`: at a region's top by its first baseline (litryn_paragraph_flow.first_kinds,
+ * first_floors), which may stand it higher or lower; on the baseline grid when it is aligned
+ * (litryn_paragraph_flow.grid_align); else at `used`. Never above `used` by more than
+ * LITRYN_LAYOUT_GRID_TOLERANCE but at a region's top. */
+litryn_result litryn_optimizer_grid_top(const litryn_optimizer_builder *, size_t paragraph,
+                                        size_t line, size_t region, litryn_layout_unit used,
+                                        litryn_paragraph_vertical, litryn_layout_unit *top);
+/* Balances the band of regions [first, end) holding the cursor, as litryn_optimizer_balance
+ * balances a frame; *extent its height then, or zero when it does not balance. */
+litryn_result litryn_optimizer_balance_band(litryn_optimizer_builder *, size_t first, size_t end,
+                                            litryn_layout_unit *extent);
+/* After the paragraph loop: balances the frame holding the last line (litryn_paragraph_flow
+ * .balance), or leaves every line where it is. */
+litryn_result litryn_optimizer_balance(litryn_optimizer_builder *);
+/* The flow's own objects (paragraph_objects.c), `flow` the builder's own copy of it. */
+litryn_result litryn_optimizer_objects_begin(litryn_optimizer_builder *,
+                                             litryn_paragraph_flow *flow);
+void litryn_optimizer_objects_end(litryn_optimizer_builder *);
+/* The generation `r` has the result's. */
+litryn_result litryn_optimizer_objects_keep(const litryn_optimizer_builder *,
+                                            litryn_plan_generation *r);
+/* The keep group from `group` to paragraph `last` is placed: its objects not placed yet are. *redo
+ * where the text is to be placed again from *again, its floors and blocks ready. */
+litryn_result litryn_optimizer_objects_place(litryn_optimizer_builder *,
+                                             const litryn_optimizer_group *group, size_t last,
+                                             litryn_optimizer_group *again, bool *redo);
+/* The keep group [first, last], its first line `line`, moves on past the region that stands in, to
+ * one its break starts at: its floor, for `reason` at paragraph `cause`. */
+litryn_result litryn_optimizer_group_on(litryn_optimizer_builder *, size_t first, size_t line,
+                                        size_t last, litryn_paragraph_keep_reason reason,
+                                        size_t cause);
+/* The region of result line `line`, of the last held ones or placed in this build. */
+size_t litryn_optimizer_line_region(const litryn_paragraph_optimizer_result *, size_t line);
+/* The text is placed again from the keep group *from on, as if nothing of it, or of what was tried
+ * past it up to paragraph `last`, had been. With `objects` those placed with it go too, and *from
+ * is an earlier one where the text before it was set around one of them. */
+void litryn_optimizer_text_again(litryn_optimizer_builder *, litryn_optimizer_group *from,
+                                 size_t last, bool objects);
+/* Tables (litryn_paragraph_flow.cells, paragraph_tables.c): before paragraph pi is placed or its
+ * plan looked up, in the keep group given, and once it is complete. Either may set the outcome
+ * TABLE_ROWS or table_redo. */
+litryn_result litryn_optimizer_table_open(litryn_optimizer_builder *, size_t pi,
+                                          const litryn_optimizer_group *);
+litryn_result litryn_optimizer_table_close(litryn_optimizer_builder *, size_t pi,
+                                           const litryn_optimizer_group *);
+/* No table from paragraph pi on is opened, nor a row of one placed. */
+void litryn_optimizer_tables_rewind(litryn_optimizer_builder *, size_t pi);
+/* The keep group up to paragraph `last` is placed and ends inside a table not settled: that table,
+ * which its objects wait for; else NULL. */
+litryn_optimizer_table *litryn_optimizer_table_awaited(const litryn_optimizer_builder *,
+                                                       size_t last);
+/* Whether the row paragraph pi opens may stand in another region than the row before it: the table
+ * goes on there, below its header rows and above its footer rows repeated. */
+bool litryn_optimizer_row_parts(const litryn_paragraph_flow *, size_t pi);
+
+/* A walk's part (paragraph_walk.c). What the table that opens held back in the last generation, and
+ * whether its footer rows are the same; false where it had none of the kind. */
+bool litryn_optimizer_table_was(const litryn_optimizer_builder *, litryn_optimizer_table *);
+/* What the keep group from paragraph `first` on, which it holds, would be placed from, or, where
+ * that moved with others, the first of them. */
+void litryn_optimizer_held_group(const litryn_optimizer_builder *, size_t first,
+                                 litryn_optimizer_group *);
+/* The text is placed again from the keep group of paragraph `first` on: it holds nothing from there
+ * on, and the table that is in the middle of is the builder's last. */
+litryn_result litryn_optimizer_walk_back(litryn_optimizer_builder *, size_t first);
+litryn_result litryn_optimizer_finish_segment(litryn_optimizer_builder *, size_t,
+                                              litryn_optimizer_state *);
+/* Appends a selected state's lines to the result (litryn_optimizer_finish_segment). */
+litryn_result litryn_optimizer_set_state(litryn_optimizer_builder *,
+                                         const litryn_optimizer_state *);
+/* Every line of this paragraph has one height, so its text cannot change where it goes. */
+bool litryn_optimizer_fast_uniform_vertical(const litryn_optimizer_builder *, size_t paragraph);
+/* Whether lengthening a line past a break only widens it: false where some text asks for negative
+ * fixed letter spacing (LANGUAGE §6), which the line's last letter gives back as it grows. */
+bool litryn_optimizer_fast_widening(const litryn_optimizer_builder *);
+litryn_result litryn_optimizer_fast_create(litryn_optimizer_builder *);
+/* Writes one paragraph's index entries, each once, before a search first reads them: with
+ * `vertical`, its lines' vertical metrics too, which the uniform search reads none of. */
+litryn_result litryn_optimizer_fast_paragraph(litryn_optimizer_builder *, size_t paragraph,
+                                              bool vertical);
+/* Read-only indexed query: no allocator, callback, composition or bidi work. */
+litryn_result litryn_optimizer_fast_facts(litryn_optimizer_builder *,
+                                          const litryn_optimizer_candidate *, size_t,
+                                          const litryn_compose_prefix *,
+                                          litryn_optimizer_evaluated *);
+/* Read-only after boundary preparation: optional RIGHT + middle + optional LEFT. */
+litryn_result litryn_optimizer_prefix_facts(litryn_optimizer_builder *,
+                                            litryn_optimizer_candidate *, size_t, size_t,
+                                            litryn_compose_prefix *, litryn_optimizer_evaluated *);
+/* Indexed facts for one edge at b->search_measure; out->fast false asks for exact. */
+litryn_result litryn_optimizer_fast_edge(litryn_optimizer_builder *, litryn_optimizer_candidate *,
+                                         size_t start, size_t segment_start,
+                                         litryn_compose_prefix *, litryn_optimizer_evaluated *);
+/* The exact vertical of a fast single line from certificates; false when withheld. */
+litryn_result litryn_optimizer_certified_vertical(litryn_optimizer_builder *,
+                                                  const litryn_optimizer_candidate *, size_t start,
+                                                  const litryn_compose_prefix *,
+                                                  litryn_optimizer_evaluated *, bool *);
+bool litryn_optimizer_same_evaluation_prefix(const litryn_compose_prefix *,
+                                             const litryn_compose_prefix *, bool compact);
+void litryn_optimizer_fast_destroy(litryn_optimizer_builder *);
+/* The spaces of the lines a fast search made, from first_line to end_line, against its kept ones:
+ * the lines it searched lie there. */
+litryn_result litryn_optimizer_fast_verify(litryn_optimizer_builder *,
+                                           const litryn_justification_view *, size_t first_line,
+                                           size_t end_line);
+litryn_result litryn_optimizer_fast_select(litryn_optimizer_builder *,
+                                           const litryn_optimizer_state *);
+/* Sets the lines of the tail's selection a taken state stands for before its own, each read from
+ * the tail's plan and moved (litryn_optimizer_state.taken), counted copied. */
+litryn_result litryn_optimizer_fast_take(litryn_optimizer_builder *,
+                                         const litryn_optimizer_state *);
+litryn_result litryn_optimizer_prepared_verify(litryn_optimizer_builder *);
+/* The certified scaling opportunities of lines [first_line, end_line) against their records. */
+litryn_result litryn_optimizer_expansion_verify(litryn_optimizer_builder *,
+                                                const litryn_font_expansion_view *,
+                                                size_t first_line, size_t end_line);
+litryn_result litryn_optimizer_tracking_prepare(litryn_optimizer_builder *,
+                                                litryn_compose_prepared_boundary *);
+litryn_result litryn_optimizer_tracking_verify(litryn_optimizer_builder *,
+                                               const litryn_tracking_view *);
+
+typedef struct litryn_optimizer_plan_line
+{
+    litryn_paragraph_optimizer_line value;
+    litryn_paragraph_expansion_line expansion;
+    litryn_paragraph_tracking_line tracking;
+} litryn_optimizer_plan_line;
+
+/* Borrow a materialized line directly, or project a retained one into
+ * the caller's scratch. No mutation of the result while the line is read. */
+const litryn_paragraph_optimizer_line *
+litryn_optimizer_read_line(const litryn_paragraph_optimizer_result *, size_t,
+                           litryn_paragraph_optimizer_line *);
+const litryn_optimizer_plan_line *litryn_optimizer_plan_record(const struct litryn_optimizer_plan *,
+                                                               size_t);
+litryn_line_origin litryn_optimizer_plan_origin(const struct litryn_optimizer_plan *, size_t);
+litryn_paragraph_flow_line litryn_optimizer_line_position(litryn_paragraph_flow_line,
+                                                          const litryn_optimizer_cursor *);
+/* Where the plan's line i stands, its paragraph starting from the cursor given. */
+litryn_paragraph_flow_line litryn_optimizer_plan_position(const struct litryn_optimizer_plan *,
+                                                          size_t i,
+                                                          const litryn_optimizer_cursor *start);
+/* What it has as a cell's; NULL for nothing. */
+const litryn_optimizer_row *litryn_optimizer_plan_row(const struct litryn_optimizer_plan *);
+
+litryn_result litryn_optimizer_output_paragraph(litryn_paragraph_optimizer_result *,
+                                                const litryn_paragraph_optimizer_paragraph *);
+/* Drops every selected paragraph and line, the held ones too. */
+void litryn_optimizer_result_clear(litryn_paragraph_optimizer_result *r);
+void litryn_optimizer_rewind_lines(litryn_paragraph_optimizer_result *, size_t lines);
+void litryn_optimizer_rewind_paragraphs(litryn_paragraph_optimizer_result *, size_t keep);
+
+/* A position-free plan becomes the forced path the exact search places. */
+litryn_result litryn_optimizer_force_plan(litryn_optimizer_builder *, size_t paragraph,
+                                          const litryn_optimizer_plan_line *, size_t count);
+/* With placed NULL, restore from the given start and reserve the paragraph.
+ * Otherwise try the current flow from the cursor. Only a successful trial appends
+ * lines and advances the cursor. */
+litryn_result litryn_optimizer_output_lines(litryn_optimizer_builder *, size_t paragraph,
+                                            const litryn_optimizer_plan_line *, size_t count,
+                                            litryn_optimizer_cursor *, bool *placed);
+
+litryn_result litryn_optimizer_reuse_begin(litryn_optimizer_builder *);
+/* A hit restores the paragraph complete, or, for a plan reused at another cursor under
+ * uniform flow, leaves *replay set with forced_plan holding its lines. */
+litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *, size_t, bool *, bool *);
+/* The replayed plan's path for the exact search: its candidates collected and forced naming the
+ * one ending each line of forced_plan. */
+litryn_result litryn_optimizer_reuse_forced(litryn_optimizer_builder *, size_t);
+litryn_result litryn_optimizer_reuse_save(litryn_optimizer_builder *, size_t,
+                                          const litryn_paragraph_optimizer_paragraph *);
+/* A keep group is placed, up to the cursor: how far past there it read (builder.reached) is within
+ * the generation's bound, and the next group starts. */
+void litryn_optimizer_reuse_read(litryn_optimizer_builder *);
+/* A line of a plan composed before, its paragraph's `last` or not, placed from *cursor as the exact
+ * search places it, or *placed false where that search would compose it again or decide more
+ * (litryn_optimizer_place_kept_line in paragraph_optimizer.c). */
+litryn_result litryn_optimizer_place_kept_line(litryn_optimizer_builder *, size_t paragraph,
+                                               size_t ordinal, bool last, litryn_paragraph_vertical,
+                                               const litryn_line_plan_line *plan,
+                                               litryn_optimizer_cursor *,
+                                               litryn_paragraph_flow_line *, bool *placed);
+/* The plan litryn_optimizer_reuse_load replayed, set without its search where the exact search
+ * places each of its lines alone, one after another, at the measure it was composed at: its kept
+ * lines placed from summary->cursor, and the summary its paragraph's (*done). Otherwise nothing
+ * changes. */
+litryn_result litryn_optimizer_reuse_restack(litryn_optimizer_builder *, size_t,
+                                             litryn_optimizer_state *summary, bool *done);
+litryn_u64 litryn_optimizer_reuse_identity(const litryn_optimizer_builder *, size_t paragraph);
+/* Paragraph pi's composed lines' origins (PARAGRAPH_OPTIMIZATION "Kept lines"), before it is
+ * saved: each line b->found names that equals the line it keeps keeps that line's origin; then the
+ * old lines standing in runs of their making only partly kept are made new, and the new lines
+ * take one making from the request's ids. Under reuse_verify a line found kept but not equal
+ * refuses. A replayed plan's lines (`replayed`) take theirs when it is saved
+ * (litryn_optimizer_reuse_save): the replayed plan's where it keeps its identity, else new. */
+litryn_result litryn_optimizer_reuse_origins(litryn_optimizer_builder *, size_t pi,
+                                             const litryn_paragraph_optimizer_paragraph *,
+                                             bool replayed);
+/* What the composition is allocated with: the store's allocator when a store may retain it, since
+ * it then outlives the render (and whatever owns the render's allocator); else the result's. */
+litryn_allocator litryn_optimizer_reuse_allocator(const litryn_optimizer_builder *);
+/* The final composition, spacing, expansion and tracking, checked against the selected plan. */
+litryn_result litryn_optimizer_replay(litryn_optimizer_builder *);
+
+/* A stamp for the composition this build makes (litryn_line_compose_request.stamp), or zero. */
+litryn_u64 litryn_optimizer_reuse_stamp(litryn_optimizer_builder *);
+/* The last generation's composition and the runs of input paragraphs whose plans are its
+ * paragraphs' (equal plan identities and first lines' origins), in the builder's kept_takes. The
+ * walk supplies the runs it took. A full build finds each paragraph by identity. No runs taken
+ * leaves out->previous NULL. */
+litryn_result litryn_optimizer_reuse_composition(litryn_optimizer_builder *,
+                                                 litryn_line_compose_reuse *out);
+/* Both stages borrow those same runs. The earlier segments are retained by the store. */
+void litryn_optimizer_reuse_justification(const litryn_optimizer_builder *,
+                                          litryn_justification_reuse *out);
+void litryn_optimizer_reuse_expansion(const litryn_optimizer_builder *,
+                                      litryn_font_expansion_reuse *out);
+/* The final justification's request of this search (composition as given). */
+litryn_justification_request litryn_optimizer_spacing_request(const litryn_optimizer_builder *,
+                                                              const litryn_line_compose_result *);
+void litryn_optimizer_reuse_rewind(litryn_optimizer_builder *, size_t paragraph);
+/* Paragraph pi's plan as a cell's, to be written in, and where it starts; *row NULL without a plan
+ * made in this build. */
+litryn_result litryn_optimizer_reuse_row(litryn_optimizer_builder *, size_t pi,
+                                         litryn_optimizer_cursor *start,
+                                         litryn_optimizer_row **row);
+/* Paragraphs [first, past), a quarter-turned cell's set in the virtual suffix, stand one after
+ * another from `top`. */
+void litryn_optimizer_reuse_turned(litryn_optimizer_builder *, size_t first, size_t past,
+                                   const litryn_optimizer_cursor *top);
+/* Places paragraphs from `from` (its first automatic candidate `automatic`) with the builder's
+ * cursor until a keep group starts at or past `stop`: *reached that paragraph, *after the
+ * automatic candidates taken by then. An object they hold may have text before `from`, held or
+ * placed, placed again too. */
+typedef litryn_result (*litryn_optimizer_place_fn)(void *user, size_t from, size_t automatic,
+                                                   size_t stop, size_t *reached, size_t *after);
+/* Reads the caller's local edit, once the store's records are ready (litryn_optimizer_builder
+ * .edits). */
+litryn_result litryn_optimizer_edits_begin(litryn_optimizer_builder *);
+/* Builds the request whole, from nothing, staging its plans in `store` (an empty one), as the
+ * walk's cold sequence under verify (litryn_paragraph_optimizer_request.reuse_verify). */
+typedef litryn_result (*litryn_optimizer_cold_fn)(void *user, litryn_paragraph_reuse *store);
+/* The paragraph-local edit (litryn_paragraph_optimizer_request.local_edit, PUBLISHING "The
+ * paragraph-local edit"): the store's last generation taken but for what the edit changes. Walked
+ * (*walked), every paragraph is placed, moved or stands, and the store's generation is made; else
+ * nothing is placed yet, and no measurement lent to the build is known to hold. Under verify the
+ * generation is compared with the one `cold` makes. */
+litryn_result litryn_optimizer_walk(litryn_optimizer_builder *, litryn_optimizer_place_fn place,
+                                    litryn_optimizer_cold_fn cold, void *user, size_t *automatic,
+                                    bool *walked);
+/* See litryn_paragraph_optimizer_request.hold: once the generation is complete, before it is
+ * adopted. */
+bool litryn_optimizer_lines_held(const litryn_optimizer_builder *);
+/* A complete staged generation keeps what it holds, not its doubled growth. Before adoption, so
+ * its failure fails the build and adopts nothing. */
+litryn_result litryn_optimizer_reuse_seal(litryn_optimizer_builder *);
+/* A paragraph's kept search (PARAGRAPH_OPTIMIZATION "Resumed search"): what its search read, held
+ * by reference, and the search itself in chunks, each the frontier at a checkpoint and the selected
+ * states past it. Reference counted: held by the body of the plan the search set, and its chunks
+ * shared by the kept searches made from it. */
+typedef struct litryn_optimizer_resume litryn_optimizer_resume;
+
+/* A kept value as another search has it: the kept one plus these, in modular arithmetic, the score
+ * and its parts added as one fixed-point number. Candidates, bytes and lines count from the
+ * paragraph's start. */
+typedef struct litryn_optimizer_resume_shift
+{
+    size_t bytes, candidates, lines, automatic, discretionaries;
+    litryn_u64 score, overflow;
+    litryn_u32 parts;
+} litryn_optimizer_resume_shift;
+
+/* An open start of a kept frontier: its candidate (SIZE_MAX: the paragraph's start), its states
+ * (the frontier's next `count`) and whether an older start retired against its boundary. */
+typedef struct litryn_optimizer_kept_group
+{
+    size_t candidate, count;
+    bool midpoint;
+} litryn_optimizer_kept_group;
+
+/* A kept state's facts (litryn_optimizer_kept_state.flags, litryn_optimizer_kept_step.flags). */
+enum
+{
+    LITRYN_KEPT_DISCRETIONARY = 1,
+    LITRYN_KEPT_RETIRED = 2,
+    LITRYN_KEPT_PREFIX = 4,      /* It held a prefix, which is not kept. */
+    LITRYN_KEPT_FROM_PREFIX = 8, /* Its predecessor held one. */
+    LITRYN_KEPT_TWO_LINES = 16,  /* Its edge set two lines (one otherwise). */
+    LITRYN_KEPT_PREPARED = 32,   /* A step's candidate was prepared; a frontier's state's prefix
+                                  * is a prepared boundary's, not an exact composition's. */
+    LITRYN_KEPT_FAST = 64        /* A step's records are the indexed search's. */
+};
+
+/* A step's use of its prepared boundary (litryn_compose_prepared_use). */
+enum
+{
+    LITRYN_KEPT_INCOMING_PREFIX = 1,
+    LITRYN_KEPT_SPLICE_FLOOR = 2
+};
+
+/* A state of a kept frontier: all an edge from it reads, its totals, and where it holds a prefix,
+ * the candidate its line starts at (`from`, SIZE_MAX the paragraph's start, and SIZE_MAX without a
+ * prefix), from which the prefix is composed again, as it was (LITRYN_KEPT_PREPARED: whether the
+ * edges from it are the index's or composed exactly, which decides whether an overfull one retires
+ * its start, follows from it), and where its predecessor held one too, that
+ * predecessor's place among the frontier's states (`prior`, UINT32_MAX where it is not there: then
+ * the frontier is not loaded). */
+typedef struct litryn_optimizer_kept_state
+{
+    litryn_u64 score, overflow;
+    size_t automatic, discretionaries, lines, from;
+    litryn_u32 parts, hyphens, prior;
+    unsigned char fitness, flags;
+} litryn_optimizer_kept_state;
+
+/* A state of the kept selection, less its lines and score, which are its plan's (its line count
+ * names them, the last one's totals are its own): its candidate, counts, adjustment range (the
+ * index's lines alone have one, LITRYN_KEPT_FAST) and prepared boundary's use. A frontier's state
+ * is the selection's where the selection has a state at its candidate alike in fitness, hyphen,
+ * hyphen run and line count, as no two states of one candidate are. */
+typedef struct litryn_optimizer_kept_step
+{
+    size_t candidate, automatic, discretionaries, lines;
+    litryn_optimizer_range expansion_range;
+    size_t left_splice_floor;
+    litryn_u32 hyphens;
+    unsigned char fitness, tolerance, flags, use, record_count;
+} litryn_optimizer_kept_step;
+
+/* One checkpoint of a kept search: the frontier before its candidate (the line count reached and
+ * where the last retirement started, BEFORE none in the paragraph), up to the next checkpoint's
+ * candidate `end`, in the kept search's numbers; its groups and states as their chunk holds them,
+ * read in those numbers through litryn_optimizer_kept_group_at and _state_at. Past a convergence
+ * by another state's completion its selection is not its chunk's but `selection`'s, which holds
+ * the crossing state's totals too (PARAGRAPH_OPTIMIZATION "Least completions"). */
+typedef struct litryn_optimizer_kept_frontier
+{
+    size_t candidate, end, reached, retired_start;
+    const struct litryn_optimizer_kept_chunk *chunk, *selection;
+    size_t group_count, state_count;
+    /* The least byte the edges of its candidates read, and the furthest; the greatest totals its
+     * edges scored; which of its states the selection crosses the checkpoint from, the last
+     * selected one before it (SIZE_MAX none, as of a search that selected nothing). */
+    size_t back, reach;
+    litryn_u64 most_score, most_overflow;
+    size_t crossing;
+    litryn_optimizer_resume_shift shift, selection_shift;
+} litryn_optimizer_kept_frontier;
+
+/* What the best path from a state to the paragraph's end adds to its totals, compared as better()
+ * compares totals (PARAGRAPH_OPTIMIZATION "Cost to go"); `reaches` false where no path does. */
+typedef struct litryn_optimizer_ahead
+{
+    litryn_u64 score, overflow;
+    size_t automatic, discretionaries, lines;
+    litryn_u32 parts;
+    bool reaches;
+} litryn_optimizer_ahead;
+
+/* An edge a logging search admitted (litryn_optimizer_resumption.edges): the state it leaves and
+ * the one it reached, as indices of the search's states, and what it added; its overflow, where it
+ * adds any, in `overflows` with its index. */
+typedef struct litryn_optimizer_logged_edge
+{
+    litryn_u64 score;
+    litryn_u32 from, to, parts;
+    unsigned char automatic, discretionaries, lines, overflows;
+} litryn_optimizer_logged_edge;
+
+typedef struct litryn_optimizer_logged_overflow
+{
+    size_t edge;
+    litryn_u64 overflow;
+} litryn_optimizer_logged_overflow;
+
+/* A frontier being kept while a search runs (litryn_optimizer_resume_mark): from its candidate on,
+ * its groups and states at [group_at, + group_count) and [state_at, + state_count) of the
+ * resumption's, and the greatest totals the search scores before the next. */
+typedef struct litryn_optimizer_kept_mark
+{
+    size_t candidate, reached, retired_start;
+    size_t group_at, group_count, state_at, state_count;
+    litryn_u64 most_score, most_overflow;
+} litryn_optimizer_kept_mark;
+
+/* A search's resumption (PARAGRAPH_OPTIMIZATION "Resumed search"). Found before it searches
+ * (litryn_optimizer_resume_find): whether it keeps itself, its inputs, and the kept searches it
+ * reads (its paragraph starting at byte `start`): `head`, whose checkpoint `head_entry` (SIZE_MAX
+ * none) it resumes at, its candidate
+ * `candidate`, every input before `change` equal; and `tail`, whose inputs from `settled`
+ * (SIZE_MAX none) on equal its own moved by `shift` (bytes and candidates), where it may converge.
+ * Each is the search of a plan of the store's last generation (`head_plan`, `tail_plan`). While it
+ * searches: the frontiers it keeps (`marks`, `groups`, `states`, and for each state its index here,
+ * `live`), the checkpoints a verified search keeps (`layout`, candidates in order, NULL for its
+ * own), and where it converged: the tail's checkpoint `converged` (SIZE_MAX none), the shift from
+ * the tail's numbers to its own there, and the states it made for the kept selection's (`prefix`
+ * of them from 1, and one taken for the tail's past the convergence). `pieces` and `runs` hold its
+ * text as compared. */
+typedef struct litryn_optimizer_resumption
+{
+    bool keep;
+    const litryn_optimizer_resume *head, *tail;
+    size_t start, head_plan, tail_plan, head_entry, candidate, change, settled;
+    litryn_optimizer_resume_shift shift;
+    litryn_vector context, spans, marks, groups, states, live, pieces, runs;
+    const size_t *layout;
+    size_t layout_count, layout_at;
+    size_t converged, next_tail;
+    /* The states it made for the head's selection before its checkpoint, [1, 1 + prefix), and
+     * the frontier it loaded, [loaded, loaded + loaded_count) of the states, as the head keeps
+     * them (`frontier`), with for each the selection's state it is (`path`, SIZE_MAX none), and
+     * the state the head's selection crosses the checkpoint from (`crossed`, 0 the root, SIZE_MAX
+     * none). The line count of the paragraph's start (`base`). */
+    size_t prefix, prefix_at, loaded, loaded_count, crossed, base;
+    litryn_vector path, frontier;
+    /* Whether the search restarted where retirement's exchange did not hold: kept to there, with
+     * no selection. `searched` ends the candidates it reached: those from it on still have the
+     * states of the builder's search before. */
+    bool restarted;
+    size_t searched;
+    /* Grafting (`graft` in paragraph_optimizer_fast.c): a search from an earlier checkpoint that
+     * stops at candidate `stop`, where its frontier is the states [graft_at, + graft_count) a
+     * search loaded there, and makes each of those its own; `grafted` whether it did. */
+    bool grafting, grafted;
+    size_t stop, graft_at, graft_count;
+    litryn_optimizer_resume_shift offset;
+    /* Cost to go (PARAGRAPH_OPTIMIZATION "Cost to go"): whether the search's route decides past a
+     * checkpoint by its states' keys alone (`key_local`: width retirement without the window of
+     * lines), whether it logs its edges for each kept state's cost to go (`logging`: it keeps
+     * itself and is key-local), and whether it converged by that cost (`ahead_converged`). While
+     * it searches, transient: the edges it admitted (`edges`, `overflows`), for each member of a
+     * folded group the state whose future it shares (`alias`, UINT32_MAX none), and the slots of
+     * the candidate it is at before they are put in order (`slots`); once it is kept, each state's
+     * cost to go (`ahead`), the state its least completion goes to next (`best`), and while each
+     * chunk's completions are found, its next frontier's places (`where`), the completions'
+     * steps found (`memo`, `nodes`, `touched`, `stack`) and its states' first (`links`)
+     * (PARAGRAPH_OPTIMIZATION "Least completions"). Where it converged by the completion of another
+     * state than the one the tail's selection crosses from, that state's place in the frontier
+     * (`completion`, SIZE_MAX none), the completion's candidates (`chain`) and the state it
+     * crosses each later checkpoint of the tail's from (`crossings`); where it did not converge
+     * at the checkpoint last tried, whether a tie refused it (`tied`). */
+    bool key_local, logging, ahead_converged, tied;
+    litryn_vector edges, overflows, alias, slots, ahead;
+    litryn_vector best, where, memo, nodes, touched, stack, links, chain, crossings;
+    size_t completion;
+    litryn_optimizer_resume *kept; /* This search, kept (litryn_optimizer_resume_keep); or NULL. */
+    /* The paragraph whose text was compared last (its index and candidate count), with the first
+     * byte at which a head's text differs from it and the last at which a tail's does, for the
+     * text each held (another search of the same making shares it). */
+    size_t compared_paragraph, compared_candidates, head_differs, tail_differs;
+    const void *head_text, *tail_text;
+} litryn_optimizer_resumption;
+
+/* What a run of a resumed search's selected lines keeps (b->found): the `count` lines of a plan
+ * of the store's last generation they are from its line `line` on, moved (`plan` SIZE_MAX:
+ * none). */
+typedef struct litryn_optimizer_found
+{
+    size_t plan, line, count;
+} litryn_optimizer_found;
+
+/* How far into its paragraph the edges ending at a candidate read: its line, its patch and the
+ * prefixes its states begin their next lines with. A hyphenation break's word is read only within
+ * the line (where it starts, for hyphenate-zone), never how far it runs. */
+size_t litryn_optimizer_fast_reach(const litryn_optimizer_builder *,
+                                   const litryn_optimizer_candidate *);
+/* The earliest byte the edges starting or ending at a candidate read: its break, patch and its
+ * states' prefixes. */
+size_t litryn_optimizer_fast_back(const litryn_optimizer_builder *,
+                                  const litryn_optimizer_candidate *);
+void litryn_optimizer_resume_hold(const litryn_optimizer_resume *);
+void litryn_optimizer_resume_let_go(const litryn_optimizer_resume *);
+/* Adds the search x kept, if any, to the front of the paragraph's record `*list`. */
+void litryn_optimizer_resume_add(litryn_optimizer_resume **list, litryn_optimizer_resumption *x);
+litryn_result litryn_optimizer_resumption_init(litryn_optimizer_resumption *, litryn_allocator);
+void litryn_optimizer_resumption_destroy(litryn_optimizer_resumption *);
+/* Before a search of the whole paragraph from candidate 0 to `last`: its inputs, whether it keeps
+ * itself, and the kept searches it resumes from and converges on. */
+litryn_result litryn_optimizer_resume_find(litryn_optimizer_builder *, size_t last, size_t start,
+                                           const litryn_optimizer_state *summary, bool retire,
+                                           bool window, litryn_optimizer_resumption *);
+/* Clears what a search keeps as it runs; the next frontier it keeps starts its first chunk. */
+void litryn_optimizer_resume_begin(litryn_optimizer_resumption *);
+/* Whether a search keeps the frontier before candidate ci, the line count it reached `reached`:
+ * a fixed number of lines past its last, or where its layout has one, or where a checkpoint of the
+ * tail falls that it may converge at (*tail that checkpoint, else SIZE_MAX). */
+bool litryn_optimizer_resume_due(litryn_optimizer_resumption *, size_t ci, size_t reached,
+                                 size_t *tail);
+/* Keeps the frontier before candidate ci: the last `group_count` groups and `state_count` states
+ * (each with its index in `live`) appended to x's. */
+litryn_result litryn_optimizer_resume_mark(litryn_optimizer_resumption *, size_t ci, size_t reached,
+                                           size_t retired_start, size_t group_count,
+                                           size_t state_count);
+/* Whether a search that kept the frontier before candidate ci at the tail's checkpoint `tail`
+ * converges there (PARAGRAPH_OPTIMIZATION "Resumed search"): every group and state alike, every
+ * byte their edges read from the checkpoint on settled, and either their totals all differing by
+ * one offset, or, on a key-local route, a state strictly best by its total and cost to go ("Cost
+ * to go"): the one the tail's selection crosses from, or another whose kept completion is whole
+ * and untied ("Least completions"); no kept total past it overflowing by the offset. Sets
+ * x->converged, x->offset (that state's), x->ahead_converged and x->completion; x->tied where a tie
+ * refused it. */
+bool litryn_optimizer_resume_converges(const litryn_optimizer_builder *,
+                                       litryn_optimizer_resumption *, size_t ci, size_t tail);
+/* Resumes at the head's loadable checkpoint before the one it resumed at, or from the paragraph's
+ * start (false): the selection left the frontier by a state whose line it does not hold. */
+bool litryn_optimizer_resume_back(litryn_optimizer_resumption *);
+/* A total the search scored, for the greatest of the frontier kept last. */
+void litryn_optimizer_resume_most(litryn_optimizer_resumption *, litryn_u64 score,
+                                  litryn_u64 overflow);
+/* Makes the frontier just kept the first of the search's (a graft's, before the search's own). */
+void litryn_optimizer_resume_first_mark(litryn_optimizer_resumption *);
+/* Where a search converged by another state's completion (x->completion): its candidates in the
+ * search's numbers, in x->chain, and the frontier state it crosses each later checkpoint from, in
+ * x->crossings; *whole false where the kept completion is not whole. */
+litryn_result litryn_optimizer_resume_completion(litryn_optimizer_resumption *, bool *whole);
+/* Whether a kept search selected; and, of one that did not, whether it restarted (else it
+ * reached no end). */
+bool litryn_optimizer_resume_selected(const litryn_optimizer_resume *);
+bool litryn_optimizer_resume_restarted(const litryn_optimizer_resume *);
+/* Checkpoint i of a kept search (i below litryn_optimizer_resume_checkpoints). */
+size_t litryn_optimizer_resume_checkpoints(const litryn_optimizer_resume *);
+void litryn_optimizer_resume_checkpoint(const litryn_optimizer_resume *, size_t i,
+                                        litryn_optimizer_kept_frontier *);
+/* Group and state i of a kept frontier in its kept search's numbers. */
+litryn_optimizer_kept_group litryn_optimizer_kept_group_at(const litryn_optimizer_kept_frontier *,
+                                                           size_t i);
+litryn_optimizer_kept_state litryn_optimizer_kept_state_at(const litryn_optimizer_kept_frontier *,
+                                                           size_t i);
+/* Where retirement last started before a kept frontier: none in the paragraph. */
+#define LITRYN_KEPT_BEFORE SIZE_MAX
+/* The kept selection's steps in order, from checkpoint `*entry`'s first (`*index` zero): each in
+ * its kept search's numbers; false past the last. A search that selected nothing has none. */
+bool litryn_optimizer_resume_next_step(const litryn_optimizer_resume *, size_t *entry,
+                                       size_t *index, litryn_optimizer_kept_step *);
+/* The kept selection's last step, in its kept search's numbers, where checkpoint `from` or a later
+ * one holds it; false where none does. */
+bool litryn_optimizer_resume_last_step(const litryn_optimizer_resume *, size_t from,
+                                       litryn_optimizer_kept_step *);
+/* A logging search's edge from state `from` (totals `previous`) with totals `next`, before it is
+ * admitted, then the state admission put it in; and that a folded group's member shares the
+ * future of the state its group expanded. A value that does not fit stops the logging: the search
+ * then keeps no cost to go. */
+litryn_result litryn_optimizer_resume_log(litryn_optimizer_resumption *, size_t from,
+                                          const litryn_optimizer_state *previous,
+                                          const litryn_optimizer_state *next);
+void litryn_optimizer_resume_logged(litryn_optimizer_resumption *, size_t admitted);
+litryn_result litryn_optimizer_resume_alias(litryn_optimizer_resumption *, size_t member,
+                                            size_t expanded);
+/* Before and after a candidate's states are put in order: the edges logged into it since edge
+ * `from` then name each slot where it stands. */
+litryn_result litryn_optimizer_resume_slots(litryn_optimizer_resumption *,
+                                            const litryn_optimizer_state *first, size_t count);
+void litryn_optimizer_resume_ordered(litryn_optimizer_resumption *, size_t from,
+                                     const litryn_optimizer_state *first, size_t first_index,
+                                     size_t count);
+/* Keeps the search just selected (b->reverse) over candidates [0, last] for the next: the head's
+ * checkpoints before the one it resumed at, its own frontiers with the steps of the selection past
+ * them and, where it logged its edges, each state's cost to go, and from where it converged the
+ * tail's, moved; a failure keeps none. The edge log is released before the search is kept. */
+litryn_result litryn_optimizer_resume_keep(litryn_optimizer_builder *, size_t last,
+                                           litryn_optimizer_resumption *);
+/* Whether a resumed search is the one from the paragraph's start (the verify control): every
+ * checkpoint's frontier and steps equal, in their own numbers, and its greatest totals no less. A
+ * frontier does not keep which starts are parked (PARAGRAPH_OPTIMIZATION "Dead starts"), so a
+ * resumed search scores a line from each again before it parks it. */
+bool litryn_optimizer_resume_equal(const litryn_optimizer_resume *,
+                                   const litryn_optimizer_resume *);
+/* After a selection (b->reverse) by a search resumed by x, or by any other: appends to b->found,
+ * for its lines in order, the runs of lines of a plan of the store's last generation they keep
+ * (PARAGRAPH_OPTIMIZATION "Kept lines"): a run for the lines a taken state stands for, one line
+ * each for the others. */
+litryn_result litryn_optimizer_resume_found(litryn_optimizer_builder *,
+                                            const litryn_optimizer_resumption *x);
+/* The kept searches paragraph pi may resume from and converge on (PARAGRAPH_OPTIMIZATION "Resumed
+ * search"): those of the store's last generation's plans for the paragraph it was, or, where the
+ * edit made it again, the first and last of those the edit replaced; each with its plan's place,
+ * NULL (SIZE_MAX) for none. */
+void litryn_optimizer_reuse_resumes(const litryn_optimizer_builder *, size_t pi,
+                                    const litryn_optimizer_resume **head, size_t *head_plan,
+                                    const litryn_optimizer_resume **tail, size_t *tail_plan);
+/* Line j of the store's last generation's plan at `plan`, as it holds it: its places relative to
+ * its paragraph, its source its own; false where it has none. */
+bool litryn_optimizer_reuse_plan_line(const litryn_optimizer_builder *, size_t plan, size_t j,
+                                      litryn_paragraph_optimizer_line *line,
+                                      litryn_paragraph_expansion_line *expansion,
+                                      litryn_paragraph_tracking_line *tracking);
+size_t litryn_optimizer_reuse_plan_lines(const litryn_optimizer_builder *, size_t plan);
+bool litryn_optimizer_reuse_resuming(const litryn_optimizer_builder *);
+bool litryn_optimizer_reuse_context(const litryn_optimizer_builder *, const unsigned char **,
+                                    size_t *);
+void litryn_optimizer_reuse_finish(litryn_optimizer_builder *, bool);
+#endif

@@ -1,0 +1,34 @@
+-- A fixed page: one US letter page of placed frames, with no generated pages, for a notice or a
+-- poster. Click any text to type over it. Text beyond a frame's end is overset and blocks export
+-- until you enlarge the frame, or use Fit frame to text from the frame's properties.
+\document(font-family: "Inter", font-size: 11pt, width: 8.5in, height: 11in, hyphenate: false)
+\let(night: (r: 18, g: 27, b: 58), dusk: (r: 44, g: 58, b: 112), moon: (r: 250, g: 236, b: 200),
+  gold: (r: 232, g: 178, b: 74), ink: (r: 28, g: 31, b: 40), muted: (r: 96, g: 102, b: 118))
+
+\style(kicker, font-size: 12pt, font-weight: 600, caps: all, tracking: 0.25em, color: gold,
+  space-after: 12pt)
+\style(headline, font-size: 52pt, leading: 60pt, font-weight: 800, tracking: -0.02em,
+  color: white, composer: line)
+\style(when, font-size: 20pt, leading: 26pt, font-weight: 700, color: night, space-after: 10pt)
+\style(details, font-size: 13pt, leading: 19pt, color: ink, space-after: 8pt, composer: line)
+\style(small-print, font-size: 9.5pt, leading: 13pt, color: muted)
+
+\page(sheet){
+  \rectangle(x: 0in, y: 0in, width: 8.5in, height: 6.3in, fill: night)
+  \ellipse(x: 4.9in, y: -1.2in, width: 5in, height: 5in, fill: dusk)
+  \ellipse(x: 5.9in, y: 0.8in, width: 1.6in, height: 1.6in, fill: moon)
+  \ellipse(x: 1.2in, y: 0.9in, width: 0.08in, height: 0.08in, fill: moon)
+  \ellipse(x: 2.6in, y: 0.5in, width: 0.06in, height: 0.06in, fill: moon)
+  \ellipse(x: 3.9in, y: 1.3in, width: 0.1in, height: 0.1in, fill: moon)
+  \ellipse(x: 1.9in, y: 1.9in, width: 0.05in, height: 0.05in, fill: moon)
+  \rectangle(x: 1in, y: 6.75in, width: 0.6in, height: 0.06in, fill: gold)
+  \frame(notice, x: 1in, y: 7.05in, width: 6.5in, height: 2.4in, text-style: details){\block(when){Thursday 12 March, 7.30 pm}
+
+Join us at the Corn Exchange for an evening under the stars: a short illustrated talk on what to look for this spring, then telescopes on the terrace if the sky is clear.
+
+Entry is free and everyone is welcome. Bring warm clothes and, if you have them, binoculars.}
+  \frame(title, x: 1in, y: 2.9in, width: 6.5in, height: 3in, text-style: headline){\block(kicker){Millbrook Astronomical Society}
+
+The Night Sky over Millbrook}
+  \frame(footer, x: 1in, y: 10.1in, width: 6.5in, height: 0.4in, text-style: small-print){millbrookstars.example · Talks on the second Thursday of every month}
+}

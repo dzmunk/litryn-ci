@@ -1,0 +1,42 @@
+/* The rulers lie over the top and left edges of the page view, less its scroll bars (rulers.ts gives
+   each strip its length, a frame after the view has another size, and until then it ends where the
+   pane does); each strip shows its part of a ruler drawn longer, moved along it as the view
+   scrolls. */
+.rulers {
+    position: absolute;
+    z-index: 2;
+    overflow: hidden;
+    background: var(--c-panel);
+    color: var(--c-fg-3);
+    font-size: var(--fs-ruler);
+    /* the ticks' colour, read as a resolved colour (no outline is drawn) */
+    outline-color: var(--c-fg-4);
+}
+.rulers canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+}
+.rulers--top {
+    top: 0;
+    left: var(--h-ruler);
+    max-width: calc(100% - var(--h-ruler));
+    height: var(--h-ruler);
+    border-bottom: var(--line-width) solid var(--c-line);
+}
+.rulers--left {
+    top: var(--h-ruler);
+    left: 0;
+    width: var(--h-ruler);
+    max-height: calc(100% - var(--h-ruler));
+    border-right: var(--line-width) solid var(--c-line);
+}
+.rulers--corner {
+    top: 0;
+    left: 0;
+    width: var(--h-ruler);
+    height: var(--h-ruler);
+    background: var(--c-panel-head);
+    border: solid var(--c-line);
+    border-width: 0 var(--line-width) var(--line-width) 0;
+}

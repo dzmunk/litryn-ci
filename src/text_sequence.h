@@ -1,0 +1,572 @@
+#ifndef LITRYN_TEXT_SEQUENCE_H
+#define LITRYN_TEXT_SEQUENCE_H
+
+#include "edit_map.h"
+#include "text_paragraph.h"
+
+/* A text's chunks in order, each with the owners, Texts, contexts and source positions of its
+ * records: persistent blocks of immutable parts (blocks.h), so that a text made from another by an
+ * edit holds the parts the edit did not touch, and no number in them names where they stand. A
+ * chunk's place, the bytes, items, mappings, occurrences and contexts before it and the source
+ * position it counts from, is the sum of the chunks before it. */
+
+/* Where a chunk's numbers count from: a position of the document, and how many occurrences and
+ * contexts were made, and how many nodes holding calls (litryn_text_nodes.called) given, before the
+ * last cut at or before it (litryn_text_build_cut). */
+typedef struct litryn_text_base
+{
+    size_t source, occurrence, context, called;
+} litryn_text_base;
+
+/* One chunk (a hold of it) with its suppliers, their numbers from its base: an origin by its
+ * offset, modular, where the supplier has a position (litryn_text_supplier_positioned); an
+ * occurrence or context as a number of the part's (LITRYN_TEXT_NUMBER_SCOPE). */
+typedef struct litryn_text_part
+{
+    litryn_allocator allocator;
+    size_t references;
+    const litryn_text_chunk *chunk;
+    size_t supplier_count; /* The chunk's. */
+    /* From the base's position, the least position of a non-empty origin and of an empty one
+     * (SIZE_MAX: none), the greatest end of either or of the marker, and the marker of a paragraph
+     * the caret stands in with nothing written there (SIZE_MAX: none). */
+    size_t start, empty_start, end, marker;
+    /* The least occurrence, construction and context its records name, numbers as the suppliers'
+     * (SIZE_MAX: none). */
+    size_t occurrence, construction, context;
+    unsigned flags; /* litryn_text_part_flags. */
+    /* The paragraph the chunk ends with (record NULL: none, the text's last chunk), its context and
+     * its identity's occurrence numbers as the suppliers', its marker, where it is placed, from
+     * the base's position, and its records from the chunk's first. The part owns the record and
+     * its strings, and holds its block (paragraph_defaults). */
+    litryn_text_paragraph paragraph;
+    litryn_typography_records *blocks; /* What the block is held in; NULL for none. */
+    /* Its inline objects, one per OBJECT item in order, with what they name: the part's own. */
+    const litryn_text_object *objects;
+    size_t object_count;
+    size_t bytes; /* What it takes, all of these with it. */
+    litryn_text_supplier suppliers[];
+} litryn_text_part;
+
+enum litryn_text_part_flags
+{
+    /* Its records' extents are not known (litryn_text_chunk.reaches): no edit moves it. */
+    LITRYN_TEXT_PART_OPAQUE = 1u,
+    /* A supplier names an occurrence or context made before the base's cut, neither the scope's
+     * nor open round the part: it stands only where those did not move. */
+    LITRYN_TEXT_PART_BOUND = 2u,
+    LITRYN_TEXT_PART_POSITIONED = 4u, /* It has a position of its own, which is its base's. */
+    LITRYN_TEXT_PART_WRITTEN = 8u,    /* A non-empty origin of the document. */
+    /* Of its place in the sequence: the next chunk's position is before this one's (the notes'
+     * bodies after the text), or this one's extent reaches past it (a note's body around another
+     * note). */
+    LITRYN_TEXT_PART_TURNS = 16u,
+    LITRYN_TEXT_PART_REACHES = 32u,
+    /* Its paragraph has a place of its own in the document: its marker's. */
+    LITRYN_TEXT_PART_PLACED = 64u,
+    LITRYN_TEXT_PART_OBJECT = 128u,    /* Its paragraph is an object's. */
+    LITRYN_TEXT_PART_INLINE = 256u,    /* It has inline objects. */
+    LITRYN_TEXT_PART_MALFORMED = 512u, /* Its paragraph holds malformed bytes. */
+    LITRYN_TEXT_PART_SOFT = 1024u,     /* Its chunk's soft_hyphen. */
+    /* It is or holds an object that stands apart from its lines (text_object_place.h); one with a
+     * text wrap; a margin note; and a margin note with a wrap. */
+    LITRYN_TEXT_PART_APART = 2048u,
+    LITRYN_TEXT_PART_WRAPS = 4096u,
+    LITRYN_TEXT_PART_MARGINAL = 8192u,
+    LITRYN_TEXT_PART_MARGIN_WRAP = 16384u,
+    /* Some number of it names what is open round it (LITRYN_TEXT_NUMBER_LEVEL). */
+    LITRYN_TEXT_PART_OUTER = 32768u
+};
+
+/* An occurrence of the text's content as its nodes hold it, its parent and its context numbers as
+ * a part's. */
+typedef struct litryn_text_node
+{
+    litryn_authored_handle authored; /* Null for a generated one. */
+    litryn_u32 other;                /* Its maker's: which of the others it is. */
+    litryn_u32 level;                /* In how many it stands: the text's own in none. */
+    size_t parent, context;
+} litryn_text_node;
+
+/* What the calls a text shows have (content_calls.h), counted through it: the calls, their
+ * placements, the declarations and the inputs, each named by its number; the problems found as they
+ * were answered, the calls that stand for one, and the bytes all of them name. */
+typedef enum litryn_text_called
+{
+    LITRYN_TEXT_CALLS,
+    LITRYN_TEXT_COMPONENTS,
+    LITRYN_TEXT_FORWARDS,
+    LITRYN_TEXT_FIELDS,
+    LITRYN_TEXT_NAMED, /* Those before it are. */
+    LITRYN_TEXT_ISSUES = LITRYN_TEXT_NAMED,
+    LITRYN_TEXT_PROBLEMS,
+    LITRYN_TEXT_CALL_BYTES,
+    LITRYN_TEXT_CALLED /* So many kinds. */
+} litryn_text_called;
+
+/* The occurrences made between two cuts (litryn_text_build_cut), in order, held by the last chunk
+ * before the second, their numbers from that chunk's base. What else they are is their maker's
+ * (content_occurrences.h), kept in the same allocation. Immutable once the text is made, and
+ * counted. */
+typedef struct litryn_text_nodes
+{
+    litryn_allocator allocator;
+    size_t references, count;
+    size_t bytes; /* What it takes, aligned as max_align_t. */
+    const void *others;
+    size_t called[LITRYN_TEXT_CALLED]; /* What of the calls met there the others hold, */
+    size_t position;                   /* whose positions count from the base's and this. */
+    litryn_u32 level;                  /* The least of the nodes'. */
+    bool bound;                        /* As LITRYN_TEXT_PART_BOUND. */
+    litryn_text_node nodes[];
+} litryn_text_nodes;
+
+/* An occurrence's or context's number as a part at some base holds it, so that it is right
+ * wherever the part stands: made since the base's cut, its offset from the base; of the scope
+ * enclosing every item, itself past LITRYN_TEXT_NUMBER_SCOPE; and between the two, the occurrence
+ * open round the part at some level where the cut was made, or that one's context, the level past
+ * LITRYN_TEXT_NUMBER_LEVEL. Any other is bound to its place and is itself, as the scope's.
+ * SIZE_MAX: none. */
+#define LITRYN_TEXT_NUMBER_SCOPE (SIZE_MAX / 2 + 1)
+#define LITRYN_TEXT_NUMBER_LEVEL (LITRYN_TEXT_NUMBER_SCOPE + LITRYN_TEXT_NUMBER_SCOPE / 2)
+
+static inline bool litryn_text_number_outer(size_t number)
+{
+    return number >= LITRYN_TEXT_NUMBER_LEVEL && number != SIZE_MAX;
+}
+
+/* The text's number for one that is not outer, of a part at base `from`. */
+static inline size_t litryn_text_number(size_t number, size_t from)
+{
+    return number < LITRYN_TEXT_NUMBER_SCOPE ? from + number
+           : number == SIZE_MAX              ? number
+                                             : number - LITRYN_TEXT_NUMBER_SCOPE;
+}
+
+/* An occurrence with its context, both the text's numbers. */
+typedef struct litryn_text_level
+{
+    size_t occurrence, context;
+} litryn_text_level;
+
+/* What a part's numbers are made from: its base, what the scope enclosing every item holds, and
+ * those open inside it where the base's cut was made, the one at level k + 1 the k-th. `bound` and
+ * `outer` are set where a number made was so. */
+typedef struct litryn_text_numbering
+{
+    litryn_text_base from, scope;
+    const litryn_text_level *open;
+    size_t open_count;
+    bool bound, outer;
+} litryn_text_numbering;
+
+size_t litryn_text_number_occurrence(litryn_text_numbering *, size_t occurrence);
+size_t litryn_text_number_context(litryn_text_numbering *, size_t context);
+
+/* A hold of nodes given up; NULL: nothing. */
+void litryn_text_nodes_drop(const litryn_text_nodes *);
+/* Whether they hold anything of a call; NULL: no. */
+bool litryn_text_nodes_called(const litryn_text_nodes *);
+
+typedef struct litryn_text_sequence litryn_text_sequence;
+typedef struct litryn_text_build litryn_text_build;
+
+/* Chunk `index` where it stands: the first of each kind of record it holds, and its base. */
+typedef struct litryn_text_place
+{
+    const litryn_text_sequence *of; /* Of a build, its chunks but those that wait. */
+    const litryn_text_build *build; /* NULL of a sequence that is made. */
+    const litryn_text_part *part;
+    const litryn_text_chunk *chunk; /* part's. */
+    size_t index, logical, item, mapping;
+    litryn_text_base base;
+} litryn_text_place;
+
+/* What was open round the chunk at `p` where its base's cut was made, by its level, one or more:
+ * its node, one of *nodes, whose numbers are read at *at; NULL for none. The index's depth. */
+const litryn_text_node *litryn_text_place_opener(const litryn_text_place *p, size_t level,
+                                                 const litryn_text_nodes **nodes,
+                                                 litryn_text_place *at);
+/* Test hook: every one the numbers of the part at `p` name, and those above it: levels 1 to the
+ * deepest of them as litryn_text_level, *levels cleared first. */
+litryn_result litryn_text_place_levels(const litryn_text_place *p, litryn_vector *levels);
+
+/* The text's number for an outer one. */
+size_t litryn_text_place_outer_occurrence(const litryn_text_place *p, size_t number);
+size_t litryn_text_place_outer_context(const litryn_text_place *p, size_t number);
+
+/* The text's number for one of the part's or its nodes' at `p`, an occurrence's or a context's: of
+ * most, their offset from its base. */
+static inline size_t litryn_text_place_occurrence_of(const litryn_text_place *p, size_t number)
+{
+    return litryn_text_number_outer(number) ? litryn_text_place_outer_occurrence(p, number)
+                                            : litryn_text_number(number, p->base.occurrence);
+}
+
+static inline size_t litryn_text_place_context_of(const litryn_text_place *p, size_t number)
+{
+    return litryn_text_number_outer(number) ? litryn_text_place_outer_context(p, number)
+                                            : litryn_text_number(number, p->base.context);
+}
+
+/* Supplier k of the chunk at `p` with every number the text's. */
+static inline litryn_text_supplier litryn_text_place_supplier(const litryn_text_place *p, size_t k)
+{
+    litryn_text_supplier s = p->part->suppliers[k];
+    s.owner.occurrence = litryn_text_place_occurrence_of(p, s.owner.occurrence);
+    s.context = litryn_text_place_context_of(p, s.context);
+    /* Modular: exact either way. */
+    s.origin_base += litryn_text_supplier_positioned(&s) ? p->base.source : 0;
+    return s;
+}
+
+/* A supplier's context alone. */
+static inline size_t litryn_text_place_context(const litryn_text_place *p, size_t k)
+{
+    return litryn_text_place_context_of(p, p->part->suppliers[k].context);
+}
+
+/* The paragraph the chunk at `p` ends with (one of its text's last chunk has no record), every
+ * number the text's. */
+static inline litryn_text_paragraph litryn_text_place_paragraph(const litryn_text_place *p)
+{
+    litryn_text_paragraph q = p->part->paragraph;
+    q.identity.occurrence = litryn_text_place_occurrence_of(p, q.identity.occurrence);
+    q.context = litryn_text_place_context_of(p, q.context);
+    q.logical_start += p->logical;
+    q.first_item += p->item;
+    q.first_mapping += p->mapping;
+    /* Modular: exact either way. */
+    q.marker_origin.start += p->part->flags & LITRYN_TEXT_PART_PLACED ? p->base.source : 0;
+    return q;
+}
+
+/* A chunk's part, its counts, and how far past its base the next chunk's is: the source position
+ * modular, as positions turn back where the notes' bodies begin. What a cursor steps over; readers
+ * have the place. */
+typedef struct litryn_text_entry
+{
+    const litryn_text_part *part;
+    size_t bytes, items, mappings;
+    litryn_text_base advance;
+    /* The occurrences between its base and the next one's; NULL for none. */
+    const litryn_text_nodes *nodes;
+} litryn_text_entry;
+
+/* A reader's place in a sequence, zero before its first read: reading the same chunk or one a few
+ * away costs a constant, any other the index's depth. It borrows the sequence. */
+typedef struct litryn_text_cursor
+{
+    litryn_text_place at;
+    const litryn_text_entry *run; /* The entries lying together with it, */
+    size_t first, end;            /* chunks [first, end). */
+} litryn_text_cursor;
+
+/* The cursor brought to chunk `i`, less than the count, or to the chunk holding item or mapping
+ * `i` (the last chunk, past them all). */
+const litryn_text_place *litryn_text_cursor_seek(litryn_text_cursor *, const litryn_text_sequence *,
+                                                 size_t i);
+const litryn_text_place *litryn_text_cursor_seek_item(litryn_text_cursor *,
+                                                      const litryn_text_sequence *, size_t i);
+const litryn_text_place *litryn_text_cursor_seek_mapping(litryn_text_cursor *,
+                                                         const litryn_text_sequence *, size_t i);
+/* To the first chunk ending past logical byte `at`, or with `reaching` at or past it; the last
+ * chunk where none does. */
+const litryn_text_place *litryn_text_cursor_seek_byte(litryn_text_cursor *,
+                                                      const litryn_text_sequence *, size_t at,
+                                                      bool reaching);
+
+/* The cursor from its chunk to the next one lying beside it (index + 1 below `end`). */
+static inline void litryn_text_cursor_step(litryn_text_cursor *c)
+{
+    const litryn_text_entry *e = &c->run[c->at.index - c->first];
+    c->at.logical += e->bytes;
+    c->at.item += e->items;
+    c->at.mapping += e->mappings;
+    c->at.base.source += e->advance.source;
+    c->at.base.occurrence += e->advance.occurrence;
+    c->at.base.context += e->advance.context;
+    c->at.base.called += e->advance.called;
+    c->at.part = e[1].part;
+    c->at.chunk = c->at.part->chunk;
+    ++c->at.index;
+}
+
+static inline const litryn_text_place *litryn_text_place_at(litryn_text_cursor *c,
+                                                            const litryn_text_sequence *s, size_t i)
+{
+    if (c->at.of == s && c->at.index == i)
+    {
+        return &c->at;
+    }
+    if (c->at.of == s && c->at.index + 1 == i && i < c->end)
+    {
+        litryn_text_cursor_step(c);
+        return &c->at;
+    }
+    return litryn_text_cursor_seek(c, s, i);
+}
+
+static inline const litryn_text_place *
+litryn_text_place_of_item(litryn_text_cursor *c, const litryn_text_sequence *s, size_t i)
+{
+    return c->at.of == s && i - c->at.item < c->at.chunk->item_count
+               ? &c->at
+               : litryn_text_cursor_seek_item(c, s, i);
+}
+
+static inline const litryn_text_place *
+litryn_text_place_of_mapping(litryn_text_cursor *c, const litryn_text_sequence *s, size_t i)
+{
+    return c->at.of == s && i - c->at.mapping < c->at.chunk->mapping_count
+               ? &c->at
+               : litryn_text_cursor_seek_mapping(c, s, i);
+}
+
+/* The bytes [at, at + length) of the text, the cursor brought to the chunk holding them; NULL where
+ * no one chunk does. */
+static inline const unsigned char *litryn_text_sequence_text(const litryn_text_sequence *s,
+                                                             litryn_text_cursor *c, size_t at,
+                                                             size_t length)
+{
+    const litryn_text_place *p = &c->at;
+    if (c->at.of != s || at - p->logical > p->chunk->byte_count ||
+        length > p->chunk->byte_count - (at - p->logical))
+    {
+        p = litryn_text_cursor_seek_byte(c, s, at, !length);
+        if (at < p->logical || at - p->logical > p->chunk->byte_count ||
+            length > p->chunk->byte_count - (at - p->logical))
+        {
+            return NULL;
+        }
+    }
+    return p->chunk->bytes + (at - p->logical);
+}
+
+/* A reader's place among a sequence's inline objects: `object` NULL past the last of them. */
+typedef struct litryn_text_object_cursor
+{
+    litryn_text_cursor chunk;
+    size_t index; /* In its chunk. */
+    const litryn_text_object *object;
+    size_t logical_start; /* The text's. */
+} litryn_text_object_cursor;
+
+/* The first inline object at or past logical byte `at`, and the one after a cursor's: the index's
+ * depth where it is in another chunk. */
+litryn_text_object_cursor litryn_text_sequence_object(const litryn_text_sequence *, size_t at);
+void litryn_text_object_next(litryn_text_object_cursor *);
+/* The construct the cursor's object is written as, its position the document's. */
+litryn_authored_origin litryn_text_object_origin(const litryn_text_object_cursor *);
+/* The inline object whose item holds logical byte `at`, *start where it begins (optional); NULL
+ * for none. */
+const litryn_text_object *litryn_text_sequence_object_holding(const litryn_text_sequence *,
+                                                              size_t at, size_t *start);
+/* Whether two objects are the same but for where they are written. */
+bool litryn_text_object_same(const litryn_text_object *, const litryn_text_object *);
+bool litryn_text_sequence_has_objects(const litryn_text_sequence *);
+/* Whether a soft hyphen (U+00AD) stands anywhere in the text. */
+bool litryn_text_sequence_has_soft_hyphens(const litryn_text_sequence *);
+
+size_t litryn_text_sequence_count(const litryn_text_sequence *);
+
+/* The base past the last chunk, its position aside: how many occurrences and contexts a text has,
+ * those of the scope enclosing every item first, and how many nodes hold calls. */
+litryn_text_base litryn_text_sequence_end(const litryn_text_sequence *);
+/* The nodes holding occurrence `i`, *at the place their numbers are read at, the occurrence the
+ * one so far past its base; NULL where nobody gave any (litryn_text_build_cut). The cursor is
+ * brought to their chunk, whose place that is but for the scope's. */
+const litryn_text_nodes *litryn_text_sequence_nodes(const litryn_text_sequence *,
+                                                    litryn_text_cursor *, size_t i,
+                                                    const litryn_text_place **at);
+
+/* How many of a kind (litryn_text_called) a text's nodes hold. */
+size_t litryn_text_sequence_called(const litryn_text_sequence *, litryn_text_called);
+/* So many of each kind come before the nodes of the chunks at a base, `at` its count of those
+ * holding calls. The index's depth. */
+void litryn_text_sequence_called_before(const litryn_text_sequence *, size_t at,
+                                        size_t before[LITRYN_TEXT_CALLED]);
+/* The nodes holding the `i`th of a kind, less than so many, with those before theirs, the cursor
+ * brought to their chunk. The index's depth. */
+const litryn_text_nodes *litryn_text_sequence_caller(const litryn_text_sequence *,
+                                                     litryn_text_cursor *, litryn_text_called,
+                                                     size_t i, size_t before[LITRYN_TEXT_CALLED]);
+
+/* Whether the cursors' chunks, of any sequences, hold the very same occurrences from their bases
+ * on, as many as *count. */
+static inline bool litryn_text_cursor_same_nodes(const litryn_text_cursor *a,
+                                                 const litryn_text_cursor *b, size_t *count)
+{
+    const litryn_text_entry *e = &a->run[a->at.index - a->first];
+    *count = e->advance.occurrence;
+    return e->nodes && e->nodes == b->run[b->at.index - b->first].nodes;
+}
+
+/* What paragraph `i` is, without where it stands: a constant where it lies together with the
+ * cursor's chunk, else the cursor is brought to it. */
+static inline const litryn_text_paragraph_record *
+litryn_text_cursor_paragraph(litryn_text_cursor *c, const litryn_text_sequence *s, size_t i)
+{
+    return c->at.of == s && i - c->first < c->end - c->first
+               ? c->run[i - c->first].part->paragraph.record
+               : litryn_text_cursor_seek(c, s, i)->part->paragraph.record;
+}
+
+/* The first chunk at or after `from` with any of these litryn_text_part_flags, SIZE_MAX for none.
+ */
+size_t litryn_text_sequence_find(const litryn_text_sequence *, size_t from, unsigned flags);
+/* Every chunk's litryn_text_part_flags, together. */
+unsigned litryn_text_sequence_flags(const litryn_text_sequence *);
+/* What its chunks and parts hold and its index names: the same for the same chunks however the
+ * sequence was made. */
+size_t litryn_text_sequence_bytes(const litryn_text_sequence *);
+/* Whether two sequences hold the same chunks with the same suppliers, every number the text's:
+ * equal parts at equal bases are not read. */
+bool litryn_text_sequence_equal(const litryn_text_sequence *, const litryn_text_sequence *);
+/* Whether two paragraphs are the same where they stand, but for their blocks' properties, each a
+ * record of its own typography's. */
+bool litryn_text_paragraph_same(const litryn_text_paragraph *, const litryn_text_paragraph *);
+/* Another holder, and its end: the last frees it and lets its parts go. The allocator it was made
+ * with must outlive every holder. */
+void litryn_text_sequence_hold(const litryn_text_sequence *);
+void litryn_text_sequence_drop(const litryn_text_sequence *);
+bool litryn_text_sequence_made_with(const litryn_text_sequence *, litryn_allocator);
+
+/* Where byte `at` of the document itself lies in the text: in the written mapping starting last at
+ * or before it (of two starting alike, the one giving the greater position), its position `at`
+ * less its start past the mapping's, its end at most; false when none starts there, or no written
+ * mapping ends at or after it. Text after a footnote's mark is therefore the text's, though every
+ * note body before it lies later in logical order. The chunks' positions ascend but where they
+ * turn back, for the bodies of the notes collected after the text or under an \\endnotes: each such
+ * run is halved for the chunk standing last at or before `at`, and the mappings of the written one
+ * there and of each chunk reaching past the next (LITRYN_TEXT_PART_REACHES) are read. *visited
+ * (optional) adds the chunks halved over and the mappings read. */
+bool litryn_text_source_position(const litryn_text_sequence *, size_t at, size_t *position,
+                                 size_t *visited);
+/* Oracle: the same from every written mapping of every chunk. */
+bool litryn_text_source_position_read_all(const litryn_text_sequence *, size_t at,
+                                          size_t *position);
+/* Before: the written mapping starting last at or before byte `at` of the document, *position its
+ * place for `at`, its end at most, and *held whether it holds `at` (at its start or end, or inside
+ * it where it is written as it reads, its bytes as many as its text's: not inside an atom's name):
+ * litryn_text_source_position without requiring one to end at or after `at`, so that a place no
+ * written mapping holds (an empty paragraph's, a gap's) is near the text before it. False when
+ * there is none. */
+bool litryn_text_source_before(const litryn_text_sequence *, size_t at, size_t *position,
+                               bool *held, size_t *visited);
+/* Around: before's mapping (*before, *held, returning whether there is one) and, where none holds
+ * `at`, from the same halving the one starting first at or after it (of two alike, the earlier in
+ * the text), *after its place and *later whether there is one (false where one holds `at`): the
+ * text on each side of a place no written mapping holds. One with no text, blanks that show
+ * nothing, holds none past its start here: what it ends at may be an empty paragraph. */
+bool litryn_text_source_around(const litryn_text_sequence *, size_t at, size_t *before, bool *held,
+                               size_t *after, bool *later, size_t *visited);
+/* The unique paragraph whose marker (litryn_text_part.marker) starts at this byte, or SIZE_MAX.
+ * A page lookup hint only. The publication still has to prove an editable stop. */
+size_t litryn_text_source_marker(const litryn_text_sequence *, size_t at, size_t *visited);
+
+/* A chunk not in a build's sequence yet: its part, held, and its base. */
+typedef struct litryn_text_waiting
+{
+    const litryn_text_part *part;
+    litryn_text_base at;
+    const litryn_text_nodes *nodes; /* Held. */
+} litryn_text_waiting;
+
+/* A sequence being made, chunk after chunk; zero before its first. The last chunk waits until the
+ * next one's base is known, and the one before it until the last one's can no longer change
+ * (litryn_text_build_settle, litryn_text_build_caret). */
+struct litryn_text_build
+{
+    litryn_text_sequence *made;
+    const litryn_text_nodes *scope; /* Until there is a sequence: the scope's, held. */
+    litryn_text_waiting before, last;
+    litryn_text_base next; /* What the last cut counted, or the chunks taken since. */
+    /* What the last cut left open inside the scope (litryn_text_build_cut), borrowed. */
+    const litryn_text_level *open;
+    size_t open_count;
+};
+
+size_t litryn_text_build_count(const litryn_text_build *);
+/* So many occurrences and contexts come before the chunk that is next, and it and every one after
+ * it name none of them but those of the scope enclosing every item, which the first cut counts, and
+ * those `open`, the one at level k + 1 the k-th, which stay where they are until the next cut.
+ * `nodes`, given up to the build, are the occurrences since the last chunk's base, or before the
+ * first chunk the scope's, which show no call; NULL where no more were made, or for a text whose
+ * occurrences nobody asks for. The last cut, after the last chunk, counts them all. */
+void litryn_text_build_cut(litryn_text_build *, size_t occurrences, size_t contexts,
+                           const litryn_text_nodes *nodes, const litryn_text_level *open,
+                           size_t open_count);
+/* What the last cut counted, or the chunks taken since. */
+litryn_text_base litryn_text_build_next(const litryn_text_build *);
+/* So many of each kind (litryn_text_called) the nodes given so far hold. */
+void litryn_text_build_called(const litryn_text_build *, size_t called[LITRYN_TEXT_CALLED]);
+/* Where the chunk that is next will stand, one not there yet: what is open round it is read there
+ * (litryn_text_place_opener). */
+litryn_text_place litryn_text_build_end(const litryn_text_build *);
+/* What the numbers of a chunk since the last cut are made from, or of the last chunk's nodes, its
+ * base `from`. */
+litryn_text_numbering litryn_text_build_numbering(const litryn_text_build *, litryn_text_base from);
+const litryn_text_nodes *litryn_text_build_scope(const litryn_text_build *);
+
+/* A chunk to add with what it is of: its suppliers' numbers and its paragraph's (NULL: none) the
+ * text's but for the paragraph's records', which are from the chunk's first, as its objects are;
+ * their origins are the document's. The paragraph's block is one of `typography`'s. */
+typedef struct litryn_text_made
+{
+    const litryn_text_chunk *chunk;
+    const litryn_text_supplier *suppliers;
+    const litryn_text_paragraph *paragraph;
+    const litryn_text_object *objects;
+    size_t object_count;
+    const litryn_typography_result *typography;
+} litryn_text_made;
+
+/* It after those so far: the build takes its own holds and copies. */
+litryn_result litryn_text_build_add(litryn_text_build *, litryn_allocator,
+                                    const litryn_text_made *);
+/* The last chunk, one the build made, is to hold with its nodes what was written over bytes [start,
+ * end) of the document: where nothing in it has a place there it is given that one, or what is left
+ * of it past the end of the chunk before. False without one. */
+bool litryn_text_build_settle(litryn_text_build *, size_t start, size_t end);
+/* The last chunk's paragraph, one the build made, holds after its text the caret of that owner's
+ * empty body, whose place `origin` is; false without one. */
+bool litryn_text_build_caret(litryn_text_build *, litryn_flow_owner identity,
+                             litryn_authored_handle body, litryn_authored_origin origin);
+
+/* Back over the chunks so far, from the last: zero before its first step, false past the first
+ * chunk. Nothing may be added between two steps. */
+typedef struct litryn_text_back
+{
+    litryn_text_place at;
+    bool begun;
+} litryn_text_back;
+
+bool litryn_text_build_back(const litryn_text_build *, litryn_text_back *);
+/* From a step whose paragraph stands in context `context`, or in one made after it, back to the
+ * first such chunk. Contexts are numbered as the text is walked, so every chunk between is one. */
+void litryn_text_build_back_to(const litryn_text_build *, size_t context, litryn_text_back *);
+/* The paragraph's record of a chunk of a build (of its place), to be written until the sequence is
+ * another's too: one this build made, NULL for one it took and where there is none. */
+litryn_text_paragraph_record *litryn_text_part_record(const litryn_text_part *);
+/* The first chunk at or after `from` whose paragraph is an object's, SIZE_MAX for none. */
+litryn_result litryn_text_build_object(litryn_text_build *, size_t from, size_t *out);
+
+/* Chunks [first, end) of `from` after those so far, by reference, their occurrences, contexts and
+ * calls following the last cut's (those of `from`'s scope, taken with the first), and each source
+ * position past the edit `source` states moved by it: a chunk standing on both sides of a change is
+ * not one of them.
+ * *refused where a part would have to change: its extents unknown, a position inside what the edit
+ * replaced, or a number bound to its place. *restated adds the entries written again, one for each
+ * place where what lies between two chunks changed. */
+litryn_result litryn_text_build_take(litryn_text_build *, litryn_allocator,
+                                     const litryn_text_sequence *from, size_t first, size_t end,
+                                     const litryn_edit_index *source, size_t *restated,
+                                     bool *refused);
+litryn_result litryn_text_build_finish(litryn_text_build *);
+/* Chunk `i` of those so far where it stands. The cursor is over this build alone. */
+litryn_result litryn_text_build_place(litryn_text_build *, litryn_text_cursor *, size_t i,
+                                      litryn_text_place *out);
+void litryn_text_build_destroy(litryn_text_build *);
+
+#endif
