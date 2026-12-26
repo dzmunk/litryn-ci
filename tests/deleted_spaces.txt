@@ -1,0 +1,659 @@
+-- Between words
+one ‹two› three
+  selection: one ‹›three
+  at once: one x‹›three
+  key: one ‹›\space()three
+‹one› two
+  selection: ‹›two
+  key: ‹›\space()two
+one ‹two›
+  selection: one‹›
+  key: one\space‹›
+one‹ two› three
+  selection: one‹› three
+  key: one‹› three
+one ‹two ›three
+  selection: one ‹›three
+  key: one ‹›three
+one‹ two ›three
+  selection: one‹›three
+  key: one‹›three
+one  ‹two›  three
+  selection: one  ‹›three
+  key: one  ‹›\space()three
+one\space()\space()‹two› three
+  selection: one\space()\space()‹›three
+  key: one\space()\space()‹› three
+o‹n›e two
+  selection: o‹›e two
+  key: o‹›e two
+one ‹t›wo three
+  selection: one ‹›wo three
+  key: one ‹›wo three
+
+-- Before brackets of the text that would be the body of a command written right before them
+‹one› [[two three
+  selection: ‹›[[two three
+  key: ‹›\space\[[two three
+one ‹two› [[three]] four
+  selection: one ‹›[[three]] four
+  key: one\space‹› [[three]] four
+one ‹two› [=[three]=] four
+  selection: one ‹›[=[three]=] four
+  key: one\space‹› [=[three]=] four
+one ‹two› [=three
+  selection: one ‹›[=three
+  key: one ‹›\space()[=three
+\strong{one ‹two›} [[three]] four
+  selection: \strong{one‹›} [[three]] four
+  key: \strong{one\space‹›} [[three]] four
+
+-- Beside a line ending of the source, which stays of the two
+one⏎‹two› three
+  selection: one⏎‹›three
+  key: one⏎‹›\space()three
+one ‹two›⏎three
+  selection: one‹›⏎three
+  key: one ‹›\space()three
+one⏎‹two›⏎three
+  selection: one⏎‹›three
+  key: one⏎‹›\space()three
+one⏎ ‹two› ⏎ three
+  selection: one⏎ ‹›three
+  key: one⏎ ‹›\space()three
+‹one›⏎two
+  selection: ‹›two
+  key: ‹›\space()two
+one⏎‹two›
+  selection: one‹›
+  key: one\space‹›
+one ‹two›¶three
+  selection: one‹›¶three
+  key: one\space‹›¶three
+one¶‹two› three
+  selection: one¶‹›three
+  key: one¶‹›\space()three
+one¶‹two›¶three
+  selection: one¶‹›\blankline¶three
+  key: one¶‹›\blankline¶three
+
+-- Beside marks that close and open
+one ‹two›, three
+  selection: one‹›, three
+  key: one ‹›, three
+one ‹two›.
+  selection: one‹›.
+  key: one ‹›.
+one ‹two›… three
+  selection: one‹›… three
+  key: one ‹›… three
+one, ‹two›, three
+  selection: one,‹›, three
+  key: one, ‹›, three
+‹One, ›two three
+  selection: ‹›two three
+  key: ‹›two three
+one‹, two› three
+  selection: one‹› three
+  key: one‹› three
+one (‹two› three)
+  selection: one (‹›three)
+  key: one (‹› three)
+one (three ‹two›)
+  selection: one (three‹›)
+  key: one (three ‹›)
+one (‹two›) three
+  selection: one (‹›) three
+  key: one (‹›) three
+one[‹two› three
+  selection: one[‹›three
+  key: one[‹› three
+one ‹(two)› three
+  selection: one ‹›three
+  key: one ‹›\space()three
+Est-ce que ‹tu› ?
+  selection: Est-ce que ‹›?
+  key: Est-ce que ‹›\space?
+one ‹two› – three
+  selection: one ‹›– three
+  key: one ‹›\space– three
+one ‹two› -- three
+  selection: one ‹›-- three
+  key: one ‹›\space()-- three
+one ‹two›-three
+  selection: one ‹›-three
+  key: one ‹›-three
+¿‹one› two?
+  selection: ¿‹› two?
+  key: ¿‹› two?
+
+-- Beside quotation marks, which close or open by their place
+»Ja«‹, sagde hun› og gik
+  selection: »Ja«‹› og gik
+  key: »Ja«‹› og gik
+»Ja, ‹sagde›« hun
+  selection: »Ja,‹›« hun
+  key: »Ja, ‹›« hun
+»‹one› two«
+  selection: »‹›two«
+  key: »‹› two«
+»one ‹two›« three
+  selection: »one‹›« three
+  key: »one ‹›« three
+one »‹two›« three
+  selection: one »‹›« three
+  key: one »‹›« three
+”‹one› two”
+  selection: ”‹›two”
+  key: ”‹› two”
+”one ‹two›” three
+  selection: ”one‹›” three
+  key: ”one ‹›” three
+“‹one› two”
+  selection: “‹›two”
+  key: “‹› two”
+one „two ‹three›“ four
+  selection: one „two‹›“ four
+  key: one „two ‹›“ four
+«‹one› two»
+  selection: «‹›two»
+  key: «‹› two»
+one "‹two› three" four
+  selection: one "‹›three" four
+  key: one "‹› three" four
+one "three ‹two›" four
+  selection: one "three‹›" four
+  key: one "three ‹›" four
+one ("‹two› three") four
+  selection: one ("‹›three") four
+  key: one ("‹› three") four
+‹two›’s three
+  selection: ‹›’s three
+  key: ‹›’s three
+one ‹two›’s three
+  selection: one ‹›’s three
+  key: one ‹›’s three
+one ‹two›'s three
+  selection: one ‹›'s three
+  key: one ‹›'s three
+
+-- Beside and across commands in a line
+\underline{one ‹two›} three
+  selection: \underline{one‹›} three
+  key: \underline{one ‹›}\space()three
+\strong{one⏎‹two›} three
+  selection: \strong{one‹›} three
+  key: \strong{one⏎‹›}\space()three
+one ‹two›\strong{ three}
+  selection: one ‹›\strong{three}
+  key: one ‹›\strong{\space()three}
+one \strong{‹two›} three
+  selection: one ‹›three
+  at once: one \strong{x‹›}three
+  key: one ‹›\space()three
+one \strong{‹two›}, three
+  selection: one‹›, three
+  at once: one\strong{x‹›}, three
+  key: one ‹›, three
+one \strong{‹two› three}, four
+  selection: one \strong{‹›three}, four
+  key: one \strong{‹›\space()three}, four
+one \strong{\emph{‹two›}} three
+  selection: one ‹›three
+  at once: one \strong{\emph{x‹›}}three
+  key: one ‹›\space()three
+one \strong{two ‹3} 4› five
+  selection: one \strong{two‹›} five
+  key: one \strong{two ‹›}\space()five
+\strong{one ‹two} three› four
+  selection: \strong{one‹›} four
+  key: \strong{one ‹›}\space()four
+\strong{one ‹two›}, three
+  selection: \strong{one‹›}, three
+  key: \strong{one ‹›}, three
+one \link("https://example.org"){‹two›} three
+  selection: one ‹›three
+  at once: one x‹›three
+  key: one ‹›\space()three
+one⏎\strong{‹two›}⏎three
+  selection: one⏎‹›three
+  key: one⏎‹›\space()three
+one⏎  \strong{‹two›}⏎  three
+  selection: one⏎  ‹›three
+  at once: one⏎  \strong{x‹›}three
+  key: one⏎  ‹›\space()three
+\strong{‹one›}⏎three
+  selection: ‹›three
+  at once: \strong{x‹›}three
+  key: ‹›\space()three
+\strong{‹one›} \emph{two}
+  selection: \emph{‹›two}
+  key: ‹›\space\emph{two}
+m^{‹one› two}
+  selection: m^{‹› two}
+  key: m^{‹› two}
+
+-- Beside what is no word
+one ‹\(x\)› three
+  selection: one ‹›three
+  key: one ‹›\space()three
+‹\(x\)› three
+  selection: ‹›three
+  key: ‹›\space()three
+one ‹\(x\)›
+  selection: one‹›
+  key: one\space‹›
+one⏎‹\(x\)›⏎three
+  selection: one⏎‹›three
+  key: one⏎‹›\space()three
+one ‹two› \(x\) three
+  selection: one ‹›\(x\) three
+  key: one ‹›\space\(x\) three
+one \(x\) ‹two› three
+  selection: one \(x\) ‹›three
+  key: one \(x\) ‹›\space()three
+one \(x\)‹ two› three
+  selection: one \(x\)‹› three
+  key: one \(x\)‹› three
+one ‹two \(x\) 3› four
+  selection: one ‹›four
+  key: one ‹›\space()four
+\block{one ‹two \(x\) 3› four}
+  selection: \block{one ‹›four}
+  key: \block{one ‹›\space()four}
+one ‹\page-number› three
+  selection: one ‹›three
+  key: one ‹›\space()three
+one ‹\page-number()› three
+  selection: one ‹›three
+  key: one ‹›\space()three
+one \page-number() ‹two› three
+  selection: one \page-number() ‹›three
+  key: one \page-number() ‹›\space()three
+one ‹\footnote{n}› three
+  selection: one ‹›three
+  key: one ‹›\space()three
+one ‹two›\footnote{n} three
+  selection: one‹›\footnote{n} three
+  key: one ‹›\footnote{n} three
+one ‹\rectangle(width: 3mm, height: 2mm)› three
+  selection: one ‹›three
+  key: one ‹›\space()three
+one ‹two› \rectangle(width: 3mm, height: 2mm) three
+  selection: one ‹›\rectangle(width: 3mm, height: 2mm) three
+  key: one ‹›\space\rectangle(width: 3mm, height: 2mm) three
+one \rectangle(width: 3mm, height: 2mm) ‹two› three
+  selection: one \rectangle(width: 3mm, height: 2mm) ‹›three
+  key: one \rectangle(width: 3mm, height: 2mm) ‹›\space()three
+one ‹two›\ellipse(anchor: free, width: 9mm, height: 6mm) three
+  selection: one‹›\ellipse(anchor: free, width: 9mm, height: 6mm) three
+  key: one ‹›\ellipse(anchor: free, width: 9mm, height: 6mm)\space()three
+one \ellipse(anchor: free, width: 9mm, height: 6mm)‹two› three
+  selection: one \ellipse(anchor: free, width: 9mm, height: 6mm)‹›three
+  key: one \ellipse(anchor: free, width: 9mm, height: 6mm)‹›\space()three
+
+-- At an end of a paragraph or of a command, beside what is no word: that stays, the caret at it
+\(x\)‹2›
+  selection: \(x\)‹›
+  key: \(x\)‹›
+\(x\) ‹2›
+  selection: \(x\)‹›
+  key: \(x\)\space‹›
+‹2›\(x\)
+  selection: ‹›\(x\)
+  key: ‹›\(x\)
+‹2› \(x\)
+  selection: ‹›\(x\)
+  key: ‹›\space\(x\)
+one \(x\) ‹two›
+  selection: one \(x\)‹›
+  key: one \(x\)\space‹›
+one \page-number() ‹two›
+  selection: one \page-number()‹›
+  key: one \page-number()\space‹›
+one\footnote{n} ‹two›
+  selection: one\footnote{n}‹›
+  key: one\footnote{n}\space‹›
+one \verb{k} ‹two›
+  selection: one \verb{k‹›}
+  key: one \verb{k}\space‹›
+one \rectangle(width: 3mm, height: 2mm) ‹two›
+  selection: one \rectangle(width: 3mm, height: 2mm)‹›
+  key: one \rectangle(width: 3mm, height: 2mm)\space‹›
+one \ellipse(anchor: free, width: 9mm, height: 6mm) ‹two›
+  selection: one \ellipse(anchor: free, width: 9mm, height: 6mm)‹›
+  key: one \ellipse(anchor: free, width: 9mm, height: 6mm)\space‹›
+\strong{one \(x\)} ‹two›
+  selection: \strong{one \(x\)‹›}
+  key: \strong{one \(x\)}\space‹›
+one¶\(y\)‹2›\(x\)¶3
+  selection: one¶\(y\)‹›\(x\)¶3
+  key: one¶\(y\)‹›\(x\)¶3
+one¶\verb{k}‹2›\verb{k}¶3
+  selection: one¶\verb{k‹›}\verb{k}¶3
+  key: one¶\verb{k‹›}\verb{k}¶3
+one¶\strong{‹2›\(x\)}¶3
+  selection: one¶\strong{‹›\(x\)}¶3
+  key: one¶\strong{‹›\(x\)}¶3
+one¶\strong{\(x\)‹2›}¶3
+  selection: one¶\strong{\(x\)‹›}¶3
+  key: one¶\strong{\(x\)‹›}¶3
+one¶\link("https://example.org"){\(x\)} ‹2›¶3
+  selection: one¶\link("https://example.org"){\(x\)‹›}¶3
+  key: one¶\link("https://example.org"){\(x\)}\space‹›¶3
+one¶\ellipse(anchor: free, width: 9mm, height: 6mm)‹2›¶3
+  selection: one¶\ellipse(anchor: free, width: 9mm, height: 6mm)‹›\blankline¶3
+  key: one¶\ellipse(anchor: free, width: 9mm, height: 6mm)‹›\blankline¶3
+one¶\rectangle(width: 3mm, height: 2mm)‹2›¶3
+  selection: one¶\rectangle(width: 3mm, height: 2mm)⏎‹›⏎3
+  key: one¶\rectangle(width: 3mm, height: 2mm)⏎‹›⏎3
+
+-- All a paragraph shows, an object standing free beside it: an empty paragraph, before a format
+-- the object stays in; in a heading, which holds one paragraph, none
+one¶‹2›⏎\ellipse(anchor: free, width: 9mm, height: 6mm)¶3
+  selection: one¶‹›\blankline⏎\ellipse(anchor: free, width: 9mm, height: 6mm)¶3
+  at once: one¶x‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)¶3
+  key: one¶‹›\blankline⏎\ellipse(anchor: free, width: 9mm, height: 6mm)¶3
+one¶‹2›\ellipse(anchor: free, width: 9mm, height: 6mm)¶3
+  selection: one¶‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)¶3
+  at once: one¶x‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)¶3
+  key: one¶‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)¶3
+one¶\ellipse(anchor: free, width: 9mm, height: 6mm)‹2›\ellipse(anchor: free, width: 9mm, height: 6mm)¶3
+  selection: one¶\ellipse(anchor: free, width: 9mm, height: 6mm)‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)¶3
+  at once: one¶\ellipse(anchor: free, width: 9mm, height: 6mm)x‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)¶3
+  key: one¶\ellipse(anchor: free, width: 9mm, height: 6mm)‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)¶3
+one¶‹2›\ellipse(anchor: outside, width: 9mm, height: 6mm)¶3
+  selection: one¶‹›\blankline\ellipse(anchor: outside, width: 9mm, height: 6mm)¶3
+  at once: one¶x‹›¶\ellipse(anchor: outside, width: 9mm, height: 6mm)¶3
+  key: one¶‹›\blankline\ellipse(anchor: outside, width: 9mm, height: 6mm)¶3
+one¶\strong{‹2›\ellipse(anchor: free, width: 9mm, height: 6mm)}¶3
+  selection: one¶‹›\blankline\strong{\ellipse(anchor: free, width: 9mm, height: 6mm)}¶3
+  at once: one¶x‹›¶\strong{\ellipse(anchor: free, width: 9mm, height: 6mm)}¶3
+  key: one¶‹›\blankline\strong{\ellipse(anchor: free, width: 9mm, height: 6mm)}¶3
+one¶\strong{\emph{‹2›}\ellipse(anchor: free, width: 9mm, height: 6mm)}
+  selection: one¶‹›\blankline\strong{\ellipse(anchor: free, width: 9mm, height: 6mm)}
+  at once: one¶x‹›¶\strong{\ellipse(anchor: free, width: 9mm, height: 6mm)}
+  key: one¶‹›\blankline\strong{\ellipse(anchor: free, width: 9mm, height: 6mm)}
+one¶\block(align: center){‹2›\ellipse(anchor: free, width: 9mm, height: 6mm)}¶3
+  selection: one¶\block(align: center){‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)}¶3
+  at once: one¶\block(align: center){x‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)}¶3
+  key: one¶\block(align: center){‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)}¶3
+\list{\item{one}\item{‹2›\ellipse(anchor: free, width: 9mm, height: 6mm)}}
+  selection: \list{\item{one}\item{‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)}}
+  at once: \list{\item{one}\item{x‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)}}
+  key: \list{\item{one}\item{‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)}}
+one\footnote{‹2›\ellipse(anchor: free, width: 9mm, height: 6mm)}
+  selection: one\footnote{‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)}
+  at once: one\footnote{x‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)}
+  key: one\footnote{‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)}
+one\footnote{\ellipse(anchor: free, width: 9mm, height: 6mm)‹2›}
+  selection: one\footnote{\ellipse(anchor: free, width: 9mm, height: 6mm)‹›\blankline}
+  at once: one\footnote{\ellipse(anchor: free, width: 9mm, height: 6mm)x‹›}
+  key: one\footnote{\ellipse(anchor: free, width: 9mm, height: 6mm)‹›\blankline}
+\table{\row{one | ‹2›\ellipse(anchor: free, width: 9mm, height: 6mm)}}
+  selection: \table{\row{one | ‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)}}
+  at once: \table{\row{one | x‹›\ellipse(anchor: free, width: 9mm, height: 6mm)}}
+  key: \table{\row{one | ‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)}}
+\table{\row{one | \ellipse(anchor: free, width: 9mm, height: 6mm)‹2› | 3}}
+  selection: \table{\row{one | \ellipse(anchor: free, width: 9mm, height: 6mm)‹›\blankline | 3}}
+  at once: \table{\row{one | \ellipse(anchor: free, width: 9mm, height: 6mm)x‹› | 3}}
+  key: \table{\row{one | \ellipse(anchor: free, width: 9mm, height: 6mm)‹›\blankline | 3}}
+\table{\row{one | \cell{\ellipse(anchor: free, width: 9mm, height: 6mm)‹2›}}}
+  selection: \table{\row{one | \cell{\ellipse(anchor: free, width: 9mm, height: 6mm)‹›\blankline}}}
+  at once: \table{\row{one | \cell{\ellipse(anchor: free, width: 9mm, height: 6mm)x‹›}}}
+  key: \table{\row{one | \cell{\ellipse(anchor: free, width: 9mm, height: 6mm)‹›\blankline}}}
+one¶\heading{‹2›\ellipse(anchor: free, width: 9mm, height: 6mm)}¶3
+  selection: one‹›¶\heading{\ellipse(anchor: free, width: 9mm, height: 6mm)}¶3
+  at once: onex‹›¶\heading{\ellipse(anchor: free, width: 9mm, height: 6mm)}¶3
+  key: one‹›¶\heading{\ellipse(anchor: free, width: 9mm, height: 6mm)}¶3
+
+-- Beside a break, a tab and a space of a fixed width, where no space shows
+one ‹two›\newline three
+  selection: one‹›\newline three
+  key: one\space‹›\newline three
+one\newline ‹two› three
+  selection: one\newline ‹›three
+  key: one\newline ‹›\space()three
+one ‹two›\tab three
+  selection: one‹›\tab three
+  key: one\space‹›\tab three
+one\tab ‹two› three
+  selection: one\tab ‹›three
+  key: one\tab ‹›\space()three
+one ‹two›\space(en)three
+  selection: one‹›\space(en)three
+  key: one\space‹›\space(en)three
+one\space(en)‹two› three
+  selection: one\space(en)‹›three
+  key: one\space(en)‹›\space()three
+
+-- A space of the source that a tab hid is one once what hid it is deleted
+one ‹\tab two› three
+  selection: one ‹›three
+one ‹two \tab› three
+  selection: one ‹›three
+one two ‹\tab three›
+  selection: one two‹›
+one two ‹\tab three›, four
+  selection: one two‹›, four
+‹one \tab› two
+  selection: ‹›two
+one (‹two \tab› three)
+  selection: one (‹›three)
+one two ‹\space(en) three› four
+  selection: one two ‹›four
+one \tab ‹two› \tab three
+  selection: one \tab ‹›\tab three
+\strong{one two ‹\tab three›} four
+  selection: \strong{one two‹›} four
+one¶‹\equation{a + b}¶two› three
+  selection: one¶‹›three
+
+-- Code shows just the characters it holds
+one \verb{‹two› 3} four
+  selection: one \verb{‹› 3} four
+  key: one \verb{‹› 3} four
+one \verb{2 ‹three›} four
+  selection: one \verb{2 ‹›} four
+  key: one \verb{2 ‹›} four
+one \verb{‹two›} three
+  selection: one ‹›three
+  key: one ‹›\space()three
+one \verb{2 ‹3} 4› five
+  selection: one \verb{2 ‹›} five
+  key: one \verb{2 ‹›} five
+one ‹two \verb{3› 4} five
+  selection: one ‹›\verb{ 4} five
+  key: one ‹›\verb{ 4} five
+
+-- A comment's line stays, and no blank line beside it
+one ‹two›⏎-- note⏎three
+  selection: one‹›⏎-- note⏎three
+  key: one ⏎-- note⏎‹›\space()three
+‹one›⏎-- note⏎three
+  selection: -- note⏎‹›three
+  key: -- note⏎‹›\space()three
+‹one›⏎-- note⏎[[two]] three
+  selection: -- note⏎‹›[[two]] three
+  key: -- note⏎‹›\space\[[two]] three
+one ‹two›⏎-- note⏎[[three]] four
+  selection: one‹›⏎-- note⏎[[three]] four
+  key: one\space‹›⏎-- note⏎[[three]] four
+one ‹two›⏎-- note⏎[=[three]=] four
+  selection: one‹›⏎-- note⏎[=[three]=] four
+  key: one\space‹›⏎-- note⏎[=[three]=] four
+one ‹two›⏎-- note⏎[=three
+  selection: one‹›⏎-- note⏎[=three
+  key: one ⏎-- note⏎‹›\space()[=three
+one⏎-- note⏎‹two› three
+  selection: one⏎-- note⏎‹›three
+  key: one⏎-- note⏎‹›\space()three
+one⏎-- note⏎‹three›
+  selection: one‹›⏎-- note
+  key: one\space‹›⏎-- note
+one⏎-- note⏎‹three›¶four
+  selection: one‹›⏎-- note¶four
+  key: one\space‹›⏎-- note¶four
+one⏎-- note⏎‹three›⏎-- other⏎four
+  selection: one⏎-- note⏎-- other⏎‹›four
+  key: one⏎-- note⏎-- other⏎‹›\space()four
+one⏎-- note⏎‹3›⏎-- other⏎four
+  selection: one⏎-- note⏎-- other⏎‹›four
+  key: one⏎-- note⏎-- other⏎‹›\space()four
+one⏎-- note⏎\strong{‹three›}⏎-- other⏎four
+  selection: one⏎-- note⏎-- other⏎‹›four
+  key: one⏎-- note⏎-- other⏎‹›\space()four
+one ‹two⏎-- note⏎three› four
+  selection: one ‹›four
+  key: one ‹›\space()four
+\block{one ‹two⏎-- note⏎three› four}
+  selection: \block{one ‹›four}
+  key: \block{one ‹›\space()four}
+\block{⏎  one⏎  -- note⏎  ‹three›⏎}
+  selection: \block{⏎  one‹›⏎  -- note⏎}
+  key: \block{⏎  one\space‹›⏎  -- note⏎}
+\list{⏎  \item{one⏎    -- note⏎    ‹three›}⏎}
+  selection: \list{⏎  \item{one‹›⏎    -- note⏎    }⏎}
+  key: \list{⏎  \item{one\space‹›⏎    -- note⏎}⏎}
+
+-- Where two paragraphs join
+one ‹two¶three› four
+  selection: one ‹›four
+  key: one ‹›\space()four
+one ‹two¶three›, four
+  selection: one‹›, four
+  key: one ‹›, four
+one⏎‹two¶three›⏎four
+  selection: one⏎‹›four
+  key: one⏎‹›\space()four
+\heading{one ‹two}¶three› four
+  selection: \heading{one ‹›four}
+  key: \heading{one ‹›\space()four}
+one ‹two¶\heading{three› four}
+  selection: one ‹›four
+  key: one ‹›\space()four
+\list{\item{one ‹two}\item{three› four}}
+  selection: \list{\item{one ‹›four}}
+  key: \list{\item{one ‹›\space()four}}
+one ‹two¶\list{\item{three› four}}
+  selection: one ‹›four
+  key: one ‹›\space()four
+\quote{one ‹two}⏎three› four
+  selection: \quote{one ‹›four}
+  key: \quote{one ‹›\space()four}
+\block(space-after: 6pt){one ‹two¶three› four}
+  selection: \block(space-after: 6pt){one ‹›four}
+  key: \block(space-after: 6pt){one ‹›\space()four}
+
+-- Where two paragraphs join beside what is no word: that stays, whatever takes the words' place
+one \(x\)‹2¶3›
+  selection: one \(x\)‹›
+  key: one \(x\)‹›
+  typed: one \(x\)x‹›
+  enter: one \(x\)¶‹›\blankline
+one ‹2¶3›\(x\) four
+  selection: one ‹›\(x\) four
+  key: one ‹›\(x\) four
+  typed: one x‹›\(x\) four
+  enter: one\space¶‹›\(x\) four
+\(x\)‹2¶3›\(y\)
+  selection: \(x\)‹›\(y\)
+  key: \(x\)‹›\(y\)
+  typed: \(x\)x‹›\(y\)
+  enter: \(x\)¶‹›\(y\)
+one \page-number()‹2¶3› four
+  selection: one \page-number()‹› four
+  key: one \page-number()‹› four
+  typed: one \page-number()x‹› four
+  enter: one \page-number()¶‹›\space()four
+one ‹2¶3›\footnote{n} four
+  selection: one‹›\footnote{n} four
+  key: one ‹›\footnote{n} four
+  typed: one x‹›\footnote{n} four
+  enter: one\space¶‹›\footnote{n} four
+one \verb{k}‹2¶3› four
+  selection: one \verb{k}‹› four
+  key: one \verb{k}‹› four
+  typed: one \verb{k}x‹› four
+  enter: one \verb{k}¶‹›\space()four
+one \ellipse(anchor: free, width: 9mm, height: 6mm)‹2¶3›
+  selection: one \ellipse(anchor: free, width: 9mm, height: 6mm)‹›
+  key: one\space‹›\ellipse(anchor: free, width: 9mm, height: 6mm)
+  typed: one \ellipse(anchor: free, width: 9mm, height: 6mm)x‹›
+  enter: one \ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›\blankline
+one ‹2¶3›\ellipse(anchor: free, width: 9mm, height: 6mm) four
+  selection: one‹›\ellipse(anchor: free, width: 9mm, height: 6mm) four
+  key: one ‹›\ellipse(anchor: free, width: 9mm, height: 6mm)\space()four
+  typed: one x‹›\ellipse(anchor: free, width: 9mm, height: 6mm) four
+one \rectangle(width: 3mm, height: 2mm)‹2¶3› four
+  selection: one \rectangle(width: 3mm, height: 2mm)‹› four
+  key: one \rectangle(width: 3mm, height: 2mm)‹› four
+  typed: one \rectangle(width: 3mm, height: 2mm)x‹› four
+  enter: one \rectangle(width: 3mm, height: 2mm)¶‹›\space()four
+\strong{\(x\)}‹2¶3›\strong{\(y\)}
+  selection: \strong{\(x\)‹›}\strong{\(y\)}
+  key: \strong{\(x\)‹›}\strong{\(y\)}
+  typed: \strong{\(x\)}x‹›\strong{\(y\)}
+  enter: \strong{\(x\)}¶\strong{‹›\(y\)}
+
+-- Two cells keep their own texts, each without the space at its edge
+\table{\row{one ‹two | three› four}}
+  selection: \table{\row{one‹› | four}}
+  key: \table{\row{one\space‹› | \space()four}}
+one ‹two¶\table{\row{three› four | 5}}
+  selection: one‹›¶\table{\row{four | 5}}
+  key: one\space‹›¶\table{\row{\space()four | 5}}
+
+-- Beside a soft hyphen: a hyphen after it stands in its place, since `\--` is two
+ko\-‹›ne
+  typed: ko\-x‹›ne
+  hyphen: ko-‹›ne
+ko\-‹n›-ne
+  selection: ko‹›-ne
+  key: ko‹›-ne
+  typed: ko\-x‹›-ne
+  hyphen: ko-‹›-ne
+  at once: kox‹›-ne
+ko\-‹n›\--ne
+  selection: ko\-‹›\--ne
+  hyphen: ko-‹›\--ne
+ko\-\strong{‹n›}-ne
+  selection: ko‹›-ne
+  key: ko‹›-ne
+ko\-‹ne¶k›-4
+  selection: ko‹›-4
+  hyphen: ko-‹›-4
+  enter: ko\-¶‹›-4
+\strong{ko\-}‹n›-ne
+  selection: \strong{ko\-}‹›-ne
+  hyphen: \strong{ko\-}-‹›-ne
+\verb{ko\-‹n›-ne}
+  selection: \verb{ko\-‹›-ne}
+  hyphen: \verb{ko\--‹›-ne}
+ko\\‹n›-ne
+  selection: ko\\‹›-ne
+\newline\-‹n›-ne
+  selection: \newline()‹›-ne
+  key: \newline()‹›-ne
+  hyphen: \newline()-‹›-ne
+\-‹n›- ne
+  selection: ‹›- ne
+  hyphen: \-‹›- ne
+one⏎\-‹n›-- ne
+  selection: one⏎‹›\-- ne
+  hyphen: one⏎\-‹›-- ne
+
+-- Parted from the other, a hyphen of `\--` is one alone
+ko\-‹›-ne
+  typed: ko-x‹›-ne
+  hyphen: ko\--‹›-ne
+  enter: ko-¶‹›-ne
+ko\-‹-›ne
+  selection: ko-‹›ne
+  key: ko-‹›ne
+  typed: ko-x‹›ne
+ko\-‹-ne¶k›4
+  selection: ko-‹›4
+  typed: ko-x‹›4
+\newline\-‹›-ne
+  typed: \newline()-x‹›-ne

@@ -1,0 +1,152 @@
+#ifndef LITRYN_TEST_MARKED_TEXT_H
+#define LITRYN_TEST_MARKED_TEXT_H
+/* The editor session's tests over texts written with marks: a text of one paginate with a selection
+ * in it, open in a session. */
+#include "editor_session_internal.h"
+#include "test_editor_session.h"
+
+#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+
+/* What a text of these tests stands in. */
+static const char declared[] =
+    "\\let(red: (r: 200, g: 0, b: 0), blue: (r: 0, g: 0, b: 200), green: (r: 0, g: 200, b: 0), "
+    "grey: (r: 90, g: 90, b: 90))\n"
+    "\\style(big, font-size: 20pt)\n"
+    "\\style(heavy, font-weight: 700)\n"
+    "\\style(light, font-weight: 300)\n"
+    "\\style(small, tracking: 0.01em)\n"
+    "\\style(term, italic: true)\n"
+    "\\style(plain, font-weight: 400)\n"
+    "\\style(mark, color: red, font-size: 18pt)\n"
+    "\\document(font-family: \"EB Garamond\")\n"
+    "\\paginate(text){\n";
+static const char closed[] = "\n}\n";
+
+typedef struct marked_text
+{
+    char bytes[4096];
+    size_t length, from, to; /* The selected words are [from, to). */
+} marked_text;
+
+/* A text as the tables of these tests write it: its selection between two marks (a caret: both at
+ * its place), a sign for each line ending. */
+static inline bool marked_read(const char *line, size_t length, marked_text *out)
+{
+    static const struct
+    {
+        const char *sign, *bytes;
+    } signs[] = {{"‹", ""}, {"›", ""}, {"¶", "\n\n"}, {"⏎", "\n"}};
+
+    *out = (marked_text){.from = SIZE_MAX, .to = SIZE_MAX};
+    for (size_t at = 0; at < length;)
+    {
+        CHECK(out->length + 2 < sizeof(out->bytes));
+        size_t k = 0;
+        while (k < COUNT(signs) && strncmp(line + at, signs[k].sign, strlen(signs[k].sign)))
+        {
+            ++k;
+        }
+        if (k == COUNT(signs))
+        {
+            out->bytes[out->length++] = line[at++];
+            continue;
+        }
+        *(k == 0 ? &out->from : k == 1 ? &out->to : &(size_t){0}) = out->length;
+        memcpy(out->bytes + out->length, signs[k].bytes, strlen(signs[k].bytes));
+        out->length += strlen(signs[k].bytes);
+        at += strlen(signs[k].sign);
+    }
+    CHECK(out->from != SIZE_MAX && out->to != SIZE_MAX && out->from <= out->to);
+    return true;
+}
+
+typedef struct document
+{
+    test_allocator_state memory;
+    litryn_editor_session *session;
+    size_t from, to; /* The selected words in the source. */
+    litryn_u64 sequence;
+} document;
+
+static inline bool document_open(document *d, const marked_text *text)
+{
+    static char source[sizeof(declared) + sizeof(text->bytes) + sizeof(closed)];
+    const size_t head = sizeof(declared) - 1;
+    memcpy(source, declared, head);
+    memcpy(source + head, text->bytes, text->length);
+    memcpy(source + head + text->length, closed, sizeof(closed));
+    *d = (document){.from = head + text->from, .to = head + text->to};
+    litryn_live_policy policy = session_policy();
+    policy.document.baseline.code_family = LITRYN_PUBLICATION_CODE_FAMILY;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&d->memory), 5210, &policy,
+                                                  source, head + text->length + sizeof(closed) - 1,
+                                                  NULL, 0, NULL, &d->session) == LITRYN_OK);
+    return true;
+}
+
+static inline bool document_close(document *d)
+{
+    litryn_editor_session_destroy(d->session);
+    CHECK(!d->memory.live_count && !d->memory.metadata_error);
+    return true;
+}
+
+static inline bool execute(document *d, litryn_editor_command c, litryn_editor_receipt *receipt)
+{
+    c.sequence = ++d->sequence;
+    c.revision = litryn_editor_session_state(d->session).revision;
+    CHECK(litryn_editor_session_execute(d->session, &c, receipt) == LITRYN_OK);
+    return true;
+}
+
+/* The selected words as the page selects them, false where one selection cannot hold them (words in
+ * two cells of a table). */
+static inline bool selected(document *d, litryn_live_edit_target *out)
+{
+    const litryn_u64 revision = litryn_editor_session_state(d->session).revision;
+    const litryn_source_projection *const units = d->session->projection;
+    litryn_editor_command c = {.revision = revision};
+    litryn_editor_receipt receipt;
+    const bool found =
+        ready(d->session) &&
+        litryn_source_projection_to_utf16(units, revision, d->from, &c.from) == LITRYN_OK &&
+        litryn_source_projection_to_utf16(units, revision, d->to, &c.to) == LITRYN_OK &&
+        litryn_editor_session_reveal(d->session, &c, &receipt) == LITRYN_OK &&
+        receipt.status == LITRYN_OK;
+    *out = found ? receipt.reveal : (litryn_live_edit_target){0};
+    return found;
+}
+
+static inline bool step(document *d, litryn_editor_command_kind kind)
+{
+    litryn_editor_receipt receipt;
+    CHECK(execute(d, (litryn_editor_command){.kind = kind}, &receipt) &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    return true;
+}
+
+/* Whether the paginate holds this text, its words selected. */
+static inline bool holds_text(document *d, const marked_text *want, bool selection)
+{
+    size_t length;
+    const unsigned char *const bytes = litryn_editor_session_bytes(d->session, &length);
+    const size_t head = sizeof(declared) - 1;
+    return length == head + want->length + sizeof(closed) - 1 &&
+           !memcmp(bytes + head, want->bytes, want->length) &&
+           (!selection || (d->from == head + want->from && d->to == head + want->to));
+}
+
+static inline void text_told(const document *d, const char *label)
+{
+    size_t length;
+    const unsigned char *const bytes = litryn_editor_session_bytes(d->session, &length);
+    fprintf(stderr, "  %s ", label);
+    for (size_t i = sizeof(declared) - 1; i <= length - (sizeof(closed) - 1); ++i)
+    {
+        const bool line = i < length && bytes[i] == '\n';
+        const bool last = i == length - (sizeof(closed) - 1);
+        fprintf(stderr, "%s%s", i == d->from ? "‹" : "", i == d->to ? "›" : "");
+        fprintf(stderr, last ? "\n" : line ? "⏎" : "%c", bytes[i]);
+    }
+}
+#endif

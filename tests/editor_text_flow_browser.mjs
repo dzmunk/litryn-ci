@@ -1,0 +1,161 @@
+// Pages lists owners (EDITOR_APP "Pages: text flows and pages"): a paginate is one "Text flow"
+// head over the pages its text makes, which folds them away; a designed page stands under its own.
+// A text flow's page offers Go to Page and its flow's verbs but no Delete; a designed page's
+// offers Delete. Move Text Flow Earlier from the flow's head moves the whole paginate, one Undo
+// step; the Page menu names the owner it acts on. argv: worker, browser, route (native or wasm).
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { launchEditor } from '../tools/editor.mjs';
+import { launchBrowserEditor } from '../tools/editor_browser.mjs';
+import { awaitShownPage, awaitPublication, withEditorBrowser } from './editor_browser_driver.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+
+const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
+const app =
+    route === 'wasm'
+        ? await launchBrowserEditor(process.env.LITRYN_BROWSER_ASSETS)
+        : await launchEditor({
+              worker,
+              editorAssets: process.env.LITRYN_EDITOR_ASSETS,
+              inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
+              family: 'Tinos',
+              fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((n) =>
+                  path.resolve(`dependencies/fonts/tinos/Tinos-${n}.ttf`),
+              ),
+          });
+const paragraph =
+    'The harbour lay quiet under a grey sky while the boats rocked against the old stone quay. '.repeat(
+        6,
+    );
+const cover =
+    '\\page(cover, width: 8.5in, height: 11in){\n  \\frame(x: 1in, y: 1in, width: 4in, height: 1in){Cover}\n}\n';
+const flow = `\\paginate(guide){${Array.from({ length: 24 }, () => paragraph).join('\n\n')}}\n`;
+const document_ = `\n${cover}\n${flow}`;
+let stage = 'start';
+try {
+    await withEditorBrowser(browser, async (b) => {
+        const frame = `document.querySelector(${jsHook('preview.frame')})`;
+        const state = () =>
+            b.evaluate(
+                `(async()=>{const r=await fetch('state');if(!r.ok)throw Error(await r.text());return r.json()})()`,
+            );
+        const source = async () => Buffer.from((await state()).source, 'base64').toString();
+        const ready = () => awaitPublication(b);
+        const list = hook('pages.list');
+        // The heads: their text, whether each folds (a text flow's), and whether it is open.
+        const heads = () =>
+            b.evaluate(
+                `[...document.querySelectorAll(${jsHook('pages.group')})].map(h=>({text:h.textContent,flow:h.localName==='button',open:h.getAttribute('aria-expanded')}))`,
+            );
+        // The page buttons shown, by page number.
+        const shown = () =>
+            b.evaluate(
+                `[...document.querySelectorAll(${jsHook('pages.select')})].filter(e=>!e.hidden&&!e.closest('li').hidden&&e.getClientRects().length).length`,
+            );
+        const menuItems = (menu) =>
+            b.evaluate(
+                `(()=>{const m=document.querySelector(${menu});return m?[...m.querySelectorAll('button')].filter(e=>!e.hidden).map(e=>e.querySelector('.kit-menu__label').textContent):null})()`,
+            );
+        // The context menu of the page button `n` (1-based), opened from the keyboard.
+        const pageMenu = async (n) => {
+            const button = `${list} li:nth-child(${n}) ${hook('pages.select')}`;
+            await b.clickElement(button);
+            await b.evaluate(`document.querySelector(${JSON.stringify(button)}).focus()`);
+            await b.key('F10', ['Shift']);
+            await b.wait(async () => !!(await menuItems(jsHook('pages.menu'))));
+            return menuItems(jsHook('pages.menu'));
+        };
+
+        await b.viewport(1400, 1000);
+        await b.navigate(app.url);
+        await awaitShownPage(b);
+        await ready();
+        const file = path.join(process.env.TMPDIR ?? '/tmp', 'text-flow.litryn');
+        await fs.writeFile(file, document_);
+        await b.evaluate('window.confirm=()=>true');
+        await b.files(hook('file.open-input'), [file]);
+        await b.wait(async () => (await source()) === document_);
+        await ready();
+        await b.clickElement(hook('view.workspace-design'));
+        if (
+            await b.evaluate(
+                `getComputedStyle(document.querySelector(${jsHook('pages.panel')})).display==='none'`,
+            )
+        )
+            await b.clickElement(hook('pages.toggle'));
+
+        stage = 'Pages shows a designed page and a text flow, each under its owner';
+        let count = 0;
+        await b.wait(async () => {
+            const now = await heads();
+            count = now.length === 2 ? Number(/(\d+) pages/.exec(now[1].text)?.[1] ?? 0) : 0;
+            return count >= 2;
+        });
+        const [pageHead, flowHead] = await heads();
+        assert.equal(pageHead.flow, false, JSON.stringify(pageHead));
+        assert.match(pageHead.text, /cover · page/);
+        assert.equal(flowHead.flow, true, JSON.stringify(flowHead));
+        assert.match(flowHead.text, /^Text flow · guide · \d+ pages/);
+        assert.equal(flowHead.open, 'true');
+        assert.equal(await shown(), count + 1, 'every page shows');
+
+        stage = 'the flow’s head folds its pages away and back';
+        const head = `${list} li:nth-child(2) ${hook('pages.group')}`;
+        await b.clickElement(head);
+        await b.wait(async () => (await shown()) === 1);
+        assert.equal((await heads())[1].open, 'false');
+        await b.clickElement(head);
+        await b.wait(async () => (await shown()) === count + 1);
+
+        stage = 'a text flow’s page offers its flow’s verbs and no Delete';
+        const flowed = await pageMenu(2);
+        for (const label of ['Go to Page', 'Text Flow Settings…', 'Move Text Flow Earlier'])
+            assert(flowed.includes(label), `${label}: ${JSON.stringify(flowed)}`);
+        assert(!flowed.includes('Delete Page'), JSON.stringify(flowed));
+        await b.key('Escape');
+
+        stage = 'the Page menu names the text flow it acts on';
+        await b.clickElement(hook('menu.page'));
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${jsHook('page-menu.earlier')})?.textContent.includes('Move Text Flow Earlier')===true`,
+            ),
+        );
+        await b.key('Escape');
+
+        stage = 'a designed page offers Delete Page';
+        const designed = await pageMenu(1);
+        assert(designed.includes('Delete Page'), JSON.stringify(designed));
+        assert(designed.includes('Move Page Later'), JSON.stringify(designed));
+        await b.key('Escape');
+        await b.clickElement(hook('menu.page'));
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${jsHook('page-menu.earlier')})?.textContent.includes('Move Page Earlier')===true`,
+            ),
+        );
+        await b.key('Escape');
+
+        stage =
+            'Move Text Flow Earlier from the flow’s head moves the whole paginate, one Undo step';
+        const cursor = (await state()).cursor;
+        await b.evaluate(`document.querySelector(${JSON.stringify(head)}).focus()`);
+        await b.key('F10', ['Shift']);
+        await b.wait(async () => !!(await menuItems(jsHook('pages.flow-menu'))));
+        await b.clickElement(`${hook('pages.flow-menu')} ${hook('pages.menu-earlier')}`);
+        await b.wait(async () => {
+            const now = await source();
+            return now.indexOf('\\paginate(guide)') < now.indexOf('\\page(cover');
+        });
+        assert.equal((await state()).cursor, cursor + 1, 'one Undo step');
+        await ready();
+        await b.clickElement(hook('menu-bar.undo'));
+        await b.wait(async () => (await source()) === document_);
+    });
+    console.log(`PASS Pages lists text flows and pages (${route})`);
+} catch (error) {
+    throw Error(`${stage}: ${error.message}`, { cause: error });
+} finally {
+    await app.close();
+}

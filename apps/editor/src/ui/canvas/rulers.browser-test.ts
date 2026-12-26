@@ -1,0 +1,147 @@
+// The rulers over the page view (rulers.ts): a page wider than the view keeps its place as they
+// come and go, scrolls out from under the left one, and a place scrolled to stands clear of both; an
+// edited page put in the place of the one measured, a scroll and a keystroke draw nothing again.
+import pageCss from '../../../../../app/evaluated_preview.css?text';
+import { initialState } from '../../state/slices';
+import { createStore } from '../../state/store';
+import { assert, test } from '../../testing/browser_harness';
+import type { UiContext } from '../shell/context';
+import { clearView } from './page_scale';
+import { createRulers } from './rulers';
+
+const DEPTH = 18;
+
+/** The document pane in `root` with `width` by 800 pixels of one page in its frame, and its rulers
+ * as `on` says. */
+async function shown(root: HTMLElement, width: number, on: boolean) {
+    const pane = document.createElement('section');
+    Object.assign(pane.style, { position: 'relative', width: '500px', height: '350px' });
+    const frame = document.createElement('iframe');
+    frame.id = 'native-frame';
+    Object.assign(frame.style, { border: '0', width: '100%', height: '100%' });
+    pane.append(frame);
+    root.append(pane);
+    const drawn = new Promise((done) => frame.addEventListener('load', done, { once: true }));
+    frame.srcdoc = `<!doctype html><html data-litryn-editor><head><style>${pageCss}</style></head><body><main><article id="document"><section data-page style="width:${width}px"><svg class="page" viewBox="0 0 3 8" style="display:block;width:${width}px;height:800px"></svg></section></article></main></body></html>`;
+    await drawn;
+    const view = frame.contentWindow!,
+        doc = view.document;
+    const { store, writers } = createStore(initialState());
+    const set = (design: boolean) =>
+        writers.workspace.set({ rulers: { ...store.get().workspace.rulers, design } });
+    set(on);
+    const rulers = createRulers({ store } as unknown as UiContext, pane);
+    const steps = () =>
+        new Promise((done) =>
+            view.requestAnimationFrame(() => view.requestAnimationFrame(() => done(null))),
+        );
+    await steps();
+    return {
+        view,
+        writers,
+        set,
+        steps,
+        rulers,
+        doc,
+        /** Draws the page that wide, half again as high as the view. */
+        sized(width: number) {
+            const { style } = doc.querySelector('section')!;
+            style.width = `${width}px`;
+            Object.assign(doc.querySelector<SVGElement>('svg.page')!.style, {
+                width: `${width}px`,
+                height: '525px',
+            });
+        },
+        page: () => doc.querySelector('svg.page')!.getBoundingClientRect(),
+        canvases: () => [...pane.querySelectorAll('canvas')],
+    };
+}
+
+test('a page wider than the view keeps its place as the rulers come and go, and scrolls out from under them', async (root) => {
+    const s = await shown(root, 900, false);
+    try {
+        s.view.scrollTo(150, 100);
+        const { left, top } = s.page();
+        for (const on of [true, false, true]) {
+            s.set(on);
+            await s.steps();
+            assert.equal(s.page().left, left, `${on ? 'on' : 'off'}: across`);
+            assert.equal(s.page().top, top, `${on ? 'on' : 'off'}: down`);
+        }
+        s.view.scrollTo(0, 0);
+        assert.equal(s.page().left, DEPTH, 'scrolled to its left edge it stands beside the ruler');
+        const clear = clearView(s.doc);
+        assert.equal(clear.left, DEPTH, 'what the left ruler covers of the view');
+        assert.equal(clear.top, DEPTH, 'and the top one');
+        s.doc.querySelector('section')!.scrollIntoView({ block: 'start' });
+        assert.equal(s.page().top, DEPTH, 'a page scrolled to stands below the ruler');
+        s.set(false);
+        await s.steps();
+        s.view.scrollTo(0, 0);
+        assert.equal(s.page().left, 0, 'without them it reaches the edge of the view');
+    } finally {
+        s.rulers.destroy();
+    }
+});
+
+test('a page nearly as wide as the view stands clear of the left ruler, back in its middle without it', async (root) => {
+    const s = await shown(root, 300, false);
+    try {
+        s.sized(s.doc.documentElement.clientWidth - 30);
+        assert.equal(s.page().left, 15, 'in the middle of the view');
+        s.set(true);
+        await s.steps();
+        assert.equal(s.page().left, DEPTH, 'clear of the ruler');
+        s.set(false);
+        await s.steps();
+        assert.equal(s.page().left, 15, 'back in the middle');
+    } finally {
+        s.rulers.destroy();
+    }
+});
+
+test('the rulers are drawn again only for another scale, theme or size of the view', async (root) => {
+    const s = await shown(root, 300, true);
+    // A canvas drawn again loses what is put in its corner.
+    const mark = () => {
+        for (const canvas of s.canvases()) {
+            const g = canvas.getContext('2d')!;
+            g.setTransform(1, 0, 0, 1, 0, 0);
+            g.clearRect(0, 0, 1, 1);
+            g.fillStyle = '#0f0';
+            g.fillRect(0, 0, 1, 1);
+        }
+    };
+    const kept = () =>
+        s
+            .canvases()
+            .map(
+                (canvas) =>
+                    canvas.getContext('2d')!.getImageData(0, 0, 1, 1).data.join() === '0,255,0,255',
+            )
+            .join();
+    try {
+        mark();
+        assert.equal(kept(), 'true,true', 'marked');
+        const publication = (id: string) =>
+            s.writers.publication.set({ id, generation: id, revision: id, current: true });
+        const section = s.doc.querySelector('section')!;
+        section.replaceChildren(section.firstElementChild!.cloneNode(true));
+        publication('2');
+        await s.steps();
+        assert.equal(kept(), 'true,true', 'an edited page in the place of the one before');
+        s.view.scrollTo(0, 60);
+        await s.steps();
+        assert.equal(kept(), 'true,true', 'a scroll');
+        s.writers.workspace.set({ theme: 'dark' });
+        await s.steps();
+        assert.equal(kept(), 'false,false', 'another theme');
+        mark();
+        s.sized(150);
+        publication('3');
+        await s.steps();
+        assert.equal(kept(), 'false,false', 'another scale');
+    } finally {
+        s.rulers.destroy();
+    }
+});
