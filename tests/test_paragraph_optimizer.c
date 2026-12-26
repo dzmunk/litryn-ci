@@ -8772,8 +8772,8 @@ static bool harfbuzz_prefix_chains(void)
 }
 #endif
 
-/* The default mode's units, which ctest runs in shards (shard_selected), after the random texts
- * with objects, which take longest, and each variant of the first-line search. */
+/* The default mode's units, which ctest runs in shards (shard_selected), between the random texts
+ * with objects, which take longest, and the variants of the first-line search. */
 static bool (*const suite_cases[])(void) = {
     measured_search,
     equal_score_tie,
@@ -8846,21 +8846,21 @@ static bool (*const suite_cases[])(void) = {
 
 enum
 {
-    OBJECT_UNITS = 6, /* Each ten random texts with objects. */
+    OBJECT_UNITS = 3, /* Each twenty random texts with objects. */
     SUITE_CASES = sizeof(suite_cases) / sizeof(*suite_cases),
-    SUITE_UNITS = OBJECT_UNITS + FIRST_LINE_VARIANTS + SUITE_CASES
+    SUITE_UNITS = OBJECT_UNITS + SUITE_CASES + FIRST_LINE_VARIANTS
 };
 
 static bool optimizer_suite(shard_selection *selection)
 {
     for (uint64_t i = 0; i < OBJECT_UNITS; ++i)
-        if (shard_selected(selection) && !objects_in_text(i, 10, OBJECT_UNITS))
-            return false;
-    for (unsigned variant = 0; variant < FIRST_LINE_VARIANTS; ++variant)
-        if (shard_selected(selection) && !first_line_breaks(variant))
+        if (shard_selected(selection) && !objects_in_text(i, 20, OBJECT_UNITS))
             return false;
     for (size_t i = 0; i < SUITE_CASES; ++i)
         if (shard_selected(selection) && !suite_cases[i]())
+            return false;
+    for (unsigned variant = 0; variant < FIRST_LINE_VARIANTS; ++variant)
+        if (shard_selected(selection) && !first_line_breaks(variant))
             return false;
     if (!selection->taken)
     {
