@@ -1068,9 +1068,9 @@ def verify(prefix, label):
     entries = objects(data)
     numbers_shortest(entries)
     root = ET.fromstring("<root>" + Path(f"{prefix}-{label}.html").read_text() + "</root>")
-    definitions = {p.attrib["id"]: p.attrib["d"] for p in root.find("svg/defs")}
-    # Screen outline ids are stable across edits; proofs number the same outlines in order.
-    outline_ids = list(definitions)
+    outline_defs, *picture_defs = root.findall("svg/defs")
+    definitions = {p.attrib["id"]: p.attrib["d"] for p in outline_defs}
+    pictures = {p.attrib["id"]: p.find("image").attrib for defs in picture_defs for p in defs}
     resources = entries[3].decode("ascii")
     spots = ink_spaces(resources)
     # Glyphs are shown in fonts, never drawn as forms.
@@ -1095,11 +1095,21 @@ def verify(prefix, label):
         standalone = ET.fromstring(Path(f"{prefix}-{label}-{index}.svg").read_bytes())
         ns = "{http://www.w3.org/2000/svg}"
         assert standalone.tag == ns + "svg"
+        # The screen defines a picture's file once; a page's own file has it where it is placed.
+        for use in paper.iter(ns + "use"):
+            picture = pictures.get(use.attrib["href"][1:])
+            if picture is not None:
+                use.tag = ns + "image"
+                use.attrib = {**picture, **use.attrib, "href": picture["href"]}
+        # Screen outline ids are stable across edits; a page's own file defines the outlines it
+        # draws alone, in the same order, and numbers them.
+        drawn = {use.attrib["href"][1:] for use in paper.iter(ns + "use")}
+        outlines = [id for id in definitions if id in drawn]
         standalone_defs = standalone.find(ns + "defs")
-        assert [p.attrib["d"] for p in standalone_defs] == list(definitions.values())
+        assert [p.attrib["d"] for p in standalone_defs] == [definitions[id] for id in outlines]
         standalone.remove(standalone_defs)
 
-        ordinal = {"#" + id: f"#g{i}" for i, id in enumerate(outline_ids)}
+        ordinal = {"#" + id: f"#g{i}" for i, id in enumerate(outlines)}
 
         def signature(node):
             attributes = dict(node.attrib)
