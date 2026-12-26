@@ -1,0 +1,951 @@
+<!doctype html>
+<html lang="en" data-starting>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Litryn Editor</title>
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link
+        rel="preload"
+        href="inter-latin-400-normal.woff2"
+        as="font"
+        type="font/woff2"
+        crossorigin
+    />
+    <link
+        rel="preload"
+        href="jetbrains-mono-latin-400-normal.woff2"
+        as="font"
+        type="font/woff2"
+        crossorigin
+    />
+    <style>
+        :root {
+            background: #e9eaec;
+            color: #687080;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                background: #232427;
+                color: #a2a6af;
+            }
+        }
+        [data-starting] body > :not(#start) {
+            opacity: 0 !important;
+        }
+        [data-starting]:not([data-starting='']) body > :not(#start),
+        :not([data-starting]) > body > #start,
+        #start [hidden] {
+            display: none !important;
+        }
+        #start {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 1em;
+            font: 13px system-ui;
+            pointer-events: none;
+        }
+        #start button {
+            pointer-events: auto;
+        }
+    </style>
+    <link rel="preload" href="style.css" as="style" />
+    <body>
+        <div data-test="start.mark" id="start" role="status">
+            <span>Starting Litryn…</span>
+            <button data-test="start.reload" type="button" hidden>Reload</button>
+        </div>
+        <div id="shell-menu-bar"></div>
+        <div id="shell-action-bar"></div>
+        <div
+            data-test="problem.popover"
+            id="problem-popover"
+            role="dialog"
+            aria-label="Problem"
+            hidden
+        >
+            <div id="problem-popover-list"></div>
+        </div>
+
+        <button data-test="project.extract-source" id="project-extract-source" hidden>
+            Download exact source from refused project
+        </button>
+        <div data-test="workspace.authoring" id="authoring-workspace">
+            <nav data-test="tool.palette" id="publishing-tools" aria-label="Canvas tools">
+                <button
+                    data-test="tool.select"
+                    id="publishing-frame-tool"
+                    aria-label="Select objects"
+                    title="Select objects"
+                    aria-pressed="false"
+                    data-icon="select"
+                ></button>
+                <button
+                    data-test="tool.text"
+                    id="publishing-text-tool"
+                    aria-label="Edit text"
+                    title="Edit text"
+                    aria-pressed="true"
+                    data-icon="text"
+                ></button>
+                <button
+                    data-test="tool.frame"
+                    id="tool-frame"
+                    aria-label="Draw text frame"
+                    title="Draw text frame"
+                    data-icon="frame"
+                ></button>
+                <button
+                    data-test="tool.rectangle"
+                    id="tool-rectangle"
+                    aria-label="Draw rectangle"
+                    title="Draw rectangle"
+                    data-icon="rect"
+                ></button>
+                <button
+                    data-test="tool.ellipse"
+                    id="tool-ellipse"
+                    aria-label="Draw ellipse"
+                    title="Draw ellipse"
+                    data-icon="ellipse"
+                ></button>
+                <button
+                    data-test="tool.line"
+                    id="tool-line"
+                    aria-label="Draw line"
+                    title="Draw line"
+                    data-icon="line"
+                ></button>
+                <button
+                    data-test="tool.image"
+                    id="tool-image"
+                    aria-label="Place PNG image"
+                    title="Place PNG image"
+                    data-icon="image"
+                ></button>
+                <button
+                    data-test="tool.crop"
+                    id="tool-crop"
+                    aria-label="Crop"
+                    title="Crop the selected image"
+                    data-icon="crop"
+                ></button>
+                <input
+                    data-test="image.place-file"
+                    id="place-image-file"
+                    type="file"
+                    accept="image/png,image/jpeg,image/tiff,application/pdf,image/svg+xml,image/webp,image/gif,image/bmp,image/avif,.png,.jpg,.jpeg,.tif,.tiff,.pdf,.svg,.webp,.gif,.bmp,.avif"
+                    hidden
+                />
+            </nav>
+            <aside data-test="pages.panel" id="pages-panel" aria-label="Pages" hidden>
+                <div id="left-pages">
+                    <ol data-test="pages.list" id="page-list"></ol>
+                    <div class="left-panel__icons" role="toolbar" aria-label="Page actions">
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="pages.add"
+                            id="pages-add"
+                            data-icon="plus"
+                            aria-label="Add Page"
+                            title="Add Page"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="pages.add-paginate"
+                            data-run="page-menu.add-paginate"
+                            data-icon="pages"
+                            aria-label="Add Text Flow"
+                            title="Add Text Flow"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="pages.settings"
+                            data-run="page-menu.settings"
+                            data-icon="page"
+                            aria-label="Page Settings"
+                            title="Page Settings"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="decoration.open"
+                            id="decorations-open"
+                            data-icon="layers"
+                            aria-label="Decorations"
+                            title="Decorations"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="pages.delete"
+                            data-run="page-menu.delete"
+                            data-icon="trash"
+                            aria-label="Delete Page"
+                            title="Delete Page"
+                        ></button>
+                    </div>
+                </div>
+                <section
+                    data-test="layers.panel"
+                    id="layers"
+                    aria-label="Layers"
+                    inert
+                    title="Front at the top. Order, groups and names are source; hide, isolate and lock stay in this workspace."
+                >
+                    <small data-test="layers.page" id="layers-page"></small>
+                    <section
+                        data-test="document-layers.panel"
+                        title="Top first. A non-printing layer lays out and shows here, and is left out of every export, tag and reference."
+                        id="document-layers-section"
+                        hidden
+                        aria-label="Document layers"
+                    >
+                        <h4>Document layers</h4>
+                        <ul data-test="document-layers.list" id="document-layers"></ul>
+                    </section>
+                    <section
+                        data-test="layers.sources-panel"
+                        id="layers-sources-section"
+                        hidden
+                        aria-label="Shapes and artwork"
+                    >
+                        <h4>Shapes and artwork</h4>
+                        <ul data-test="layers.sources" id="layers-sources"></ul>
+                    </section>
+                    <div id="layers-in-text-slot"></div>
+                    <div data-test="layers.drop" id="layers-drop" hidden></div>
+                    <ul
+                        data-test="layers.list"
+                        id="layers-list"
+                        role="tree"
+                        aria-label="Paint order of this page"
+                    ></ul>
+                    <p data-test="layers.drop-label" id="layers-drop-label" role="status"></p>
+                    <div
+                        data-test="layers.actions"
+                        id="layers-actions"
+                        class="left-panel__icons"
+                        role="toolbar"
+                        aria-label="Layer actions"
+                    >
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="object.group"
+                            id="layers-group"
+                            data-icon="group"
+                            aria-label="Group"
+                            title="Group: contiguous siblings; leaf order is unchanged"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="object.ungroup"
+                            id="layers-ungroup"
+                            data-icon="ungroup"
+                            aria-label="Ungroup"
+                            title="Ungroup: the children replace the group, in order"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="arrange.forward"
+                            id="layers-forward"
+                            data-icon="forward"
+                            aria-label="Bring Forward"
+                            title="Bring forward: one step among its siblings"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="arrange.backward"
+                            id="layers-backward"
+                            data-icon="backward"
+                            aria-label="Send Backward"
+                            title="Send backward: one step among its siblings"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only kit-button--toggle"
+                            data-test="object.isolate"
+                            id="layers-isolate"
+                            data-icon="isolate"
+                            aria-label="Isolate"
+                            title="Isolate: show only the selection on this page, in this workspace"
+                            aria-pressed="false"
+                        ></button>
+                    </div>
+                    <form data-test="layers.rename-form" id="layers-rename-form">
+                        <label
+                            >Name<input
+                                data-test="object.name"
+                                id="layers-name"
+                                maxlength="63"
+                                autocomplete="off" /></label
+                        ><button data-test="object.rename" id="layers-rename" type="submit">
+                            Rename
+                        </button>
+                    </form>
+                    <form data-test="layers.move-form" id="layers-move-form">
+                        <label
+                            >Move ΔX (in)<input
+                                data-test="object.move-x"
+                                id="layers-dx"
+                                maxlength="45"
+                                value="0" /></label
+                        ><label
+                            >ΔY (in)<input
+                                data-test="object.move-y"
+                                id="layers-dy"
+                                maxlength="45"
+                                value="0" /></label
+                        ><button data-test="object.move" id="layers-move" type="submit">
+                            Move
+                        </button>
+                    </form>
+                    <form
+                        data-test="layers.reparent-form"
+                        title="Lands at the front of the target; its paint order may change."
+                        id="layers-reparent-form"
+                    >
+                        <label
+                            >Into<select
+                                data-test="object.reparent-target"
+                                id="layers-target"
+                            ></select></label
+                        ><button data-test="object.reparent" id="layers-reparent" type="submit">
+                            Reparent, keep coordinates
+                        </button>
+                    </form>
+                    <p data-test="layers.status" id="layers-status" role="status"></p>
+                    <section
+                        data-test="artwork-use.panel"
+                        id="layers-instance"
+                        hidden
+                        aria-label="Use of an artwork"
+                    >
+                        <p data-test="artwork-use.scope" id="layers-instance-scope"></p>
+                        <form
+                            data-test="artwork-use.size"
+                            title="One length scales the artwork in proportion, written as in Source (30mm, 2in); the other follows. Empty is its natural size."
+                            id="layers-instance-size"
+                            class="publishing-lengths"
+                            aria-label="Size of this use"
+                        >
+                            <label
+                                >Width<input
+                                    data-test="artwork-use.width"
+                                    data-size="width"
+                                    autocomplete="off"
+                                    maxlength="64" /></label
+                            ><label
+                                >Height<input
+                                    data-test="artwork-use.height"
+                                    data-size="height"
+                                    autocomplete="off"
+                                    maxlength="64"
+                            /></label>
+                        </form>
+                        <form
+                            data-test="artwork-use.inputs"
+                            title="Each input is one source edit for this use alone: a length, a colour or a paint written as in Source (2.5in, rust, (r: 160, g: 70, b: 40)). Empty takes the artwork's default."
+                            id="layers-instance-inputs"
+                            class="publishing-lengths"
+                            aria-label="Inputs of this use"
+                        ></form>
+                        <datalist id="layers-instance-names"></datalist>
+                    </section>
+                </section>
+                <div data-test="outline.panel" id="outline-panel">
+                    <p data-test="outline.note" id="outline-note"></p>
+                    <div class="left-panel__icons" role="toolbar" aria-label="Outline actions">
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="outline.promote"
+                            id="outline-promote"
+                            data-run="heading.promote"
+                            data-icon="chevLeft"
+                            aria-label="Promote Heading"
+                            title="Promote Heading: one level up"
+                            disabled
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="outline.demote"
+                            data-run="heading.demote"
+                            data-icon="chevRight"
+                            aria-label="Demote Heading"
+                            title="Demote Heading: one level down"
+                            disabled
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="insert.contents"
+                            data-run="insert.contents"
+                            data-icon="outlineTree"
+                            aria-label="Insert Contents"
+                            title="Insert Contents: generated, read-only, from the headings, at the source caret"
+                        ></button>
+                        <button
+                            class="kit-button kit-button--quiet kit-button--icon-only"
+                            data-test="outline.cross-reference"
+                            data-run="insert.reference"
+                            data-icon="reference"
+                            aria-label="Cross-reference"
+                            title="Cross-reference: a reference to a heading, figure or table"
+                        ></button>
+                    </div>
+                </div>
+            </aside>
+            <main data-test="workspace.main" id="workspace" data-source-pane="closed">
+                <div id="source-pane-slot"></div>
+                <div id="source-splitter"></div>
+                <section data-test="preview.pane" id="document-pane" aria-label="Document pages">
+                    <div
+                        class="kit-notice"
+                        data-tone="warning"
+                        role="status"
+                        data-test="preview.stale"
+                        id="stale-banner"
+                        hidden
+                    >
+                        <span
+                            class="kit-notice__text"
+                            data-test="preview.stale-text"
+                            id="stale-text"
+                            >Preview out of date. Edit source to repair the document.</span
+                        ><button
+                            class="kit-button"
+                            data-test="preview.retry"
+                            data-run="session.render"
+                        >
+                            Retry rendering</button
+                        ><button
+                            class="kit-button"
+                            data-test="scripts.trust"
+                            data-run="session.trust"
+                            hidden
+                        >
+                            Trust and run this document
+                        </button>
+                    </div>
+                    <iframe
+                        data-test="preview.frame"
+                        id="native-frame"
+                        title="Document pages"
+                        sandbox="allow-scripts allow-same-origin"
+                    ></iframe>
+                    <div data-test="preview.empty" id="empty-state" hidden>
+                        This source places nothing, so it has no pages.
+                        <button data-test="start.new" data-run="file.new">New…</button>
+                        <button data-test="source.show" data-run="view.show-source">
+                            Show source
+                        </button>
+                    </div>
+                </section>
+            </main>
+            <aside
+                data-test="properties.panel"
+                id="publishing-panel"
+                aria-label="Contextual properties"
+            >
+                <div data-test="properties.body" id="properties-body">
+                    <div id="properties-header-slot"></div>
+                    <p
+                        data-test="properties.query-error"
+                        id="publishing-query-error"
+                        role="alert"
+                    ></p>
+                    <p data-test="paginate.summary" id="publishing-flow" role="status"></p>
+                    <p
+                        data-test="properties.action-error"
+                        id="publishing-action-error"
+                        role="alert"
+                        aria-atomic="true"
+                    ></p>
+
+                    <div id="properties-slot"></div>
+                    <section
+                        data-test="structure.panel"
+                        id="semantic-inspector"
+                        data-context="page text"
+                        aria-label="Structure"
+                    >
+                        <p data-test="structure.subject" id="semantic-subject"></p>
+                        <p data-test="structure.placement" id="semantic-placement"></p>
+                        <button data-test="structure.goto" id="semantic-goto" hidden>
+                            Go to target
+                        </button>
+                        <form data-test="structure.figure-form" id="semantic-figure-form" hidden>
+                            <label
+                                >Width
+                                <input
+                                    data-test="figure.width"
+                                    id="figure-width"
+                                    autocomplete="off" /></label
+                            ><label
+                                >Height
+                                <input
+                                    data-test="figure.height"
+                                    id="figure-height"
+                                    autocomplete="off" /></label
+                            ><label
+                                >Alternative text
+                                <input
+                                    data-test="figure.alt"
+                                    id="figure-alt"
+                                    autocomplete="off" /></label
+                            ><label
+                                >Anchor
+                                <select data-test="figure.anchor" id="figure-anchor">
+                                    <option value="above">Above, on its own lines</option>
+                                    <option value="inline" disabled>Inline (not yet)</option>
+                                    <option value="top">Top of column</option>
+                                    <option value="bottom">Bottom of column</option>
+                                    <option value="outside">Outside margin</option>
+                                    <option value="inside">Inside margin</option>
+                                </select></label
+                            ><label
+                                >Align
+                                <select data-test="figure.align" id="figure-align">
+                                    <option value="start">Start</option>
+                                    <option value="center">Center</option>
+                                    <option value="end">End</option>
+                                </select></label
+                            ><label
+                                >Span
+                                <select data-test="figure.span" id="figure-span">
+                                    <option value="">Its column</option>
+                                    <option value="all">All columns</option>
+                                    <option value="2">2 columns</option>
+                                    <option value="3">3 columns</option>
+                                    <option value="4">4 columns</option>
+                                </select></label
+                            ><button data-test="figure.apply" id="figure-apply">
+                                Apply figure properties
+                            </button>
+                        </form>
+                        <form
+                            data-test="structure.numbering-form"
+                            id="semantic-numbering-form"
+                            hidden
+                        >
+                            <label
+                                ><span data-test="structure.numbering-of" id="semantic-numbering-of"
+                                    >Numbering</span
+                                >
+                                <select data-test="structure.numbering" id="semantic-numbering">
+                                    <option value="">Choose…</option>
+                                    <option value="arabic">1, 2, 3</option>
+                                    <option value="roman">i, ii, iii</option>
+                                    <option value="upper-roman">I, II, III</option>
+                                    <option value="alpha">a, b, c</option>
+                                    <option value="upper-alpha">A, B, C</option>
+                                    <option value="symbols">*, †, ‡</option>
+                                    <option value="none">None</option>
+                                    <option value="format">Format…</option>
+                                </select></label
+                            ><label id="semantic-numbering-format-label" hidden
+                                >Format
+                                <input
+                                    data-test="structure.numbering-format"
+                                    id="semantic-numbering-format"
+                                    placeholder="Chapter {n}"
+                                    autocomplete="off" /></label
+                            ><button
+                                data-test="structure.numbering-apply"
+                                id="semantic-numbering-apply"
+                            >
+                                Apply numbering
+                            </button>
+                        </form>
+                        <form data-test="structure.label-form" id="semantic-label-form" hidden>
+                            <label
+                                >Id
+                                <input
+                                    data-test="structure.label"
+                                    id="semantic-label"
+                                    autocomplete="off"
+                                    spellcheck="false" /></label
+                            ><button data-test="structure.label-rename" id="semantic-label-rename">
+                                Rename id
+                            </button>
+                        </form>
+                        <button data-test="structure.why" id="semantic-why">Why here?</button>
+                        <div data-test="structure.why-result" id="semantic-why-result"></div>
+                        <p data-test="structure.error" id="semantic-error" role="alert"></p>
+                    </section>
+                    <section
+                        data-test="shared-value.panel"
+                        id="relationships"
+                        data-context="page text frame image graphic"
+                        aria-label="Shared values"
+                        hidden
+                    ></section>
+                    <details data-test="properties.advanced" id="publication-advanced" hidden>
+                        <summary>Advanced publication</summary>
+                        <div
+                            data-test="story.capacity"
+                            id="publishing-capacity"
+                            aria-live="polite"
+                        ></div>
+                        <ul
+                            data-test="story.status"
+                            id="publishing-story-status"
+                            aria-label="Story capacity and placement"
+                        ></ul>
+                        <form
+                            data-test="story.form"
+                            id="publishing-story-form"
+                            aria-describedby="publishing-action-error"
+                        >
+                            <label for="publishing-story">Story</label
+                            ><select
+                                data-test="story.choice"
+                                id="publishing-story"
+                                disabled
+                            ></select>
+                            <button
+                                data-test="story.show"
+                                id="publishing-select"
+                                type="submit"
+                                disabled
+                            >
+                                Show story
+                            </button>
+                        </form>
+                        <form
+                            data-test="composer.form"
+                            id="publishing-composer-form"
+                            aria-describedby="publishing-action-error"
+                        ></form>
+                        <button
+                            data-test="view.all-pages"
+                            id="publishing-canvas"
+                            type="button"
+                            aria-describedby="publishing-action-error"
+                            disabled
+                        >
+                            Show all pages</button
+                        ><button
+                            data-test="properties.refresh"
+                            id="publishing-refresh"
+                            type="button"
+                        >
+                            Refresh declarations
+                        </button>
+                    </details>
+                </div>
+                <div id="dock-slot"></div>
+            </aside>
+        </div>
+        <div
+            data-test="canvas.error"
+            id="publishing-canvas-error"
+            role="alert"
+            aria-atomic="true"
+        ></div>
+        <dialog
+            class="kit-dialog kit-dialog--wide"
+            data-test="export.dialog"
+            id="export-dialog"
+            aria-labelledby="export-title"
+        >
+            <header class="kit-dialog__head">
+                <h2 class="kit-dialog__title" id="export-title">Export</h2>
+                <button
+                    class="kit-button kit-button--quiet kit-button--icon-only"
+                    data-test="export.close"
+                    id="export-close"
+                    data-icon="x"
+                    aria-label="Close"
+                    title="Close"
+                ></button>
+            </header>
+            <div class="kit-dialog__body">
+                <fieldset
+                    class="export__group"
+                    data-test="export.controls"
+                    id="publishing-proof-controls"
+                    disabled
+                    aria-describedby="publishing-proof-error publishing-proof-help"
+                >
+                    <legend class="export__title">Export the current publication</legend>
+                    <div class="export__buttons">
+                        <button
+                            class="kit-button"
+                            data-test="export.preflight"
+                            id="publishing-preflight"
+                            type="button"
+                        >
+                            Preflight</button
+                        ><button
+                            class="kit-button kit-button--primary"
+                            data-test="export.pdf-proof"
+                            id="publishing-proof-pdf"
+                            type="button"
+                        >
+                            Download PDF proof</button
+                        ><button
+                            class="kit-button"
+                            data-test="export.pdf-x4"
+                            id="publishing-proof-pdfx"
+                            type="button"
+                            title="PDF/X-4 for a press: its output intent is the document's CMYK profile, and it needs a title"
+                        >
+                            Download PDF/X-4
+                        </button>
+                    </div>
+                    <div class="export__buttons" data-test="export.reflowable">
+                        <button
+                            class="kit-button"
+                            data-test="export.epub"
+                            id="publishing-reflowable-epub"
+                            type="button"
+                            title="An EPUB 3 book whose text reflows to the reader's screen"
+                        >
+                            Download EPUB</button
+                        ><button
+                            class="kit-button"
+                            data-test="export.html"
+                            id="publishing-reflowable-html"
+                            type="button"
+                            title="The text as a web page with its style sheet, pictures and faces, in one ZIP archive"
+                        >
+                            Download HTML (.zip)
+                        </button>
+                    </div>
+                    <div class="kit-field">
+                        <label class="kit-field__label" for="publishing-proof-page">SVG page</label>
+                        <div class="kit-field__row">
+                            <input
+                                class="kit-field__input kit-field__input--number"
+                                data-test="export.svg-page-number"
+                                id="publishing-proof-page"
+                                type="number"
+                                min="1"
+                                value="1"
+                            /><button
+                                class="kit-button"
+                                data-test="export.svg-page"
+                                id="publishing-proof-svg"
+                                type="button"
+                            >
+                                Download SVG page
+                            </button>
+                        </div>
+                    </div>
+                    <p class="export__help" data-test="export.help" id="publishing-proof-help">
+                        Overset and unplaced stories block export. PDF/X-4 needs the
+                        document's CMYK profile and a title; no press certification is claimed.
+                        EPUB and HTML hold the text, its pictures and faces, without the page
+                        layout.
+                    </p>
+                </fieldset>
+                <div
+                    data-test="export.problems"
+                    id="publishing-proof-problems"
+                    role="alertdialog"
+                    aria-labelledby="publishing-proof-problems-text"
+                    hidden
+                >
+                    <p class="kit-dialog__status" id="publishing-proof-problems-text"></p>
+                    <ul
+                        class="export__problems"
+                        data-test="export.problem-list"
+                        id="publishing-proof-problem-list"
+                    ></ul>
+                    <div class="export__buttons">
+                        <button
+                            class="kit-button kit-button--primary"
+                            data-test="export.show-problems"
+                            id="publishing-proof-show-problems"
+                            type="button"
+                        >
+                            Show problems</button
+                        ><button
+                            class="kit-button"
+                            data-test="export.anyway"
+                            id="publishing-proof-anyway"
+                            type="button"
+                            title="Write the document as it composes, each problem standing in where it is"
+                        >
+                            Export anyway
+                        </button>
+                    </div>
+                </div>
+                <p
+                    class="kit-dialog__error"
+                    data-test="export.error"
+                    id="publishing-proof-error"
+                    role="alert"
+                ></p>
+                <p
+                    class="kit-dialog__status"
+                    data-test="export.result"
+                    id="publishing-proof-result"
+                    role="status"
+                ></p>
+                <ul
+                    class="export__blockers"
+                    data-test="export.preflight-blockers"
+                    id="publishing-preflight-stories"
+                    aria-label="Preflight blockers"
+                ></ul>
+            </div>
+            <footer class="kit-dialog__actions">
+                <button class="kit-button" data-test="export.project" data-run="file.save-project">
+                    Download editable project</button
+                ><button class="kit-button" data-test="export.source" data-run="file.save">
+                    Download exact source
+                </button>
+            </footer>
+        </dialog>
+
+        <aside data-test="problems.panel" id="problems" aria-label="Problems" hidden>
+            <header>
+                <strong>Problems</strong
+                ><button
+                    data-test="problems.close"
+                    data-run="window.problems"
+                    aria-label="Close Problems"
+                >
+                    Close
+                </button>
+            </header>
+            <section
+                data-test="problems.unsent"
+                id="unsent-text"
+                aria-labelledby="unsent-title"
+                hidden
+            >
+                <strong id="unsent-title">Typed on the page, but not in the document</strong>
+                <textarea
+                    data-test="problems.unsent-text"
+                    aria-labelledby="unsent-title"
+                    rows="3"
+                    readonly
+                ></textarea>
+                <p data-test="problems.unsent-not-yet">
+                    Not yet in the document: the engine has not answered. This goes once it lands.
+                </p>
+                <p data-test="problems.unsent-keys">
+                    Deletions or line breaks pressed there were not made either.
+                </p>
+                <button data-test="problems.unsent-copy">Copy Text</button>
+                <button data-test="problems.unsent-dismiss">Dismiss</button>
+            </section>
+            <div data-test="problems.list" id="problem-list"></div>
+            <ul data-test="problems.capacity" id="capacity-problems"></ul>
+            <button data-test="problems.recovery-bundle" data-run="file.recovery-bundle">
+                Download recovery bundle
+            </button>
+            <details>
+                <summary>Developer diagnostics</summary>
+                <label
+                    >Line (first 16)<select
+                        data-test="problems.diagnostic-line"
+                        id="diagnostic-line"
+                    ></select
+                ></label>
+                <pre data-test="problems.diagnostic-line-facts" id="diagnostic-line-facts"></pre>
+                <pre data-test="problems.diagnostics" id="diagnostics"></pre>
+            </details>
+        </aside>
+        <div id="shell-status-bar"></div>
+        <dialog data-test="new.dialog" id="new-publication" aria-labelledby="new-title">
+            <h2 id="new-title">New document</h2>
+            <div data-test="new.starters" id="starter-list">
+                <button
+                    class="starter-gallery__card"
+                    data-test="new.create"
+                    data-run="file.new-document"
+                    title="A blank story on its first A4 page, ready to type."
+                    autofocus
+                >
+                    <span class="starter-gallery__frame">
+                        <span class="starter-gallery__page starter-gallery__page--blank"></span>
+                    </span>
+                    <span class="starter-gallery__name">Blank document</span>
+                </button>
+            </div>
+            <p class="starter-gallery__note">
+                Your document starts as a copy of the template: change anything you like.
+            </p>
+            <button class="kit-button" data-test="new.cancel" data-close-dialog="new-publication">
+                Cancel
+            </button>
+        </dialog>
+        <dialog data-test="about.dialog" id="about">
+            <h2>Litryn Editor</h2>
+            <p>Write Litryn source and edit its pages, side by side.</p>
+            <p data-test="about.build" id="build-info"></p>
+            <p><a href="LICENSES.txt" target="_blank" rel="noopener">Dependency licenses</a></p>
+            <button data-test="about.close" data-close-dialog="about">Close</button>
+        </dialog>
+        <dialog
+            data-test="dependencies.dialog"
+            id="dependencies-dialog"
+            aria-labelledby="dependencies-title"
+        >
+            <header>
+                <h2 id="dependencies-title">Dependencies</h2>
+                <button data-test="dependencies.close" id="dependencies-close">Close</button>
+            </header>
+            <div class="dependency-font" id="dependency-font"></div>
+            <p>
+                Each library this document uses, with the exact bytes it resolves to. Library edits
+                have their own scope and never enter this document's Undo; Download or Download
+                project keeps them.
+            </p>
+            <p
+                class="kit-notice"
+                data-tone="warning"
+                data-test="dependencies.trust"
+                id="dependencies-trust"
+                hidden
+            >
+                A used library contains Lua. It runs only after you trust this document.
+            </p>
+            <div data-test="dependencies.list" id="dependency-list"></div>
+            <p data-test="dependencies.message" id="dependencies-message" role="status"></p>
+            <form data-test="dependencies.editor" id="dependency-editor" hidden>
+                <label
+                    ><span data-test="dependencies.editing" id="dependency-editing"></span
+                    ><textarea
+                        data-test="dependencies.text"
+                        id="dependency-text"
+                        spellcheck="false"
+                        rows="16"
+                    ></textarea></label
+                ><button type="submit">Apply to this library</button
+                ><button data-test="dependencies.cancel" type="button" id="dependency-cancel">
+                    Cancel
+                </button>
+            </form>
+            <input
+                data-test="dependencies.file"
+                type="file"
+                id="dependency-file"
+                accept=".litryn"
+                hidden
+            />
+        </dialog>
+        <dialog data-test="examples.dialog" id="examples">
+            <h2>Examples</h2>
+            <p>
+                Bundled local source. Opening an example replaces the document through the normal
+                Open lifecycle.
+            </p>
+            <div data-test="examples.list" id="example-list"></div>
+            <button data-test="examples.close" data-close-dialog="examples">Close</button>
+        </dialog>
+        <div id="recovery-panel-slot" hidden></div>
+        <input
+            data-test="file.open-input"
+            type="file"
+            id="open-file"
+            accept=".litryn,.litryn-project"
+            hidden
+        />
+        <link rel="stylesheet" href="style.css" />
+        <script type="module" src="app.js"></script>
+    </body>
+</html>

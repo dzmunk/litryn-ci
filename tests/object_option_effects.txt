@@ -1,0 +1,167 @@
+What comes of giving an option to an object in text, or of taking it out, beside the option itself: what goes or comes with it, the problem it is refused for, or the problem the page then shows; by change, places and objects (written by test_object_options.c --list).
+width: 2in | without height | in its line, above, top, margin, free | image by height
+width: 2in | with height: 1in | in its line, above, top, margin, free | group
+width: 2in | refused 3018 | in its line, above, top, margin, free | line, path
+width: 2in | refused 3038 | in its line | visual call
+width: 2in | with height: 1in | above, top, margin | figure of a group
+width: 2in | refused 3018 | above, top, margin | figure of a line, figure of a path
+width: 2in | refused 3038 | above, top, margin | figure of a visual call
+width: - | refused 3062 | in its line, above, top, margin, free | group with a box
+width: - | refused 3014 | in its line, above, top, margin, free | rectangle, ellipse
+width: - | refused 3062 | above, top, margin | figure of a group with a box
+width: - | refused 3014 | above, top, margin | figure of a rectangle
+height: 30mm | without width | in its line, above, top, margin, free | image by width, use by width
+height: 30mm | with width: 60mm | in its line, above, top, margin, free | group
+height: 30mm | refused 3018 | in its line, above, top, margin, free | line, path
+height: 30mm | refused 3038 | in its line | visual call
+height: 30mm | without width | above, top, margin | figure of a sized image
+height: 30mm | with width: 60mm | above, top, margin | figure of a group
+height: 30mm | refused 3018 | above, top, margin | figure of a line, figure of a path
+height: 30mm | refused 3038 | above, top, margin | figure of a visual call
+height: - | refused 3062 | in its line, above, top, margin, free | group with a box
+height: - | refused 3014 | in its line, above, top, margin, free | rectangle, ellipse
+height: - | refused 3062 | above, top, margin | figure of a group with a box
+height: - | refused 3014 | above, top, margin | figure of a rectangle
+width: 2in, height: 1in | refused 3013 | in its line, above, top, margin, free | image, image by width, image by height, use, use by width
+width: 2in, height: 1in | refused 3018 | in its line, above, top, margin, free | line, path
+width: 2in, height: 1in | refused 3038 | in its line | visual call
+width: 2in, height: 1in | refused 3013 | above, top, margin | figure of an image, figure of a sized image, figure of a use
+width: 2in, height: 1in | refused 3018 | above, top, margin | figure of a line, figure of a path
+width: 2in, height: 1in | refused 3038 | above, top, margin | figure of a visual call
+width: 2in, height: 1in | refused 3013 | above, top | figure with a caption
+width: -, height: - | refused 3014 | in its line, above, top, margin, free | rectangle, ellipse
+width: -, height: - | refused 3014 | above, top, margin | figure of a rectangle
+x: 5mm | refused 3038 | in its line | visual call
+y: -4pt | refused 3038 | in its line | visual call
+alt: "A view" | refused 3018 | in its line, above, top, margin, free | rectangle, ellipse, line, path
+alt: "A view" | refused 3038 | in its line | visual call
+alt: "A view" | refused 3018 | above, top, margin | figure of a rectangle, figure of a line, figure of a path
+alt: "A view" | refused 3038 | above, top, margin | figure of a visual call
+alt: "" | refused 3018 | in its line, above, top, margin, free | rectangle, ellipse, line, path
+alt: "" | refused 3038 | in its line | visual call
+alt: "" | refused 3018 | above, top, margin | figure of a rectangle, figure of a line, figure of a path
+alt: "" | refused 3038 | above, top, margin | figure of a visual call
+anchor: inline | without align, without span | above | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+anchor: inline | without align | top | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+anchor: inline | without wrap, without wrap-gap, without wrap-side | margin | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+anchor: inline | without x, without y | free | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+anchor: inline | refused 3303 | above, top, margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+anchor: inline | refused 3303 | above, top | figure with a caption
+anchor: above | without x, without y | free | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+anchor: above | refused 3038 | in its line | visual call
+anchor: top | problem 3096 then | above | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path, figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call, figure with a caption
+anchor: top | without x, without y | free | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+anchor: top | refused 3038 | in its line | visual call
+anchor: bottom | problem 3096 then | above | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path, figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call, figure with a caption
+anchor: bottom | without x, without y | free | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+anchor: bottom | refused 3038 | in its line | visual call
+anchor: outside | without align, without span | above | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path, figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+anchor: outside | without align | top | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path, figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+anchor: outside | without x, without y | free | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+anchor: outside | refused 3038 | in its line | visual call
+anchor: outside | refused 3306 | above, top | figure with a caption
+anchor: inside | without align, without span | above | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path, figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+anchor: inside | without align | top | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path, figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+anchor: inside | without x, without y | free | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+anchor: inside | refused 3038 | in its line | visual call
+anchor: inside | refused 3306 | above, top | figure with a caption
+anchor: free | with x: 80pt, with y: 5pt | in its line | image
+anchor: free | without align, without span, with x: 424pt, with y: 20pt | above | image
+anchor: free | without align, with x: 0pt, with y: -12pt | top | image
+anchor: free | with x: 156.5mm, with y: 0mm | margin | image, use, group, path
+anchor: free | with x: 1.12in, with y: 0in | in its line | image by width, image by height, use by width, group with a box, rectangle, ellipse, line
+anchor: free | without align, without span, with x: 5in, with y: 0.28in | above | image by width, use by width, group with a box, rectangle, ellipse, line
+anchor: free | without align, with x: 0in, with y: -0.83in | top | image by width
+anchor: free | with x: 6.16in, with y: 0in | margin | image by width, image by height, use by width, group with a box, rectangle, ellipse, line
+anchor: free | without align, without span, with x: 4.67in, with y: 0.28in | above | image by height
+anchor: free | without align, with x: 0in, with y: -1.08in | top | image by height
+anchor: free | with x: 80pt, with y: 0pt | in its line | use, group, path
+anchor: free | without align, without span, with x: 360pt, with y: 20pt | above | use, group, path
+anchor: free | without align, with x: 0pt, with y: -42pt | top | use, group, path
+anchor: free | without align, with x: 0in, with y: -0.58in | top | use by width, group with a box, rectangle, ellipse, line
+anchor: free | refused 3038 | in its line | visual call
+anchor: free | refused 3303 | above, top, margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+anchor: free | refused 3303 | above, top | figure with a caption
+anchor: - | without align, without span | above | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+anchor: - | without align | top | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+anchor: - | without wrap, without wrap-gap, without wrap-side | margin | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+anchor: - | without x, without y | free | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+align: start | refused 3035 | in its line, margin, free | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+align: start | refused 3038 | in its line | visual call
+align: start | refused 3035 | margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+align: end | refused 3035 | in its line, margin, free | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+align: end | refused 3038 | in its line | visual call
+align: end | refused 3035 | margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+span: all | refused 3035 | in its line, margin, free | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+span: all | problem 3096 then | top | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path, figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call, figure with a caption
+span: all | refused 3038 | in its line | visual call
+span: all | refused 3035 | margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+span: 2 | refused 3035 | in its line, margin, free | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+span: 2 | problem 3096 then | top | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path, figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call, figure with a caption
+span: 2 | refused 3038 | in its line | visual call
+span: 2 | refused 3035 | margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+fill: (r: 200, g: 40, b: 40) | refused 3018 | in its line, above, top, margin, free | image, image by width, image by height, use, use by width, group, group with a box, line
+fill: (r: 200, g: 40, b: 40) | refused 3038 | in its line | visual call
+fill: (r: 200, g: 40, b: 40) | refused 3018 | above, top, margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a line
+fill: (r: 200, g: 40, b: 40) | refused 3038 | above, top, margin | figure of a visual call
+fill: (r: 200, g: 40, b: 40) | refused 3018 | above, top | figure with a caption
+fill: none | refused 3018 | in its line, above, top, margin, free | image, image by width, image by height, use, use by width, group, group with a box, line
+fill: none | refused 3038 | in its line | visual call
+fill: none | refused 3018 | above, top, margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a line
+fill: none | refused 3038 | above, top, margin | figure of a visual call
+fill: none | refused 3018 | above, top | figure with a caption
+stroke: (paint: black, width: 1pt) | refused 3018 | in its line, above, top, margin, free | image, image by width, image by height, use, use by width, group, group with a box
+stroke: (paint: black, width: 1pt) | refused 3038 | in its line | visual call
+stroke: (paint: black, width: 1pt) | refused 3018 | above, top, margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box
+stroke: (paint: black, width: 1pt) | refused 3038 | above, top, margin | figure of a visual call
+stroke: (paint: black, width: 1pt) | refused 3018 | above, top | figure with a caption
+wrap: none | without wrap-gap, without wrap-side | margin | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+wrap: bounds | refused 3308 | in its line | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+wrap: bounds | refused 3038 | in its line | visual call
+wrap: bounds | refused 3351 | above, top, margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+wrap: bounds | refused 3351 | above, top | figure with a caption
+wrap: outline | refused 3308 | in its line | image, image by width, image by height, use, use by width, group, group with a box
+wrap: outline | refused 3158 | above, top, margin, free | image, image by width, image by height, use, use by width, group, group with a box
+wrap: outline | refused 3158 | in its line, above, top, margin, free | rectangle, ellipse, line, path
+wrap: outline | refused 3038 | in its line | visual call
+wrap: outline | refused 3351 | above, top, margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+wrap: outline | refused 3351 | above, top | figure with a caption
+wrap: jump | refused 3308 | in its line | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+wrap: jump | without wrap-side | margin | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+wrap: jump | refused 3038 | in its line | visual call
+wrap: jump | refused 3351 | above, top, margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+wrap: jump | refused 3351 | above, top | figure with a caption
+wrap: jump-column | refused 3308 | in its line | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+wrap: jump-column | without wrap-side | margin | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+wrap: jump-column | refused 3038 | in its line | visual call
+wrap: jump-column | refused 3351 | above, top, margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+wrap: jump-column | refused 3351 | above, top | figure with a caption
+wrap: - | without wrap-gap, without wrap-side | margin | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+wrap-side: right | refused 3308 | in its line | image, image by width, image by height, use, use by width, group, group with a box
+wrap-side: right | refused 3119 | above, top, free | image, image by width, image by height, use, use by width, group, group with a box
+wrap-side: right | refused 3119 | in its line, above, top, free | rectangle, ellipse, line, path
+wrap-side: right | refused 3038 | in its line | visual call
+wrap-side: right | refused 3351 | above, top, margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+wrap-side: right | refused 3351 | above, top | figure with a caption
+wrap-gap: 3mm | refused 3308 | in its line | image, image by width, image by height, use, use by width, group, group with a box
+wrap-gap: 3mm | refused 3119 | above, top, free | image, image by width, image by height, use, use by width, group, group with a box
+wrap-gap: 3mm | refused 3119 | in its line, above, top, free | rectangle, ellipse, line, path
+wrap-gap: 3mm | refused 3038 | in its line | visual call
+wrap-gap: 3mm | refused 3351 | above, top, margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+wrap-gap: 3mm | refused 3351 | above, top | figure with a caption
+wrap-gap.top: 3mm | refused 3308 | in its line | image, image by width, image by height, use, use by width, group, group with a box
+wrap-gap.top: 3mm | refused 3119 | above, top, free | image, image by width, image by height, use, use by width, group, group with a box
+wrap-gap.top: 3mm | refused 3119 | in its line, above, top, free | rectangle, ellipse, line, path
+wrap-gap.top: 3mm | refused 3038 | in its line | visual call
+wrap-gap.top: 3mm | refused 3351 | above, top, margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+wrap-gap.top: 3mm | refused 3351 | above, top | figure with a caption
+wrap-gap.outside: 3mm | refused 3308 | in its line | image, image by width, image by height, use, use by width, group, group with a box
+wrap-gap.outside: 3mm | refused 3119 | above, top, free | image, image by width, image by height, use, use by width, group, group with a box
+wrap-gap.outside: 3mm | refused 3119 | in its line, above, top, free | rectangle, ellipse, line, path
+wrap-gap.outside: 3mm | refused 3038 | in its line | visual call
+wrap-gap.outside: 3mm | refused 3351 | above, top, margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+wrap-gap.outside: 3mm | refused 3351 | above, top | figure with a caption
+wrap-gap.top: 1mm, wrap-gap.bottom: 2mm | refused 0 | in its line, above, top, margin, free | image, image by width, image by height, use, use by width, group, group with a box, rectangle, ellipse, line, path
+wrap-gap.top: 1mm, wrap-gap.bottom: 2mm | refused 0 | in its line | visual call
+wrap-gap.top: 1mm, wrap-gap.bottom: 2mm | refused 0 | above, top, margin | figure of an image, figure of a sized image, figure of a use, figure of a group, figure of a group with a box, figure of a rectangle, figure of a line, figure of a path, figure of a visual call
+wrap-gap.top: 1mm, wrap-gap.bottom: 2mm | refused 0 | above, top | figure with a caption

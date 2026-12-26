@@ -1,0 +1,73 @@
+.kit-menu__anchor {
+    position: relative;
+    display: inline-block;
+}
+.kit-menu {
+    position: absolute;
+    z-index: 40;
+    min-width: var(--kit-menu-min);
+    padding: var(--s-2) 0;
+    border: var(--line-width) solid var(--c-line);
+    border-radius: var(--r-2);
+    background: var(--c-panel);
+    box-shadow: var(--shadow-pop);
+    font-size: var(--fs-sm);
+}
+.kit-menu--context,
+.kit-menu--beside {
+    position: fixed;
+}
+/* A row of its own wherever the menu stands, a toolbar's unbroken line included. */
+.kit-menu__item {
+    display: grid;
+    width: 100%;
+    min-height: var(--h-row);
+    grid-template-columns: 1fr;
+    grid-auto-flow: column;
+    align-content: center;
+    gap: 0 var(--s-6);
+    padding: 0 var(--s-5);
+    border-radius: 0;
+}
+.kit-menu__label {
+    text-align: left;
+}
+/* Why the item cannot be chosen, on a line under its label, which alone is dimmed. */
+.kit-menu__note {
+    grid-row: 2;
+    padding-bottom: var(--s-2);
+    color: var(--c-fg-2);
+    font-size: var(--fs-xs);
+    text-align: left;
+}
+.kit-menu__item[data-says] {
+    opacity: 1;
+}
+.kit-menu__item[data-says] > .kit-menu__label {
+    padding-top: var(--s-2);
+    opacity: 0.45;
+}
+.kit-menu__item[aria-haspopup='menu']::after {
+    content: '▸';
+}
+.kit-menu__item[aria-expanded='true'] {
+    background: var(--c-accent-weak);
+}
+.kit-menu__item:focus-visible {
+    outline: none;
+    background: var(--c-accent);
+    color: var(--c-on-accent);
+}
+.kit-menu__item[aria-checked='true']::before {
+    content: '✓';
+    position: absolute;
+    margin-left: calc(-1 * var(--s-4));
+}
+.kit-menu__shortcut {
+    color: var(--c-fg-3);
+    font: inherit;
+}
+.kit-menu__separator {
+    margin: var(--s-2) 0;
+    border-top: var(--line-width) solid var(--c-line-soft);
+}
