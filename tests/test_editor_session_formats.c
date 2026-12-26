@@ -1,0 +1,1604 @@
+/* The formats of selected text in the editor session (EDITING "Formatting"), over the evaluated
+ * text with its styles and built-in looks: what each change writes (tests/selected_formats.txt),
+ * what random texts show before and after random changes, and what the fields say of selected text
+ * (EDITOR_APP "Values of selected text"). */
+#include "editor_session_internal.h"
+#include "live_session_internal.h"
+#include "live_session_text_formats.h"
+#include "publication_compile.h"
+#include "test_editor_session.h"
+#include "test_marked_text.h"
+#include "test_session_families.h"
+
+#include <ctype.h>
+
+#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+
+static litryn_presentation_property named_property(const char *name, size_t length)
+{
+    size_t k = 0;
+    for (const char *p; (p = litryn_property_name(LITRYN_PROPERTY_TEXT, k)) &&
+                        (strlen(p) != length || memcmp(p, name, length));)
+    {
+        ++k;
+    }
+    return (litryn_presentation_property)k;
+}
+
+static litryn_quantity_length points(unsigned count)
+{
+    unsigned a = count;
+    unsigned b = 72;
+    while (b)
+    {
+        const unsigned rest = a % b;
+        a = b;
+        b = rest;
+    }
+    return (litryn_quantity_length){{count / a, 72 / a, false}, {0, 1, false}};
+}
+
+/* What is asked, as "strong on", "style big", "font-size 20pt" and "font-size emptied". */
+static litryn_editor_command asked_command(const char *asked, size_t length)
+{
+    static const char *const marks[] = {"strong",      "emphasis",  "strike",
+                                        "superscript", "subscript", "underline"};
+    static const litryn_authored_wrapper_kind kinds[] = {
+        LITRYN_AUTHORED_WRAPPER_STRONG,    LITRYN_AUTHORED_WRAPPER_EMPHASIS,
+        LITRYN_AUTHORED_WRAPPER_STRIKE,    LITRYN_AUTHORED_WRAPPER_SUPERSCRIPT,
+        LITRYN_AUTHORED_WRAPPER_SUBSCRIPT, LITRYN_AUTHORED_WRAPPER_UNDERLINE};
+    static char value[64]; /* The command borrows it until the next one is asked. */
+    const char *const space = memchr(asked, ' ', length);
+    const size_t name = (size_t)(space - asked);
+    snprintf(value, sizeof(value), "%.*s", (int)(length - name - 1), space + 1);
+    for (size_t k = 0; k < COUNT(marks); ++k)
+    {
+        if (strlen(marks[k]) == name && !memcmp(marks[k], asked, name))
+        {
+            return (litryn_editor_command){.kind = LITRYN_EDITOR_SET_FORMAT,
+                                           .wrapper = kinds[k],
+                                           .wrapper_state = strcmp(value, "on")
+                                                                ? LITRYN_AUTHORED_EDIT_WRAPPER_OFF
+                                                                : LITRYN_AUTHORED_EDIT_WRAPPER_ON};
+        }
+    }
+    if (name == 5 && !memcmp(asked, "style", name))
+    {
+        return (litryn_editor_command){.kind = LITRYN_EDITOR_TEXT_STYLE, .style = value};
+    }
+    litryn_publishing_property_change property = {.field = named_property(asked, name),
+                                                  .inherit = !strcmp(value, "emptied")};
+    if (property.field == LITRYN_PRESENTATION_SIZE && !property.inherit)
+    {
+        property.size = points((unsigned)strtoul(value, NULL, 10));
+        property.unit = LITRYN_PUBLISHING_UNIT_PT;
+    }
+    else if (!property.inherit)
+    {
+        property.text = (const unsigned char *)value;
+        property.length = strlen(value);
+    }
+    return (litryn_editor_command){.kind = LITRYN_EDITOR_PARAGRAPH_FIELDS,
+                                   .furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                   .frame_fields = 1,
+                                   .property = property};
+}
+
+/* Asks it of the selected words, which stay selected; *wrote whether it changed the source,
+ * *refused whether they cannot take it. */
+static bool ask(document *d, const char *asked, size_t length, bool *wrote, bool *refused)
+{
+    litryn_editor_command c = asked_command(asked, length);
+    c.format_visual = true;
+    CHECK(selected(d, &c.target));
+    litryn_editor_receipt receipt;
+    CHECK(execute(d, c, &receipt));
+    *refused = receipt.status != LITRYN_OK || receipt.format.reason;
+    *wrote = receipt.update.committed;
+    CHECK(!*wrote || !*refused);
+    if (receipt.has_selection)
+    {
+        d->from = receipt.selection_from;
+        d->to = receipt.selection_to;
+    }
+    return true;
+}
+
+/* What a text shows ------------------------------------------------------------------------ */
+
+/* The values of one letter's text that these tests change or look at. */
+typedef struct letter_values
+{
+    litryn_quantity_length size;
+    litryn_quantity_rational tracking;
+    unsigned weight, style, lines, script;
+    litryn_u32 color;
+    char family[64];
+} letter_values;
+
+/* A text's characters in their order, and what each shows: its letters, each the only one of its
+ * kind, its spaces, `~` one that is a line ending in the source, and `\n` where a \\newline is. */
+typedef struct shown_text
+{
+    char letters[256];
+    size_t count;
+    letter_values of[128]; /* By letter. */
+    letter_values at[256]; /* By place. */
+} shown_text;
+
+enum
+{
+    SIZE = 1,
+    TRACKING = 2,
+    WEIGHT = 4,
+    STYLE = 8,
+    UNDERLINE = 16,
+    STRIKE = 32,
+    SCRIPT = 64,
+    COLOR = 128,
+    FAMILY = 256
+};
+
+/* The values two letters show otherwise. */
+static unsigned values_apart(const letter_values *a, const letter_values *b)
+{
+    const unsigned lines = a->lines ^ b->lines;
+    return (litryn_quantity_length_same(a->size, b->size) ? 0u : SIZE) |
+           (litryn_quantity_rational_same(a->tracking, b->tracking) ? 0u : TRACKING) |
+           (a->weight == b->weight ? 0u : WEIGHT) | (a->style == b->style ? 0u : STYLE) |
+           (lines & LITRYN_TYPOGRAPHY_UNDERLINE ? UNDERLINE : 0u) |
+           (lines & LITRYN_TYPOGRAPHY_STRIKE ? STRIKE : 0u) |
+           (a->script == b->script ? 0u : SCRIPT) | (a->color == b->color ? 0u : COLOR) |
+           (strcmp(a->family, b->family) ? FAMILY : 0u);
+}
+
+static bool text_shown(document *d, shown_text *out)
+{
+    litryn_live_edit_target target;
+    native_selection proof;
+    CHECK(selected(d, &target));
+    CHECK(litryn_live_selection_get(d->session->live, target, &proof) == LITRYN_OK);
+    const litryn_evaluated_snapshot *const view = &proof.view;
+    size_t length;
+    const unsigned char *const source = litryn_editor_session_bytes(d->session, &length);
+    *out = (shown_text){0};
+    litryn_text_cursor bytes = {0};
+    litryn_live_text_walk walk = litryn_live_text_walk_start(view, 0, view->text_length, false);
+    for (litryn_text_mapping m; litryn_live_text_walk_next(&walk, &m);)
+    {
+        const litryn_typography_context *const c = litryn_evaluated_context(view, m.context);
+        CHECK(c && c->values);
+        for (size_t k = 0; m.role == LITRYN_TEXT_ITEM_TEXT && k < m.logical_length; ++k)
+        {
+            const unsigned char letter =
+                *litryn_text_bytes_at(&view->records, &bytes, m.logical_start + k, 1);
+            CHECK(letter < COUNT(out->of) && out->count + 1 < sizeof(out->letters) &&
+                  m.origin.start < length);
+            const bool line = letter == ' ' && source[m.origin.start] == '\n';
+            out->letters[out->count] = line ? '~' : (char)letter;
+            const litryn_typography_values *const v = c->values;
+            letter_values *const to = &out->of[letter];
+            *to = (letter_values){.size = v->font_size,
+                                  .tracking = v->tracking,
+                                  .weight = litryn_typography_weight_number(v->weight),
+                                  .style = v->style,
+                                  .lines = v->decoration,
+                                  .script = v->position,
+                                  .color = v->color};
+            CHECK(v->font_family.length < sizeof(to->family));
+            memcpy(to->family, litryn_evaluated_text(view, v->font_family), v->font_family.length);
+            out->at[out->count++] = *to;
+        }
+    }
+    return true;
+}
+
+/* Whether the document read from its bytes alone shows what the session shows after its changes. */
+static bool shows_cold(document *d)
+{
+    static shown_text warm;
+    static shown_text cold;
+    size_t length;
+    const unsigned char *const bytes = litryn_editor_session_bytes(d->session, &length);
+    const size_t head = sizeof(declared) - 1;
+    marked_text text = {
+        .length = length - head - (sizeof(closed) - 1), .from = d->from - head, .to = d->to - head};
+    CHECK(text.length < sizeof(text.bytes));
+    memcpy(text.bytes, bytes + head, text.length);
+    document alone;
+    CHECK(document_open(&alone, &text) && text_shown(d, &warm) && text_shown(&alone, &cold) &&
+          document_close(&alone));
+    bool same = !strcmp(warm.letters, cold.letters);
+    for (size_t i = 0; same && i < warm.count; ++i)
+    {
+        same = !values_apart(&warm.at[i], &cold.at[i]);
+    }
+    return same;
+}
+
+/* The changes of selected text --------------------------------------------------------------- */
+
+/* One step of tests/selected_formats.txt on an open document: it writes what stands there, asked
+ * again nothing, Undo and Redo give the texts before and after it, and the new one read alone
+ * shows the same. */
+static bool step_holds(document *d, const char *line, size_t length, const marked_text *before,
+                       marked_text *after)
+{
+    const char *const sign = memchr(line, ':', length);
+    CHECK(sign && sign[1] == ' ');
+    const size_t asked = (size_t)(sign - line);
+    const bool cannot = length - asked - 2 == 7 && !memcmp(sign + 2, "refused", 7);
+    *after = *before;
+    CHECK(cannot || marked_read(sign + 2, length - asked - 2, after));
+    bool wrote;
+    bool again = false;
+    bool refused[2] = {false, false};
+    CHECK(ask(d, line, asked, &wrote, &refused[0]));
+    bool holds = refused[0] == cannot && holds_text(d, after, true);
+    const bool emptied = asked > 8 && !memcmp(line + asked - 8, " emptied", 8);
+    CHECK(emptied || ask(d, line, asked, &again, &refused[1]));
+    holds = holds && !again && !refused[1] && holds_text(d, after, true);
+    if (!holds)
+    {
+        fprintf(stderr, "%.*s%s\n", (int)length, line, again ? " (asked again writes)" : "");
+        text_told(d, refused[0] || refused[1] ? "refused" : "got");
+        return false;
+    }
+    CHECK(!wrote || (step(d, LITRYN_EDITOR_UNDO) && holds_text(d, before, false) &&
+                     step(d, LITRYN_EDITOR_REDO) && holds_text(d, after, false)));
+    CHECK(shows_cold(d));
+    return true;
+}
+
+static bool table_holds(void)
+{
+    litryn_vector file;
+    CHECK(read_fixture(LITRYN_TEST_ROOT "/tests/selected_formats.txt", &file));
+    const char *const bytes = (const char *)file.data;
+    document d = {0};
+    marked_text texts[2];
+    size_t sources = 0;
+    size_t steps = 0;
+    size_t failed = 0;
+    bool open = false; /* Whether the source's steps still hold. */
+    for (size_t at = 0; at < file.length;)
+    {
+        const char *const end = memchr(bytes + at, '\n', file.length - at);
+        CHECK(end);
+        const size_t length = (size_t)(end - (bytes + at));
+        const bool asked = length > 2 && !memcmp(bytes + at, "  ", 2);
+        if (asked && open)
+        {
+            open = step_holds(&d, bytes + at + 2, length - 2, &texts[steps % 2],
+                              &texts[(steps + 1) % 2]);
+            failed += !open;
+            ++steps;
+        }
+        else if (!asked && length && memcmp(bytes + at, "--", 2))
+        {
+            CHECK(!d.session || document_close(&d));
+            CHECK(marked_read(bytes + at, length, &texts[steps % 2]));
+            CHECK(document_open(&d, &texts[steps % 2]));
+            open = true;
+            ++sources;
+        }
+        at += length + 1;
+    }
+    CHECK(document_close(&d));
+    litryn_vector_destroy(&file);
+    CHECK(!failed && sources >= 90 && steps >= 190);
+    printf("PASS %zu changes of selected text on %zu texts write the source expected, once, and "
+           "Undo gives back the one before\n",
+           steps, sources);
+    return true;
+}
+
+/* Random texts ----------------------------------------------------------------------------- */
+
+/* A text being written at random: words of letters that each stand in it once, in commands and
+ * blocks inside one another. */
+typedef struct writer
+{
+    marked_text *text;
+    litryn_u64 seed;
+    char letters[53];   /* The letters that stand in it, */
+    unsigned letter;    /* and how many. */
+    size_t places[52];  /* Where each stands, */
+    unsigned code[128]; /* the values its \verb sets itself, 0 in none: its size and family, */
+    size_t span[128];   /* and in which of the spans, 0 for none: the letters of the outermost \link
+                         * or \nobreak in a script, or in the line where none is. */
+
+    struct
+    {
+        size_t first, end;
+    } spans[128];
+
+    size_t span_count, within; /* The spans begun, and the one being written. */
+    bool letterless, too_long; /* No letter was left for a word, or no room. */
+} writer;
+
+/* A number below `count`. */
+static unsigned drawn(writer *w, unsigned count)
+{
+    w->seed = w->seed * 6364136223846793005u + 1442695040888963407u;
+    return (unsigned)(w->seed >> 33) % count;
+}
+
+static void put(writer *w, const char *bytes)
+{
+    const size_t length = strlen(bytes);
+    w->too_long = w->too_long || w->text->length + length > sizeof(w->text->bytes);
+    if (!w->too_long)
+    {
+        memcpy(w->text->bytes + w->text->length, bytes, length);
+        w->text->length += length;
+    }
+}
+
+static void word_write(writer *w, unsigned code)
+{
+    static const char letters[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    for (unsigned left = 1 + drawn(w, 3); left; --left)
+    {
+        if (w->letter == COUNT(w->places))
+        {
+            w->letterless = true;
+            return;
+        }
+        const char letter[2] = {letters[w->letter], 0};
+        w->code[(unsigned char)*letter] = code;
+        w->span[(unsigned char)*letter] = w->within;
+        w->letters[w->letter] = *letter;
+        w->places[w->letter++] = w->text->length;
+        put(w, letter);
+    }
+}
+
+/* The inside of a line: words, commands to `depth` levels, code and pictures. No two commands
+ * beside each other are the same, which would be one written twice. */
+static void line_write(writer *w, unsigned depth, bool script, bool link)
+{
+    static const char *const heads[] = {
+        "\\strong{",
+        "\\emph{",
+        "\\strike{",
+        "\\underline{",
+        "\\color(red){",
+        "\\color(blue){",
+        "\\format(font-size: 20pt){",
+        "\\format(font-size: 18pt){",
+        "\\format(font-size: 20pt, color: red){",
+        "\\format(font-weight: 600){",
+        "\\format(font-weight: 700){",
+        "\\format(font-family: \"JetBrains Mono\"){",
+        "\\format(big){",
+        "\\format(heavy, color: red){",
+        "\\format(term){",
+        "\\nobreak{",
+        "\\link(\"https://x\"){",
+        "\\link(\"https://x\", color: blue){",
+        "^{",
+        "_{",
+    };
+
+    enum
+    {
+        HOLDS = COUNT(heads) - 5,
+        LINKS = COUNT(heads) - 4,
+        SCRIPTS = COUNT(heads) - 2
+    };
+
+    static const char *const between[] = {"\\newline ",       " ",      "\n",      " \n",
+                                          "\n-- A remark.\n", "\\tab ", " \\tab  "};
+    size_t last = SIZE_MAX;
+    for (unsigned parts = 1 + drawn(w, 3), k = 0; k < parts; ++k)
+    {
+        const unsigned kind = drawn(w, 100);
+        const size_t head = drawn(w, COUNT(heads));
+        const size_t gap = k && drawn(w, 100) < 30 ? drawn(w, COUNT(between)) : COUNT(between);
+        put(w, gap < COUNT(between) ? between[gap] : "");
+        const bool script_head = head >= SCRIPTS;
+        const bool link_head = head >= LINKS && !script_head;
+        if (depth && kind < 55 && head != last && !(script && script_head) && !(link && link_head))
+        {
+            const size_t round = w->within;
+            w->within = script_head ? 0 : round;
+            const bool begins = head >= HOLDS && !script_head && !w->within;
+            if (begins && w->span_count + 1 < COUNT(w->spans))
+            {
+                w->within = ++w->span_count;
+                w->spans[w->within].first = w->letter;
+            }
+            put(w, heads[head]);
+            line_write(w, depth - 1, script || script_head, link || link_head);
+            put(w, "}");
+            w->spans[w->within].end = w->letter;
+            w->within = round;
+            last = head;
+            continue;
+        }
+        if (kind >= 55 && kind < 59 && last != COUNT(heads))
+        {
+            const bool styled = drawn(w, 3) == 0;
+            put(w, styled ? "\\verb(style: plain){" : "\\verb{");
+            word_write(w, SIZE | FAMILY | (styled ? WEIGHT : 0u));
+            put(w, "}");
+            last = COUNT(heads);
+            continue;
+        }
+        last = SIZE_MAX;
+        if (kind >= 59 && kind < 62)
+        {
+            put(w, "\\rectangle(width: 3mm, height: 2mm)");
+        }
+        word_write(w, 0);
+    }
+}
+
+/* Paragraphs, and blocks of them to `depth` levels. */
+static void text_write(writer *w, unsigned depth, bool cell)
+{
+    static const char *const blocks[] = {"\\block(font-weight: 700){",
+                                         "\\block(underline: true){",
+                                         "\\block(font-size: 18pt){",
+                                         "\\block(font-size: 20pt){",
+                                         "\\block(align: center){",
+                                         "\\block(big){",
+                                         "\\block(color: red, align: center){",
+                                         "\\quote{",
+                                         "\\quote(font-size: 18pt){"};
+    static const char *const headings[] = {"\\heading{", "\\heading(font-size: 20pt){",
+                                           "\\heading(color: red){", "\\heading(level: 2){"};
+    size_t last = SIZE_MAX;
+    for (unsigned parts = 1 + drawn(w, 3), k = 0; k < parts; ++k)
+    {
+        put(w, k ? "\n\n" : "");
+        const unsigned kind = drawn(w, 100);
+        const size_t block = drawn(w, COUNT(blocks));
+        if (depth && kind < 30 && block != last)
+        {
+            put(w, blocks[block]);
+            text_write(w, depth - 1, cell);
+            put(w, "}");
+            last = block;
+            continue;
+        }
+        last = SIZE_MAX;
+        if (depth && kind >= 30 && kind < 42)
+        {
+            put(w, drawn(w, 3) ? "\\list{" : "\\list(font-size: 20pt){");
+            for (unsigned items = 1 + drawn(w, 3); items; --items)
+            {
+                put(w, "\\item{");
+                text_write(w, depth - 1, cell);
+                put(w, "}");
+            }
+            put(w, "}");
+        }
+        else if (depth && kind >= 42 && kind < 50 && !cell)
+        {
+            put(w, "\\table{\\row{");
+            line_write(w, 1, false, false);
+            put(w, " | ");
+            line_write(w, 1, false, false);
+            put(w, "}\\row{\\cell(fill: red){");
+            text_write(w, 0, true);
+            put(w, "} | \\cell{");
+            text_write(w, 0, true);
+            put(w, "}}}");
+        }
+        else if (kind >= 50 && kind < 62)
+        {
+            put(w, headings[drawn(w, COUNT(headings))]);
+            line_write(w, 1, false, false);
+            put(w, "}");
+        }
+        else if (kind >= 62 && kind < 64)
+        {
+            put(w, "\\blankline");
+        }
+        else
+        {
+            line_write(w, drawn(w, 3), false, false);
+        }
+    }
+}
+
+/* What random texts are asked, the text that shows it, and the values it changes. A text is NULL
+ * where the words show what stands round them, and where any value but the one asked for before it
+ * is what is asked: a weight of 600 is no Strong, a subscript no superscript. */
+static const struct random_change
+{
+    const char *asked, *form;
+    unsigned values;
+} random_changes[] = {
+    {"font-size 20pt", "\\format(font-size: 20pt){a}", SIZE},
+    {"font-size 18pt", "\\format(font-size: 18pt){a}", SIZE},
+    {"font-size 12pt", "a", SIZE},
+    {"color red", "\\color(red){a}", COLOR},
+    {"color blue", "\\color(blue){a}", COLOR},
+    {"font-weight 600", "\\format(font-weight: 600){a}", WEIGHT},
+    {"font-weight 400", "a", WEIGHT},
+    {"strong on", "\\strong{a}", WEIGHT},
+    {"strong off", NULL, WEIGHT},
+    {"emphasis on", "\\emph{a}", STYLE},
+    {"emphasis off", "a", STYLE},
+    {"strike on", "\\strike{a}", STRIKE},
+    {"strike off", "a", STRIKE},
+    {"underline on", "\\underline{a}", UNDERLINE},
+    {"underline off", "a", UNDERLINE},
+    {"superscript on", "^{a}", SCRIPT},
+    {"superscript off", NULL, SCRIPT},
+    {"subscript on", "_{a}", SCRIPT},
+    {"font-family JetBrains Mono", "\\format(font-family: \"JetBrains Mono\"){a}", FAMILY},
+    {"font-family EB Garamond", "\\format(font-family: \"EB Garamond\"){a}", FAMILY},
+    {"font-size emptied", NULL, SIZE},
+    {"color emptied", NULL, COLOR},
+    {"font-weight emptied", NULL, WEIGHT},
+    {"style big", NULL, ~0u},
+};
+
+static letter_values random_values[COUNT(random_changes)];
+
+static bool random_values_read(void)
+{
+    static shown_text shown;
+    for (size_t k = 0; k < COUNT(random_changes); ++k)
+    {
+        marked_text text = {.from = 0};
+        const char *const form = random_changes[k].form ? random_changes[k].form : "a";
+        text.length = text.to = strlen(form);
+        memcpy(text.bytes, form, text.length);
+        text.from =
+            (size_t)(strchr(form[text.length - 1] == '}' ? strrchr(form, '{') : form, 'a') - form);
+        text.to = text.from + 1;
+        document d;
+        CHECK(document_open(&d, &text) && text_shown(&d, &shown) && document_close(&d));
+        random_values[k] = shown.of['a'];
+    }
+    return true;
+}
+
+/* Whether the words [first, last] are pieces of code that set these values themselves: a size, a
+ * family or such a one's weight is then asked of each, and the blanks between them show none. */
+static bool code_alone(const writer *w, size_t first, size_t last, unsigned values)
+{
+    size_t i = first;
+    while (i <= last && (w->code[(unsigned char)w->text->bytes[w->places[i]]] & values))
+    {
+        ++i;
+    }
+    return i > last;
+}
+
+/* Whether letter `k`, one of the words [first, last], may show something else than a change asks:
+ * code keeps its look beside words that show it, and a script round a link or a \nobreak goes on
+ * where the words are a part of that. */
+static bool stays(const writer *w, size_t k, size_t first, size_t last, unsigned values)
+{
+    const unsigned char letter = (unsigned char)w->text->bytes[w->places[k]];
+    const size_t span = w->span[letter];
+    if (values == SCRIPT && span)
+    {
+        return w->spans[span].first < first || w->spans[span].end > last + 1;
+    }
+    return (w->code[letter] & values) && !code_alone(w, first, last, values);
+}
+
+/* Whether the space, tab or line break at place `at` of a shown text does what it must in a change
+ * of the words between the places `first` and `last`: among them it shows what they are asked, and
+ * outside what it did. One that is a line ending beside the words may go with the text on either
+ * side of it, and a line break shows nothing. */
+static bool space_shows(const writer *w, const size_t words[2], const struct random_change *c,
+                        const letter_values *asked, const shown_text *before,
+                        const shown_text *after, size_t at)
+{
+    size_t left = at;
+    size_t right = at;
+    bool line = false;
+    while (left && !isalpha((unsigned char)before->letters[left]))
+    {
+        line = line || !strchr(" \t", before->letters[left]);
+        --left;
+    }
+    while (right + 1 < before->count && !isalpha((unsigned char)before->letters[right]))
+    {
+        line = line || !strchr(" \t", before->letters[right]);
+        ++right;
+    }
+    const unsigned changed = values_apart(&before->at[at], &after->at[at]);
+    const char *const beside[2] = {strchr(w->letters, before->letters[left]),
+                                   strchr(w->letters, before->letters[right])};
+    if (!beside[0] || !beside[1])
+    {
+        return true;
+    }
+    const size_t k[2] = {(size_t)(beside[0] - w->letters), (size_t)(beside[1] - w->letters)};
+    const bool among = k[0] >= words[0] && k[1] <= words[1];
+    if (before->letters[at] == '\n')
+    {
+        return true;
+    }
+    if (!among)
+    {
+        return !changed || (line && (k[0] == words[1] || k[1] == words[0]));
+    }
+    const bool told = asked && !stays(w, k[0], words[0], words[1], c->values) &&
+                      !stays(w, k[1], words[0], words[1], c->values) &&
+                      !code_alone(w, words[0], words[1], c->values);
+    return !(changed & ~c->values) && !(told && (values_apart(asked, &after->at[at]) & c->values));
+}
+
+/* Whether a change of the words [first, last] of `w` did what was asked, unless they cannot take
+ * it, and no more: every other letter shows what it did, and all else of the words. */
+static bool change_shows(const writer *w, size_t first, size_t last, size_t change, bool refused,
+                         const shown_text *before, const shown_text *after)
+{
+    const struct random_change *const c = &random_changes[change];
+    if (strcmp(before->letters, after->letters))
+    {
+        fprintf(stderr, "  text %s\n  then %s\n", before->letters, after->letters);
+        return false;
+    }
+    for (size_t k = 0; k < w->letter; ++k)
+    {
+        const unsigned char letter = (unsigned char)w->text->bytes[w->places[k]];
+        const bool words = k >= first && k <= last;
+        const unsigned changed = values_apart(&before->of[letter], &after->of[letter]);
+        unsigned wrong = changed & ~(words ? c->values : 0u);
+        const bool told = words && !stays(w, k, first, last, c->values);
+        if (told && c->form)
+        {
+            wrong |= values_apart(&random_values[change], &after->of[letter]) & c->values;
+        }
+        const bool off = told && !refused && !c->form && strstr(c->asked, " off");
+        wrong |= off && !(values_apart(&random_values[change - 1], &after->of[letter]) & c->values)
+                     ? c->values
+                     : 0u;
+        if (wrong)
+        {
+            fprintf(stderr, "  %c, %s, shows other values %x\n", letter,
+                    words ? "selected" : "beside", wrong);
+            return false;
+        }
+    }
+    const size_t words[2] = {first, last};
+    for (size_t at = 0; at < before->count; ++at)
+    {
+        if (!isalpha((unsigned char)before->letters[at]) &&
+            !space_shows(w, words, c, c->form && !refused ? &random_values[change] : NULL, before,
+                         after, at))
+        {
+            fprintf(stderr, "  space %zu of '%s' shows other values\n", at, before->letters);
+            return false;
+        }
+    }
+    return true;
+}
+
+typedef struct random_counts
+{
+    size_t texts, changes, refused, unselected;
+} random_counts;
+
+/* Three changes at random of random words of the text, then each undone. */
+static bool random_changes_hold(document *d, writer *w, size_t first, size_t last,
+                                random_counts *counts)
+{
+    static shown_text shown[2];
+    size_t steps = 0;
+    CHECK(text_shown(d, &shown[0]));
+    for (size_t k = 0; k < 3; ++k)
+    {
+        const size_t change = drawn(w, COUNT(random_changes));
+        const char *const asked = random_changes[change].asked;
+        const document was = *d;
+        bool wrote;
+        bool again = false;
+        bool refused;
+        bool refused_again;
+        CHECK(ask(d, asked, strlen(asked), &wrote, &refused));
+        CHECK(text_shown(d, &shown[1]));
+        /* A value given by a command that holds other words too, and cannot be parted, stays: of
+         * all the words, or of those the change did not reach when it is asked again. */
+        const bool may_stay = strstr(asked, " emptied") || !strcmp(asked, "superscript off");
+        bool holds = !refused || may_stay;
+        holds = holds && change_shows(w, first, last, change, refused, &shown[0], &shown[1]);
+        /* Every few, what the text shows read alone. */
+        holds = holds && (!wrote || counts->changes % 8 || shows_cold(d));
+        if (holds && !strstr(asked, "emptied"))
+        {
+            CHECK(ask(d, asked, strlen(asked), &again, &refused_again));
+            holds = !again && (refused_again == refused || may_stay);
+        }
+        if (!holds)
+        {
+            fprintf(stderr, "%s%s%s\n", asked, refused ? " refused" : "",
+                    again ? " asked again writes" : "");
+            text_told(d, "now");
+            CHECK(!wrote || step(d, LITRYN_EDITOR_UNDO));
+            d->from = was.from;
+            d->to = was.to;
+            text_told(d, "was");
+            return false;
+        }
+        shown[0] = shown[1];
+        steps += wrote;
+        ++counts->changes;
+        counts->refused += refused;
+    }
+    for (; steps; --steps)
+    {
+        CHECK(step(d, LITRYN_EDITOR_UNDO));
+    }
+    CHECK(holds_text(d, w->text, false));
+    return true;
+}
+
+/* A value no command of the text gives, set on its words, set again and taken away: the text is
+ * the first one. */
+static bool round_trip_holds(document *d, const marked_text *text)
+{
+    static const char *const asked[] = {"tracking 0.05em", "tracking 0.1em", "tracking emptied"};
+    d->from = sizeof(declared) - 1 + text->from;
+    d->to = sizeof(declared) - 1 + text->to;
+    for (size_t k = 0; k < COUNT(asked); ++k)
+    {
+        bool wrote;
+        bool refused;
+        CHECK(ask(d, asked[k], strlen(asked[k]), &wrote, &refused));
+        CHECK(wrote && !refused);
+    }
+    if (!holds_text(d, text, true))
+    {
+        text_told(d, "round trip");
+        return false;
+    }
+    return true;
+}
+
+/* The random texts of `count` seeds from `seed` on. */
+static bool random_texts(litryn_u64 seed, size_t count)
+{
+    random_counts counts = {0};
+    size_t failed = 0;
+    CHECK(random_values_read());
+    for (size_t k = 0; k < count; ++k)
+    {
+        static marked_text text;
+        text = (marked_text){0};
+        writer w = {.text = &text, .seed = seed + k};
+        text_write(&w, 2, false);
+        if (!w.letter || w.letterless || w.too_long)
+        {
+            continue;
+        }
+        const size_t first = drawn(&w, w.letter);
+        const size_t last = first + drawn(&w, w.letter - (unsigned)first);
+        text.from = w.places[first];
+        text.to = w.places[last] + 1;
+        document d;
+        CHECK(document_open(&d, &text) && ready(d.session));
+        ++counts.texts;
+        litryn_live_edit_target target;
+        if (!selected(&d, &target))
+        {
+            ++counts.unselected;
+        }
+        else if (!random_changes_hold(&d, &w, first, last, &counts) || !round_trip_holds(&d, &text))
+        {
+            fprintf(stderr, "of seed %llu: %.*s\n", (unsigned long long)(seed + k),
+                    (int)text.length, text.bytes);
+            ++failed;
+        }
+        CHECK(document_close(&d));
+    }
+    CHECK(!failed);
+    printf("PASS %zu random changes of %zu random texts (%zu refused, %zu texts without a "
+           "selection): the words show what is asked, all else what it did\n",
+           counts.changes, counts.texts, counts.refused, counts.unselected);
+    return true;
+}
+
+static bool random_case(litryn_u64 seed)
+{
+    return random_texts(seed, test_size_reduced() ? 50 : 400);
+}
+
+/* Text typed at a caret --------------------------------------------------------------------- */
+
+/* What is chosen at a caret, asked as a change of selected text is. */
+typedef struct chosen_format
+{
+    char value[64];
+    litryn_editor_typing_format format;
+} chosen_format;
+
+static void format_chosen(const char *asked, chosen_format *out)
+{
+    const litryn_editor_command c = asked_command(asked, strlen(asked));
+    litryn_editor_typing_format *const f = &out->format;
+    *f = (litryn_editor_typing_format){.kind = LITRYN_EDITOR_TYPING_MARK,
+                                       .wrapper = c.wrapper,
+                                       .on = c.wrapper_state == LITRYN_AUTHORED_EDIT_WRAPPER_ON};
+    if (c.kind == LITRYN_EDITOR_TEXT_STYLE)
+    {
+        snprintf(out->value, sizeof(out->value), "%s", c.style);
+        *f = (litryn_editor_typing_format){
+            .kind = LITRYN_EDITOR_TYPING_STYLE, .text = out->value, .length = strlen(out->value)};
+    }
+    else if (c.kind == LITRYN_EDITOR_PARAGRAPH_FIELDS)
+    {
+        *f = (litryn_editor_typing_format){.kind = LITRYN_EDITOR_TYPING_PROPERTY,
+                                           .property = c.property};
+        snprintf(out->value, sizeof(out->value), "%.*s", (int)c.property.length,
+                 c.property.length ? (const char *)c.property.text : "");
+        f->property.text = c.property.length ? (const unsigned char *)out->value : NULL;
+    }
+}
+
+/* What is typed at a caret; or pasted there, with the source a copy carries beside its text. */
+typedef struct typed_text
+{
+    const char *text, *source;
+} typed_text;
+
+/* Types `t` at the caret the document's words are, with the formats chosen there; the words are
+ * then what was typed, and *wrote says whether anything was. */
+static bool typed_at(document *d, typed_text t, const litryn_editor_typing_format *formats,
+                     size_t count, bool *wrote)
+{
+    const char *const text = t.text;
+    const char *const last = text + strlen(text) - 1;
+    litryn_editor_command c = {.kind = LITRYN_EDITOR_VISUAL_EDIT,
+                               .typing = t.source ? 0 : 5,
+                               .source = t.source,
+                               .source_length = t.source ? strlen(t.source) : 0,
+                               .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                               .formats = formats,
+                               .format_count = count,
+                               .text = text,
+                               .length = strlen(text)};
+    litryn_editor_receipt receipt;
+    CHECK(selected(d, &c.target) && execute(d, c, &receipt));
+    *wrote = receipt.status == LITRYN_OK && receipt.update.committed;
+    if (*wrote)
+    {
+        size_t length;
+        const char *const bytes = (const char *)litryn_editor_session_bytes(d->session, &length);
+        const char *const from = memchr(bytes, *text, length);
+        const char *const to = memchr(bytes, *last, length);
+        CHECK(from && to);
+        d->from = (size_t)(from - bytes);
+        d->to = (size_t)(to + 1 - bytes);
+    }
+    return true;
+}
+
+/* What the toolbar reads of the document's words, or of text typed at their caret with the formats
+ * chosen there: `given` and `effective` of the fields' JSON, no place told, and the marks; and in
+ * `idle` which of those formats it says change nothing, a set of `1u << k`. */
+static bool caret_reading(document *d, const litryn_editor_typing_format *formats, size_t count,
+                          char *out, size_t size, unsigned *idle)
+{
+    litryn_editor_command c = {.typing = 5, .formats = formats, .format_count = count};
+    litryn_vector json;
+    CHECK(selected(d, &c.target));
+    CHECK(litryn_editor_session_paragraph_fields(d->session, &c, 16384, &json) == LITRYN_OK &&
+          litryn_vector_append(&json, "", 1) == LITRYN_OK);
+    const char *const text = strstr(json.data, "\"text\":");
+    size_t length = 0;
+    CHECK(text && strlen(text) < size);
+    const char *p = strstr(text, "\"given\":");
+    const char *const end = p ? strstr(p, ",\"caret\"") : NULL;
+    const char *const until = end ? end : p ? strstr(p, "}}") + 1 : text + strlen(text);
+    for (p = p ? p : text; p < until; ++p)
+    {
+        /* A value's place, behind the string it is the place of. */
+        if (*p == ',' && p[-1] == '"' && isdigit((unsigned char)p[1]))
+        {
+            length += (size_t)snprintf(out + length, size - length, ",null");
+            p += strspn(p + 1, "0123456789");
+            continue;
+        }
+        out[length++] = *p;
+    }
+    out[length] = 0;
+    unsigned marks = end ? (unsigned)strtoul(strstr(end, "\"marks\":") + 8, NULL, 10) : 0;
+    *idle = 0;
+    for (const char *k = end ? strstr(end, "\"idle\":[") + 7 : NULL; k && *k != ']';)
+    {
+        char *past;
+        const unsigned long of = strtoul(k + 1, &past, 10);
+        CHECK(past == k + 1 || of < count);
+        *idle |= past == k + 1 ? 0 : 1u << of;
+        k = past;
+    }
+    for (unsigned k = 0;
+         c.target.anchor != c.target.focus && k <= LITRYN_AUTHORED_WRAPPER_UNDERLINE; ++k)
+    {
+        const litryn_editor_command q = {.revision =
+                                             litryn_editor_session_state(d->session).revision,
+                                         .kind = LITRYN_EDITOR_SET_FORMAT,
+                                         .target = c.target,
+                                         .format_visual = true,
+                                         .wrapper = (litryn_authored_wrapper_kind)k,
+                                         .wrapper_state = LITRYN_AUTHORED_EDIT_WRAPPER_ON};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_format_query(d->session, &q, &receipt) == LITRYN_OK);
+        marks |= receipt.format.state == LITRYN_LIVE_FORMAT_ON ? 1u << k : 0;
+    }
+    snprintf(out + length, size - length, " marks %x", marks);
+    litryn_vector_destroy(&json);
+    return true;
+}
+
+static bool text_reading(document *d, const litryn_editor_typing_format *formats, size_t count,
+                         char *out, size_t size)
+{
+    unsigned idle;
+    return caret_reading(d, formats, count, out, size, &idle);
+}
+
+typedef struct typed_counts
+{
+    size_t texts, formatted, untyped;
+} typed_counts;
+
+/* Text typed at `text`'s caret with formats chosen there, against the same typed plainly and then
+ * selected and changed: one source, in one Undo step, and typing goes on in it. */
+static bool typed_as_selected(const marked_text *text, typed_text typed, const char *const *asked,
+                              size_t count, typed_counts *counts)
+{
+    document plain;
+    document d;
+    chosen_format chosen[4];
+    litryn_editor_typing_format formats[4];
+    bool wrote[2];
+    CHECK(document_open(&plain, text) && document_open(&d, text) && ready(d.session));
+    litryn_live_edit_target at;
+    if (!selected(&d, &at))
+    {
+        return document_close(&plain) && document_close(&d);
+    }
+    for (size_t k = 0; k < count; ++k)
+    {
+        format_chosen(asked[k], &chosen[k]);
+        formats[k] = chosen[k].format;
+    }
+    static char read[2][8192], alone[2][8192];
+    unsigned idle;
+    unsigned nothing = 0; /* The changes that do nothing of the typed words. */
+    ++counts->texts;
+    CHECK(text_reading(&d, NULL, 0, alone[0], sizeof(alone[0])) &&
+          caret_reading(&d, formats, count, read[0], sizeof(read[0]), &idle) &&
+          typed_at(&plain, typed, NULL, 0, &wrote[0]) &&
+          typed_at(&d, typed, formats, count, &wrote[1]));
+    CHECK(!wrote[0] || text_reading(&plain, NULL, 0, alone[1], sizeof(alone[1])));
+    bool holds = wrote[0] == wrote[1];
+    counts->untyped += !wrote[0];
+    bool changed = false;
+    bool refused = false;
+    for (size_t k = 0; holds && wrote[0] && k < count; ++k)
+    {
+        bool one;
+        bool cannot;
+        CHECK(ask(&plain, asked[k], strlen(asked[k]), &one, &cannot));
+        changed = changed || one;
+        refused = refused || cannot;
+        nothing |= one ? 0 : 1u << k;
+    }
+    size_t length[2];
+    const unsigned char *const bytes[2] = {litryn_editor_session_bytes(plain.session, &length[0]),
+                                           litryn_editor_session_bytes(d.session, &length[1])};
+    holds = holds && length[0] == length[1] && !memcmp(bytes[0], bytes[1], length[0]);
+    counts->formatted += changed;
+    /* The caret's reading before is the typed words' after, or says that they take not all; with
+     * nothing chosen it is what they are typed plainly. What is pasted has formats of its own. */
+    CHECK(!wrote[0] || text_reading(&plain, NULL, 0, read[1], sizeof(read[1])));
+    const bool told = strstr(read[0], "\"refused\"") != NULL;
+    if (holds && wrote[0] && !typed.source &&
+        (told != refused || (!told && (idle != nothing || strcmp(read[0], read[1]) != 0)) ||
+         strcmp(alone[0], alone[1]) != 0))
+    {
+        fprintf(stderr,
+                "  caret reads %s, idle %x\n  words read  %s, idle %x\n"
+                "  with nothing chosen %s\n  the words          %s\n",
+                read[0], idle, read[1], nothing, alone[0], alone[1]);
+        holds = false;
+    }
+    if (holds && wrote[1])
+    {
+        static shown_text shown;
+        const unsigned char last = (unsigned char)typed.text[strlen(typed.text) - 1];
+        litryn_editor_receipt receipt;
+        litryn_editor_command next = {.kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                      .typing = typed.source ? 6 : 5,
+                                      .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                                      .text = "*",
+                                      .length = 1};
+        CHECK(ready(d.session) && settled_caret(d.session, &next.target) &&
+              execute(&d, next, &receipt) && receipt.status == LITRYN_OK);
+        CHECK(text_shown(&d, &shown));
+        const unsigned apart = values_apart(&shown.of['*'], &shown.of[last]);
+        /* The first letters are a step of their own where several edits write them. */
+        CHECK(step(&d, LITRYN_EDITOR_UNDO));
+        const bool undone = holds_text(&d, text, false) ||
+                            (step(&d, LITRYN_EDITOR_UNDO) && holds_text(&d, text, false));
+        if (apart || !undone)
+        {
+            fprintf(stderr, "%s\n", apart ? "the next letter shows other values" : "Undo leaves");
+            holds = false;
+        }
+    }
+    if (!holds)
+    {
+        plain.from = plain.to = d.from = d.to = SIZE_MAX;
+        text_told(&plain, "selected");
+        text_told(&d, "typed   ");
+        fprintf(stderr, "  \"%s\"%s%s with", typed.text, typed.source ? " of " : "",
+                typed.source ? typed.source : "");
+        for (size_t k = 0; k < count; ++k)
+        {
+            fprintf(stderr, " %s,", asked[k]);
+        }
+        fprintf(stderr, " at %zu of %.*s\n", text->from, (int)text->length, text->bytes);
+    }
+    CHECK(document_close(&plain) && document_close(&d));
+    return holds;
+}
+
+static bool typed_texts(litryn_u64 seed, size_t count)
+{
+    static const typed_text typed[] = {{"?", NULL},
+                                       {"?", NULL},
+                                       {"?!", NULL},
+                                       {"? !", NULL},
+                                       {"?  {!", NULL},
+                                       {"?\n!", NULL},
+                                       {"?x!", "?\\strong{x}!"},
+                                       {"?x!", "\\format(font-size: 20pt){?x}\\emph{!}"},
+                                       {"?\n!", "?\n\n!"}};
+    typed_counts counts = {0};
+    size_t failed = 0;
+    for (size_t k = 0; k < count; ++k)
+    {
+        static marked_text text;
+        text = (marked_text){0};
+        writer w = {.text = &text, .seed = seed + k};
+        text_write(&w, 2, false);
+        if (!w.letter || w.letterless || w.too_long)
+        {
+            continue;
+        }
+        text.from = w.places[drawn(&w, w.letter)];
+        text.from += drawn(&w, 2);
+        text.to = text.from;
+        const char *asked[3];
+        const size_t changes = 1 + drawn(&w, COUNT(asked));
+        for (size_t c = 0; c < changes; ++c)
+        {
+            asked[c] = random_changes[drawn(&w, COUNT(random_changes))].asked;
+        }
+        if (!typed_as_selected(&text, typed[drawn(&w, COUNT(typed))], asked, changes, &counts))
+        {
+            fprintf(stderr, "of seed %llu\n", (unsigned long long)(seed + k));
+            ++failed;
+        }
+    }
+    CHECK(!failed);
+    printf("PASS %zu texts typed at a caret with random formats chosen there (%zu changed by "
+           "them, %zu carets that take none) are what they are typed plainly and changed\n",
+           counts.texts, counts.formatted, counts.untyped);
+    return true;
+}
+
+static bool typed_case(litryn_u64 seed)
+{
+    return typed_texts(seed, test_size_reduced() ? 50 : 300);
+}
+
+/* What the fields say ---------------------------------------------------------------------- */
+
+/* What stands between `from` and `until` of the fields' JSON without its quotes, a value's place
+ * in the source as `@` when the value stands there. */
+static bool json_piece(const document *d, const litryn_vector *json, const char *from,
+                       const char *until, char *out, size_t size)
+{
+    const char *const text = json->data;
+    const char *const at = strstr(text, from);
+    const char *const end = at ? strstr(at + strlen(from), until) : NULL;
+    CHECK(end);
+    size_t length = 0;
+    size_t source_length;
+    const char *const source =
+        (const char *)litryn_editor_session_bytes(d->session, &source_length);
+    out[0] = 0;
+    const char *value = NULL; /* The string read last. */
+    size_t value_length = 0;
+    for (const char *p = at + strlen(from); p < end; ++p)
+    {
+        CHECK(length + 24 < size);
+        if (*p == '"')
+        {
+            const char *const close = strchr(p + 1, '"');
+            CHECK(close);
+            value = p + 1;
+            value_length = (size_t)(close - value);
+            length +=
+                (size_t)snprintf(out + length, size - length, "%.*s", (int)value_length, value);
+            p = close;
+        }
+        else if (isdigit((unsigned char)*p))
+        {
+            char *past;
+            const size_t place = strtoul(p, &past, 10);
+            const bool there = value && place + value_length <= source_length &&
+                               !memcmp(source + place, value, value_length);
+            length += (size_t)snprintf(out + length, size - length, there ? "@" : "%zu", place);
+            p = past - 1;
+        }
+        else
+        {
+            out[length++] = *p;
+        }
+        out[length] = 0;
+    }
+    return true;
+}
+
+/* The selected words' values as the toolbar and Properties show them: which ones the words differ
+ * in, what gives those that do not come from their paragraph, and the size, weight and family they
+ * have alike; and over several paragraphs the spaces and indents that differ. */
+static bool values_read(void)
+{
+    static const struct
+    {
+        const char *text;
+        const char *mixed, *given, *size, *weight;
+        const char *differ; /* What the paragraphs resolve to otherwise. */
+    } rows[] = {
+        {"One ‹two› three", "", "", "12pt", "400", ""},
+        {"One \\format(font-size: 20pt){‹two›} three", "", "[font-size,20pt,@,true]", "20pt", "400",
+         ""},
+        {"One \\format(font-size: 20pt, color: red){t‹w›o} three", "",
+         "[font-size,20pt,@,true],[color,red,@,true]", "20pt", "400", ""},
+        {"‹One \\format(font-size: 20pt){two›} three", "font-size", "", NULL, "400", ""},
+        {"\\block(font-size: 20pt){One ‹two›}", "", "", "20pt", "400", ""},
+        {"\\block(font-size: 20pt){One \\color(red){‹two›}}", "", "[color,red,@,true]", "20pt",
+         "400", ""},
+        {"\\heading{One ‹two›}", "", "", "18pt", "700", ""},
+        {"\\heading{One \\strong{‹two›}}", "", "[font-weight,700,null,true]", "18pt", "700", ""},
+        {"One \\emph{two \\emph{‹three›}}", "", "[italic,false,null,true]", "12pt", "400", ""},
+        {"One \\underline{\\strike{‹two›}}", "",
+         "[underline,true,null,true],[strike,true,null,true]", "12pt", "400", ""},
+        /* A style's value stands in the style, a built-in look's nowhere. */
+        {"One \\format(big){‹two›} three", "", "[font-size,20pt,@,false]", "20pt", "400", ""},
+        {"One \\format(big, color: red){‹two›}", "", "[font-size,20pt,@,false],[color,red,@,true]",
+         "20pt", "400", ""},
+        {"One \\verb{‹two›} three", "",
+         "[font-family,null,null,false],[font-size,null,null,false],[features,null,null,false]",
+         "10.2pt", "400", ""},
+        {"One \\verb{‹two} \\verb{three›} four", "",
+         "[font-family,null,null,false],[font-size,null,null,false],[features,null,null,false]",
+         "10.2pt", "400", ""},
+        {"\\verb(font-size: 20pt){‹one}¶\\verb(font-size: 20pt){two} \\verb(font-size: 20pt){six›}",
+         "", "[font-family,null,null,false],[font-size,20pt,null,true],[features,null,null,false]",
+         "20pt", "400", ""},
+        {"One \\verb{‹two} \\verb{three} four›", "font-family,font-size,features", "", NULL, "400",
+         ""},
+        {"\\format(font-size: 20pt){‹One} \\format(font-size: 20pt){two›}", "font-size", "", NULL,
+         "400", ""},
+        {"One \\verb(font-size: 9pt){‹two›} three", "",
+         "[font-family,null,null,false],[font-size,9pt,@,true],[features,null,null,false]", "9pt",
+         "400", ""},
+        {"One \\link(\"https://x\", color: red){‹two›}", "", "[color,red,@,true]", "12pt", "400",
+         ""},
+        {"One \\format(font-size: 1.5em){‹two›}", "", "[font-size,1.5em,@,true]", "18pt", "400",
+         ""},
+        {"One \\format(font-size: 11pt + 1pt){‹two›}", "", "[font-size,11pt + 1pt,@,true]", "12pt",
+         "400", ""},
+        /* An object among the words and a line's end say nothing of the text. */
+        {"One ‹two\\rectangle(width: 3mm, height: 2mm)\\newline{}three›", "", "", "12pt", "400",
+         ""},
+        /* Several paragraphs. */
+        {"‹One¶Two›", "", "", "12pt", "400", ""},
+        {"\\block(font-size: 20pt){‹One¶Two›}", "", "[font-size,20pt,@,true]", "20pt", "400", ""},
+        {"\\format(font-size: 20pt){‹One}¶\\format(font-size: 20pt){Two›}", "",
+         "[font-size,20pt,null,true]", "20pt", "400", ""},
+        {"\\strong{‹One}¶\\format(font-weight: 700){Two›}", "", "[font-weight,700,null,true]",
+         "12pt", "700", ""},
+        {"\\heading{‹Title}¶One›", "font-size,font-weight", "", NULL, NULL,
+         "font-weight,font-size,space-before"},
+        {"\\block(space-after: 3pt){‹One}¶\\block(start-indent: 9pt){Two›}", "", "", "12pt", "400",
+         "space-after,start-indent"},
+    };
+
+    size_t failed = 0;
+    for (size_t i = 0; i < COUNT(rows); ++i)
+    {
+        static marked_text text;
+        document d;
+        litryn_live_edit_target target;
+        litryn_vector json;
+        char mixed[256];
+        char given[512];
+        char differ[256];
+        CHECK(marked_read(rows[i].text, strlen(rows[i].text), &text) && document_open(&d, &text) &&
+              selected(&d, &target));
+        CHECK(paragraph_fields(d.session, target, 8192, &json) == LITRYN_OK &&
+              litryn_vector_append(&json, "", 1) == LITRYN_OK);
+        CHECK(json_piece(&d, &json, "\"text\":{\"mixed\":[", "],\"given\":", mixed, sizeof(mixed)));
+        CHECK(json_piece(&d, &json, "],\"given\":[", "],\"effective\":", given, sizeof(given)));
+        CHECK(json_piece(&d, &json, "\"differ\":[", "],\"text\":", differ, sizeof(differ)));
+        const char *const words = strstr(json.data, "],\"effective\":");
+        char size[64];
+        char weight[64];
+        snprintf(size, sizeof(size), "\"font-size\":\"%s\"", rows[i].size ? rows[i].size : "");
+        snprintf(weight, sizeof(weight), "\"font-weight\":\"%s\"",
+                 rows[i].weight ? rows[i].weight : "");
+        const bool holds =
+            !strcmp(mixed, rows[i].mixed) && !strcmp(given, rows[i].given) &&
+            !strcmp(differ, rows[i].differ) &&
+            !strstr(words, rows[i].size ? size : "\"font-size\"") == !rows[i].size &&
+            !strstr(words, rows[i].weight ? weight : "\"font-weight\"") == !rows[i].weight;
+        if (!holds)
+        {
+            fprintf(stderr, "%s\n  mixed %s\n  given %s\n  differ %s\n  %s\n", rows[i].text, mixed,
+                    given, differ, words);
+            ++failed;
+        }
+        litryn_vector_destroy(&json);
+        CHECK(document_close(&d));
+    }
+    CHECK(!failed);
+    printf("PASS the values of %zu selections as their fields read them\n", COUNT(rows));
+    return true;
+}
+
+/* A space nothing writes reads as layout gives it. */
+static bool spaces_read(void)
+{
+    static const struct
+    {
+        const char *text, *before, *after;
+    } rows[] = {
+        {"‹One›¶Two", "0pt", "6pt"},
+        {"\\block(space-after: 3pt){‹One›}¶Two", "0pt", "3pt"},
+        {"\\block(space-after: 0pt){‹One›}¶Two", "0pt", "0pt"},
+        {"\\heading{‹One›}¶Two", "12pt", "6pt"},
+        {"\\heading(space-before: 20pt){‹One›}¶Two", "20pt", "6pt"},
+        {"\\title{‹One›}¶Two", "0pt", "24pt"},
+        {"\\title{‹One›}¶\\author{Two}¶Three", "0pt", "12pt"},
+        {"\\title{One}¶\\author{‹Two›}¶\\author{Three}¶Four", "0pt", "4pt"},
+        {"\\title{One}¶\\author{‹Two›}¶Three", "0pt", "24pt"},
+    };
+
+    for (size_t i = 0; i < COUNT(rows); ++i)
+    {
+        static marked_text text;
+        document d;
+        litryn_live_edit_target target;
+        CHECK(marked_read(rows[i].text, strlen(rows[i].text), &text) && document_open(&d, &text) &&
+              selected(&d, &target));
+        litryn_vector json;
+        CHECK(paragraph_fields(d.session, target, 8192, &json) == LITRYN_OK &&
+              litryn_vector_append(&json, "", 1) == LITRYN_OK);
+        char expected[96];
+        snprintf(expected, sizeof(expected), "\"space-before\":\"%s\",\"space-after\":\"%s\"",
+                 rows[i].before, rows[i].after);
+        if (!strstr(json.data, expected))
+        {
+            fprintf(stderr, "%s: not %s in %s\n", rows[i].text, expected, (char *)json.data);
+            return false;
+        }
+        litryn_vector_destroy(&json);
+        CHECK(document_close(&d));
+    }
+    return true;
+}
+
+/* What no part of the words can take is refused with its reason, and nothing is written. */
+static bool refusals_told(void)
+{
+    static const struct
+    {
+        const char *text, *asked;
+        litryn_authored_edit_capability reason;
+    } rows[] = {
+        /* The option would take its comment along. */
+        {"One \\format(font-size: 14pt -- why⏎){‹two›}", "font-size emptied",
+         LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA},
+        {"\\block(font-size: 14pt -- why⏎){‹One¶Two›}", "font-size emptied",
+         LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA},
+        /* What gives it holds more than the words and is one link. */
+        {"\\link(\"https://x\", font-size: 14pt){o‹n›e}", "font-size emptied",
+         LITRYN_AUTHORED_EDIT_UNSUPPORTED_SHARED_FORMAT},
+        {"^{\\link(\"https://x\"){o‹n›e}}", "superscript off",
+         LITRYN_AUTHORED_EDIT_UNSUPPORTED_SHARED_FORMAT},
+    };
+
+    for (size_t i = 0; i < COUNT(rows); ++i)
+    {
+        static marked_text text;
+        document d;
+        litryn_editor_receipt receipt;
+        CHECK(marked_read(rows[i].text, strlen(rows[i].text), &text) && document_open(&d, &text));
+        litryn_editor_command c = asked_command(rows[i].asked, strlen(rows[i].asked));
+        c.format_visual = true;
+        CHECK(selected(&d, &c.target) && execute(&d, c, &receipt));
+        if (receipt.update.committed || receipt.format.reason != rows[i].reason ||
+            !holds_text(&d, &text, false))
+        {
+            fprintf(stderr, "%s, %s: status %d reason %d\n", rows[i].text, rows[i].asked,
+                    (int)receipt.status, (int)receipt.format.reason);
+            return false;
+        }
+        CHECK(document_close(&d));
+    }
+    return true;
+}
+
+/* The formats asked, one or several between semicolons, as they are chosen at a caret. */
+static size_t formats_chosen(const char *asked, chosen_format *chosen,
+                             litryn_editor_typing_format *formats, size_t most)
+{
+    size_t count = 0;
+    for (const char *at = asked; at; ++count)
+    {
+        char one[64];
+        const char *const end = strchr(at, ';');
+        const size_t length = end ? (size_t)(end - at) : strlen(at);
+        CHECK(count < most && length < sizeof(one));
+        memcpy(one, at, length);
+        one[length] = 0;
+        format_chosen(one, &chosen[count]);
+        formats[count] = chosen[count].format;
+        at = end ? end + 2 : NULL;
+    }
+    return count;
+}
+
+/* Where a format chosen at a caret cannot be written, the caret's reading says why, and text typed
+ * there goes in without it. */
+static bool caret_refusals_told(void)
+{
+    static const struct
+    {
+        const char *text, *asked;
+        litryn_authored_edit_capability refused;
+        unsigned problem;
+        const char *typed;
+    } rows[] = {
+        /* A listing's text is its bytes. */
+        {"\\verbatim{a‹›b}", "color red", LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE, 0,
+         "\\verbatim{aZb}"},
+        /* The option would take its comment along. */
+        {"\\block(font-size: 14pt -- why⏎){‹›\\blankline}", "font-size emptied",
+         LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA, 0,
+         "\\block(font-size: 14pt -- why\n){Z}"},
+        {"\\link(\"https://x\", font-size: 14pt){a‹›b}", "font-size emptied",
+         LITRYN_AUTHORED_EDIT_UNSUPPORTED_SHARED_FORMAT, 0,
+         "\\link(\"https://x\", font-size: 14pt){aZb}"},
+        {"a‹›b", "style nosuch", 0, 3170, "aZb"},
+        {"a‹›b", "style nosuch; color red", 0, 3170, "a\\color(red){Z}b"},
+        {"a‹›b", "color nosuch", 0, 3035, NULL},
+    };
+
+    for (size_t i = 0; i < COUNT(rows); ++i)
+    {
+        static marked_text text;
+        document d;
+        chosen_format chosen[2];
+        litryn_editor_typing_format formats[2];
+        char read[256], said[64];
+        bool wrote;
+        CHECK(marked_read(rows[i].text, strlen(rows[i].text), &text) && document_open(&d, &text));
+        const size_t count = formats_chosen(rows[i].asked, chosen, formats, COUNT(formats));
+        CHECK(text_reading(&d, formats, count, read, sizeof(read)));
+        snprintf(said, sizeof(said), "{\"caret\":true,\"refused\":%u,\"problem\":%u}",
+                 (unsigned)rows[i].refused, rows[i].problem);
+        bool holds = strstr(read, said) != NULL;
+        if (rows[i].typed)
+        {
+            static marked_text typed;
+            typed = (marked_text){.length = strlen(rows[i].typed)};
+            memcpy(typed.bytes, rows[i].typed, typed.length);
+            CHECK(typed_at(&d, (typed_text){"Z", NULL}, formats, count, &wrote));
+            holds = holds && wrote && holds_text(&d, &typed, false);
+        }
+        if (!holds)
+        {
+            fprintf(stderr, "%s, %s: reads %s\n", rows[i].text, rows[i].asked, read);
+            text_told(&d, "now");
+            return false;
+        }
+        CHECK(document_close(&d));
+    }
+    return true;
+}
+
+/* Text typed where the same run of typing has just deleted takes what it was deleted from: the
+ * caret reads so, with what is chosen there changed of it. */
+static bool kept_formats_read(void)
+{
+    static const struct
+    {
+        const char *text, *asked, *read, *typed;
+    } rows[] = {
+        {"a\\format(font-size: 20pt){b‹›}c", NULL, "\"given\":[[\"font-size\",\"20pt\",null,true]]",
+         "a\\format(font-size: 20pt){Z}c"},
+        {"a\\format(font-size: 20pt){b‹›}c", "color red",
+         "\"given\":[[\"font-size\",\"20pt\",null,true],[\"color\",\"red\",null,true]]",
+         "a\\format(font-size: 20pt, color: red){Z}c"},
+        {"a\\format(font-size: 20pt){b‹›}c", "font-size emptied", "\"given\":[]", "aZc"},
+        {"a\\strong{b‹›}c", "font-size 20pt",
+         "\"given\":[[\"font-size\",\"20pt\",null,true],[\"font-weight\",\"700\",null,true]]",
+         "a\\strong{\\format(font-size: 20pt){Z}}c"},
+        {"a\\strong{b‹›}c", "strong off", "\"given\":[]", "aZc"},
+    };
+
+    for (size_t i = 0; i < COUNT(rows); ++i)
+    {
+        static marked_text text, typed;
+        document d;
+        chosen_format chosen[2];
+        litryn_editor_typing_format formats[2];
+        char read[1024];
+        litryn_editor_command c = {.kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                   .typing = 5,
+                                   .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD};
+        litryn_editor_receipt receipt;
+        bool wrote;
+        CHECK(marked_read(rows[i].text, strlen(rows[i].text), &text) && document_open(&d, &text) &&
+              selected(&d, &c.target) && execute(&d, c, &receipt) && receipt.update.committed);
+        d.from = d.to = sizeof(declared) - 1 + 1;
+        const size_t count =
+            rows[i].asked ? formats_chosen(rows[i].asked, chosen, formats, COUNT(formats)) : 0;
+        CHECK(text_reading(&d, formats, count, read, sizeof(read)) &&
+              typed_at(&d, (typed_text){"Z", NULL}, formats, count, &wrote));
+        typed = (marked_text){.length = strlen(rows[i].typed)};
+        memcpy(typed.bytes, rows[i].typed, typed.length);
+        if (!wrote || !strstr(read, rows[i].read) || !holds_text(&d, &typed, false))
+        {
+            fprintf(stderr, "%s, %s: reads %s\n", rows[i].text,
+                    rows[i].asked ? rows[i].asked : "nothing", read);
+            text_told(&d, "now");
+            return false;
+        }
+        CHECK(document_close(&d));
+    }
+    return true;
+}
+
+/* A caret's reading and a letter typed with formats chosen, each allocation failing in turn:
+ * nothing is changed, and nothing is left behind. */
+static bool typed_allocations(void)
+{
+    static const char source[] =
+        "\\list(font-size: 14pt){\\item{a\\format(big){b‹›c}}\\item{\\verb{d}}}";
+    static const char asked[] = "color red; font-size 20pt; strong on; superscript on";
+    static marked_text text;
+    static char whole[8192], read[8192];
+    chosen_format chosen[4];
+    litryn_editor_typing_format formats[4];
+    CHECK(marked_read(source, sizeof(source) - 1, &text));
+    const size_t count = formats_chosen(asked, chosen, formats, COUNT(formats));
+    size_t failed[2] = {0, 0};
+    for (unsigned typed = 0; typed < 2; ++typed)
+    {
+        document d;
+        litryn_editor_command c = {.kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                   .typing = 5,
+                                   .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                                   .formats = formats,
+                                   .format_count = count,
+                                   .text = "Z",
+                                   .length = typed};
+        CHECK(document_open(&d, &text) && text_reading(&d, formats, count, whole, sizeof(whole)) &&
+              selected(&d, &c.target));
+        c.revision = litryn_editor_session_state(d.session).revision;
+        for (bool done = false; !done; failed[typed] += !done)
+        {
+            litryn_vector json = {0};
+            litryn_editor_receipt receipt = {0};
+            const size_t live = d.memory.live_count;
+            const size_t failing = d.memory.attempts + failed[typed] + 1;
+            d.memory.fail_on_attempt = failing;
+            c.sequence = d.sequence += typed;
+            const litryn_result r =
+                typed ? litryn_editor_session_execute(d.session, &c, &receipt)
+                      : litryn_editor_session_paragraph_fields(d.session, &c, 16384, &json);
+            const bool reached = d.memory.attempts >= failing;
+            d.memory.fail_on_attempt = 0;
+            done = r == LITRYN_OK && receipt.status == LITRYN_OK;
+            CHECK(typed || (litryn_vector_destroy(&json), d.memory.live_count == live));
+            CHECK(done || (reached && holds_text(&d, &text, false) &&
+                           litryn_editor_session_state(d.session).revision == c.revision));
+        }
+        CHECK(typed ||
+              (text_reading(&d, formats, count, read, sizeof(read)) && !strcmp(read, whole)));
+        CHECK(document_close(&d));
+    }
+    CHECK(failed[0] > 20 && failed[1] > 20);
+    printf("PASS formats chosen at a caret, read and typed with: %zu and %zu allocations failing "
+           "in turn, nothing changed\n",
+           failed[0], failed[1]);
+    return true;
+}
+
+/* A caret where no text stands yet reads as one in text does, with and without formats chosen: what
+ * is typed there shows it. */
+static bool empty_carets_read(void)
+{
+    static const char *const texts[] = {
+        "a⏎⏎‹›\\blankline⏎⏎b",
+        "\\heading{‹›}",
+        "\\heading(font-size: 20pt){‹›}",
+        "\\block(font-size: 18pt, color: red){‹›\\blankline}",
+        "\\block(big){a⏎⏎‹›\\blankline}",
+        "\\list(italic: true){\\item{‹›}}",
+        "\\table(header-rows: 1){\\row{\\cell{‹›}|b}}",
+        "\\quote{‹›\\blankline}",
+    };
+    static const char *const asked[] = {"color red", "strong on", "font-size 18pt"};
+    typed_counts counts = {0};
+    for (size_t i = 0; i < COUNT(texts); ++i)
+    {
+        static marked_text text;
+        document d;
+        litryn_editor_command c = {0};
+        litryn_vector json;
+        CHECK(marked_read(texts[i], strlen(texts[i]), &text) &&
+              typed_as_selected(&text, (typed_text){"?", NULL}, asked, COUNT(asked), &counts) &&
+              typed_as_selected(&text, (typed_text){"?!", "?\\color(red){!}"}, asked, 1, &counts));
+        CHECK(document_open(&d, &text) && selected(&d, &c.target));
+        CHECK(litryn_editor_session_paragraph_fields(d.session, &c, 16384, &json) == LITRYN_OK &&
+              litryn_vector_append(&json, "", 1) == LITRYN_OK &&
+              strstr(json.data, "\"caret\":true,\"empty\":true,"));
+        litryn_vector_destroy(&json);
+        CHECK(document_close(&d));
+    }
+    CHECK(!counts.untyped && counts.texts == 2 * COUNT(texts));
+    return true;
+}
+
+static bool session_cases(case_selection *selection)
+{
+    bool passed = true;
+    SESSION_CASE(table_holds());
+    SESSION_CASE(values_read());
+    SESSION_CASE(spaces_read());
+    SESSION_CASE(refusals_told());
+    SESSION_CASE(caret_refusals_told());
+    SESSION_CASE(kept_formats_read());
+    SESSION_CASE(empty_carets_read());
+    SESSION_CASE(typed_allocations());
+    SESSION_CASE(random_case(1));
+    SESSION_CASE(random_case(401));
+    SESSION_CASE(random_case(801));
+    SESSION_CASE(typed_case(1));
+    SESSION_CASE(typed_case(301));
+    return passed;
+}
+
+/* The cases, or with --random or --typed SEED COUNT the texts of that many seeds. */
+int main(int argc, char **argv)
+{
+    test_allocator_state fonts = {0};
+    if (!session_fonts(&fonts))
+    {
+        return 1;
+    }
+    litryn_font_resource *const faces = session_families_open(session_usual_families, 2);
+    CHECK(faces);
+    const bool random = argc == 4 && !strcmp(argv[1], "--random");
+    const bool typed = argc == 4 && !strcmp(argv[1], "--typed");
+    const litryn_u64 seed = random || typed ? strtoull(argv[2], NULL, 10) : 0;
+    const size_t count = random || typed ? strtoul(argv[3], NULL, 10) : 0;
+    const int result = random  ? !random_texts(seed, count)
+                       : typed ? !typed_texts(seed, count)
+                               : run_case_lists(argc, argv, session_cases, NULL, &fonts);
+    session_families_close(faces);
+    return result;
+}
