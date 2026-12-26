@@ -1,0 +1,29 @@
+-- A bold event flyer on one A4 page. Click the headline or the details to type over them; drag
+-- the circles to move them. Colours are named once below: change them to restyle the page.
+\document(size: a4, font-family: "Inter")
+\let(night: (r: 22, g: 24, b: 48), sun: (r: 255, g: 196, b: 61), coral: (r: 255, g: 107, b: 87),
+  paper-white: (r: 250, g: 247, b: 240))
+
+\style(kicker, font-size: 13pt, font-weight: 700, caps: all, tracking: 0.3em, color: sun,
+  space-after: 10pt)
+\style(headline, font-size: 88pt, leading: 82pt, font-weight: 900, tracking: -0.03em,
+  color: paper-white, space-after: 18pt)
+\style(subhead, font-size: 19pt, leading: 26pt, end-indent: 20mm, color: paper-white)
+\style(when, font-size: 30pt, leading: 34pt, font-weight: 800, color: night)
+\style(where, font-size: 13pt, leading: 18pt, font-weight: 500, color: night)
+\style(small-print, font-size: 9.5pt, leading: 14pt, color: (r: 180, g: 182, b: 204))
+
+\page(flyer){
+  \rectangle(area: page, fill: night)
+  \ellipse(x: 112mm, y: -40mm, width: 150mm, height: 150mm, fill: coral)
+  \ellipse(x: 150mm, y: 70mm, width: 70mm, height: 70mm, fill: sun)
+  \frame(main, x: 18mm, y: 100mm, width: 174mm){\block(kicker){Summer concert series}
+
+\block(headline){Jazz on\newline the Quay}
+
+\block(subhead){Six evenings of live music by the water, with food stalls and a bar from six o’clock.}}
+  \rectangle(x: 18mm, y: 232mm, width: 174mm, height: 34mm, fill: sun)
+  \frame(when, x: 26mm, y: 238mm, width: 90mm, text-style: when){Fridays\newline in July}
+  \frame(where, x: 120mm, y: 239mm, width: 68mm, text-style: where){Harbour Steps, Old Quay\newline Doors 18:00 · Music 19:30\newline Free entry}
+  \frame(small-print, x: 18mm, y: 274mm, width: 174mm, text-style: small-print){In case of rain the concerts move into the Boathouse. Programme and artists at quayjazz.example}
+}

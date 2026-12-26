@@ -1,0 +1,116 @@
+/* The formats of selected text (EDITING "Formatting"): the session's part, which finds the text a
+ * selection reaches and reads what it shows, for the one planner of edit_format.h. */
+#ifndef LITRYN_LIVE_SESSION_TEXT_FORMATS_H
+#define LITRYN_LIVE_SESSION_TEXT_FORMATS_H
+
+#include "edit_format.h"
+#include "live_session_internal.h"
+
+/* Whether a format can be asked of a selection: the session is edited natively, and the selection
+ * is of the source's revision, which is published. */
+litryn_result litryn_live_text_ready(const litryn_live_session *, litryn_live_format_selection);
+
+/* The first and the last target whose text lies in the evaluated text [from, until), in `ends`;
+ * false for none. The targets of text are in its order. */
+bool litryn_live_targets_within(const litryn_forward_targets *, size_t from, size_t until,
+                                size_t ends[2]);
+
+/* The one story a selection reaches, NULL for none, its first and last target there, and the
+ * selection's source. */
+typedef struct litryn_live_text_reach
+{
+    const litryn_native_presentation *owner;
+    size_t first, last;
+    litryn_authored_edit_selection selection;
+} litryn_live_text_reach;
+
+litryn_result litryn_live_text_reach_get(litryn_live_session *, litryn_live_format_selection,
+                                         litryn_live_text_reach *out);
+
+/* The text of one story a selection reaches. */
+typedef struct litryn_live_text_place
+{
+    const litryn_native_presentation *owner;
+    litryn_evaluated_snapshot view;
+    litryn_authored_handle content;    /* The Content its text stands in. */
+    size_t start, end;                 /* The selection in the source, */
+    size_t logical_start, logical_end; /* and the evaluated text it reaches. */
+    size_t target;                     /* The first target of that text. */
+    /* An end that stays on the text beside the selected one, another paragraph's or that beside
+     * words no target holds, else LITRYN_FORMAT_NONE; and what each stands on. */
+    size_t kept[2];
+    litryn_authored_edit_post_kind kinds[2];
+} litryn_live_text_place;
+
+/* The mappings of the evaluated text [from, until), from its start or, `back`, from its end. */
+typedef struct litryn_live_text_walk
+{
+    const litryn_evaluated_snapshot *view;
+    size_t from, until;
+    litryn_text_cursor items, mappings;
+    bool back;
+    size_t item;      /* The next item, or with `back` one past it. */
+    size_t next, end; /* What is left of the item read last. */
+    size_t mapping;   /* The mapping read last. */
+} litryn_live_text_walk;
+
+litryn_live_text_walk litryn_live_text_walk_start(const litryn_evaluated_snapshot *, size_t from,
+                                                  size_t until, bool back);
+/* The next mapping, of text written anywhere or made by a command; false past the last. */
+bool litryn_live_text_walk_any(litryn_live_text_walk *, litryn_text_mapping *out);
+/* The next one of text written in the source being edited. */
+bool litryn_live_text_walk_next(litryn_live_text_walk *, litryn_text_mapping *out);
+
+/* Whether context `at`, read last through the cursor, is one of those the whole text stands in: its
+ * document's, its story's. */
+bool litryn_live_text_encloses(const litryn_typography_store *, const litryn_typography_cursor *,
+                               size_t at);
+
+/* A property's record in a context: \\strike writes its line's as a decoration. */
+const litryn_typography_provenance *litryn_live_text_record(const litryn_typography_context *,
+                                                            litryn_typography_property);
+
+/* Whether the end `at` of the selected words, their last with `last`, stands between two
+ * characters as they are displayed, not in an escape, a character or a letter with its marks. */
+litryn_result litryn_live_text_end(const litryn_live_text_place *, size_t at, bool last, bool *out);
+
+/* Why none of the selected text takes a format: a part of a block of code, which takes one as a
+ * whole; text with a problem; nothing selected; or what shows no format. */
+litryn_authored_edit_capability litryn_live_text_refusal(const litryn_format_text *);
+
+/* Sets what `change` reads: whether the selected words show what it asks, and what each command
+ * round them gives (edit_format.h). */
+litryn_result litryn_live_text_shown(litryn_live_session *, const litryn_live_text_place *,
+                                     litryn_format_text *, const litryn_format_change *change);
+
+/* The same for text typed at a caret, which the publication does not have yet: `t` is the text with
+ * the typed words selected, and `held` the source's at the caret (place->start), which the context
+ * `context` holds; command `k` of `t` is command `from[k]` of `held`, or none of its
+ * (LITRYN_FORMAT_NONE). */
+litryn_result litryn_live_text_typed(litryn_live_session *, const litryn_live_text_place *,
+                                     litryn_format_text *held, size_t context,
+                                     litryn_format_text *t, const size_t *from,
+                                     const litryn_format_change *change);
+
+/* The context the text of each command round the caret stands in, in `inside` by the command
+ * (SIZE_MAX for one that is not round it), and in *round the one text outside them stands in. */
+litryn_result litryn_live_text_contexts(litryn_live_session *, const litryn_live_text_place *,
+                                        litryn_format_text *, size_t context, size_t *inside,
+                                        size_t *round);
+
+/* Whether the current source's graph has the style `named` for text: LITRYN_OK, else why not. */
+litryn_result litryn_live_style_named(litryn_live_session *, litryn_source_id, const char *named);
+
+/* The change that puts a mark on, or takes it off. */
+litryn_format_change litryn_live_mark_change(litryn_authored_wrapper_kind kind, bool on);
+
+/* Whether the selected text shows what `change` asks and takes it (*info, whose `set_on` and
+ * `set_off` are then the same) and, to `apply`, the change made in one transaction: *update and
+ * the selection it leaves, *post. A value is checked by its field's own check, `fields`. */
+litryn_result litryn_live_text_format(litryn_live_session *, litryn_live_format_selection selected,
+                                      const litryn_format_change *change, bool apply, bool compact,
+                                      const litryn_live_paragraph_fields *fields,
+                                      litryn_live_format_info *info, litryn_live_update *update,
+                                      litryn_authored_edit_post_selection *post);
+
+#endif

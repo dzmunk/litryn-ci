@@ -1,0 +1,9 @@
+Hyphenation patterns for Kurmanji (Northern Kurdish) – as spoken in Turkey and by the Kurdish diaspora in Europe (kmr), version 1.0.
+Copyright (C) 2009 Jörg Knappen, Medeni Shemdê
+Authors: Jörg Knappen, Medeni Shemdê.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-kmr.tex is the original source, and upstream/hyph-kmr.pat.txt its plain patterns, copied unchanged.
+Litryn's packs/kmr.hyph is generated from hyph-kmr.pat.txt by tools/compile_hyphenation.py.
+
+Licence: LPPL-1.3c; see LICENSE.

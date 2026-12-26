@@ -1,0 +1,14 @@
+/* A story's row: its words, then its button at the row's end, where it stands whatever the words
+ * say, so a press lands while they change. */
+#capacity-problems > li,
+#publishing-story-status > li {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: start;
+    gap: var(--s-4);
+}
+/* A story composed again, being read: its row stands where it was, muted, until the page answers. */
+#capacity-problems > li[aria-busy] > span,
+#publishing-story-status > li[aria-busy] > span {
+    color: var(--c-fg-3);
+}
