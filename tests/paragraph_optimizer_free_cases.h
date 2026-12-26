@@ -930,20 +930,22 @@ static bool few_words_from(uint64_t first, uint64_t count, size_t *beside, size_
         words.text = text;
         free_flow f = {.region_count = 1 + draw(&r, 2)};
         for (size_t i = 0; i < f.region_count; ++i)
-            f.regions[i] = (litryn_paragraph_region){
-                .measure = i && draw(&r, 4) == 0 ? 80 : 100,
-                .extent = (litryn_layout_unit)(6 + draw(&r, 8)) * FREE_UNIT};
+        {
+            f.regions[i].measure = i && draw(&r, 4) == 0 ? 80 : 100;
+            f.regions[i].extent = (litryn_layout_unit)(6 + draw(&r, 8)) * FREE_UNIT;
+        }
         for (size_t left = 1 + draw(&r, 2); left; --left)
         {
             const litryn_layout_unit top = (litryn_layout_unit)draw(&r, 6) * FREE_UNIT;
             const litryn_layout_unit from = 10 * (litryn_layout_unit)draw(&r, 8);
             const litryn_layout_unit high = (litryn_layout_unit)(1 + draw(&r, 6)) * FREE_UNIT;
-            free_add(&f, (litryn_paragraph_wrap){
-                             .region = draw(&r, f.region_count),
-                             .top = top,
-                             .bottom = top + high,
-                             .left = from,
-                             .right = from + 5 * (litryn_layout_unit)(1 + draw(&r, 6))});
+            const size_t region = draw(&r, f.region_count);
+            const litryn_layout_unit wide = 5 * (litryn_layout_unit)(1 + draw(&r, 6));
+            free_add(&f, (litryn_paragraph_wrap){.region = region,
+                                                 .top = top,
+                                                 .bottom = top + high,
+                                                 .left = from,
+                                                 .right = from + wide});
         }
         free_clip(&f);
         const litryn_paragraph_flow flow = {.regions = f.regions,
@@ -954,7 +956,8 @@ static bool few_words_from(uint64_t first, uint64_t count, size_t *beside, size_
                                             .wrap_count = f.wrap_count};
         setup s = {0};
         backend b = {.concat = true, .patch_advance = 10, .mark_advance = 5};
-        spacing p = {.stretch = 5 * (int64_t)draw(&r, 3), .shrink = 5 * (int64_t)draw(&r, 2)};
+        spacing p = {.stretch = 5 * (int64_t)draw(&r, 3)};
+        p.shrink = 5 * (int64_t)draw(&r, 2);
         CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_LTR));
         const litryn_hyphenation_request points = {
             .linebreak = s.breaks.result, .provider = provide_every, .provider_user = &words.every};
@@ -1283,13 +1286,16 @@ static void free_kinds_draw(uint64_t *r, free_flow *f)
     for (size_t i = 0; i < FREE_KINDS; ++i)
     {
         free_kind *k = &f->kinds[i];
-        k->space.before = (litryn_layout_unit)(draw(r, 3) * draw(r, 12)) * FREE_UNIT;
-        k->space.after = (litryn_layout_unit)(draw(r, 3) * draw(r, 12)) * FREE_UNIT;
+        k->space.before = (litryn_layout_unit)draw(r, 3) * FREE_UNIT;
+        k->space.before *= (litryn_layout_unit)draw(r, 12);
+        k->space.after = (litryn_layout_unit)draw(r, 3) * FREE_UNIT;
+        k->space.after *= (litryn_layout_unit)draw(r, 12);
         k->keep.minimum_before = (unsigned char)draw(r, 4);
         k->keep.minimum_after = (unsigned char)draw(r, 4);
         k->keep.with_next = (unsigned)(draw(r, 4) ? 0 : 1 + draw(r, 3));
         k->keep.together = draw(r, 6) == 0;
-        k->indent = (litryn_layout_unit)(draw(r, 2) * draw(r, 30));
+        k->indent = (litryn_layout_unit)draw(r, 2);
+        k->indent *= (litryn_layout_unit)draw(r, 30);
         k->first = (litryn_layout_unit)draw(r, 20) - (k->indent < 10 ? k->indent : 10);
         k->line_oriented = draw(r, 2) != 0;
     }
@@ -1310,10 +1316,9 @@ static void free_dress(uint64_t *r, free_flow *f, bool alike)
         const size_t what = draw(r, 5);
         if (what < 2)
         {
-            k->cap = (litryn_paragraph_flow_cap){.lines = (unsigned char)(2 + draw(r, 3)),
-                                                 .width = 1 + (litryn_layout_unit)draw(r, 40),
-                                                 .pitch = 20 * FREE_UNIT,
-                                                 .end = 1};
+            k->cap = (litryn_paragraph_flow_cap){
+                .lines = (unsigned char)(2 + draw(r, 3)), .pitch = 20 * FREE_UNIT, .end = 1};
+            k->cap.width = 1 + (litryn_layout_unit)draw(r, 40);
             k->first = 0; /* Such a paragraph takes no first indent. */
         }
         k->first_words = what == 1 || what == 2 ? 1 + draw(r, 6) : 0;
@@ -1574,7 +1579,10 @@ static bool free_flow_edits(uint64_t seed, free_counts *counts)
         {
             /* A note's own words now and then, and one told of that is as it was. */
             if (draw(&own, 2))
-                f.more[draw(&own, FREE_NOTES)] = draw(&own, 7);
+            {
+                const size_t note = draw(&own, FREE_NOTES);
+                f.more[note] = draw(&own, 7);
+            }
             char last[FREE_WHOLE];
             memcpy(last, whole, sizeof(last));
             const size_t before = all;
@@ -1620,10 +1628,16 @@ static bool free_flow_edits(uint64_t seed, free_counts *counts)
                 break;
             case 5:
                 if (f.split)
+                {
+                    const size_t extent = 20 + draw(&r, 260);
                     f.regions[draw(&r, f.region_count)].extent =
-                        (litryn_layout_unit)(20 + draw(&r, 260)) * FREE_UNIT;
+                        (litryn_layout_unit)extent * FREE_UNIT;
+                }
                 else
-                    free_region(&r, &f, draw(&r, f.region_count), alike && draw(&r, 4));
+                {
+                    const bool as_first = alike && draw(&r, 4);
+                    free_region(&r, &f, draw(&r, f.region_count), as_first);
+                }
                 free_clip(&f);
                 break;
             default:

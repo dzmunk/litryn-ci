@@ -7197,6 +7197,8 @@ static bool grafted_search(void)
     return true;
 }
 
+/* A random number below `below`. No expression draws twice where the language leaves the order
+ * open, so that a seed makes the same text whichever compiler built the test. */
 static size_t draw(uint64_t *state, size_t below)
 {
     *state ^= *state << 13;
