@@ -1,0 +1,584 @@
+import { $, encoder } from './dom';
+import { writeField } from './ui/kit/form_draft';
+import type { EditorPorts } from './editor_ports';
+import { ZOOM_COMMANDS } from './commands/canvas_view_specs';
+import { keyContext } from './commands/keymap';
+import type { ZoomChoice } from './commands/registry';
+import { fitOnOpen, fitPageScale, fitWidthScale, zoomBounded } from './ui/canvas/page_scale';
+import { caretInSight, createPinch, keepCaret, keepView } from './ui/canvas/pinch';
+import { statusLists } from './status_lists';
+import { diagnosticsText } from './ui/shell/diagnostics';
+import { declaredCommands } from './ui/shell/declared_commands';
+import type { Example, Starter } from './ui/dialogs/example_list';
+import { installIcons } from './ui/kit/icons';
+import { placeOf, showNotice } from './ui/shell/notice';
+import { type MessageKind, fault, say } from './messages/say';
+import { base64Encode } from './edits/base64';
+import { statusSchedule } from './status_schedule';
+import { heldPart, loadPart } from './state/code_parts';
+import { zoomSpreads } from './ui/canvas/spread_zoom';
+import { keepKeyboardInText, pageHolding } from './ui/shell/keyboard_stays';
+
+// The line facts that are lengths in Q31.32 inches.
+const Q31_32 = ['body', 'target', 'logical', 'optical', 'residual', 'origin', 'left', 'right'];
+
+// Owns activePane, zoom, progressShow and progressHide.
+// Foreign access is restricted to these explicit application ports.
+// The UTF-8 bytes of text, or exact bytes, in base64, as Open takes a file's bytes.
+function base64(text: string | Uint8Array) {
+    return base64Encode(typeof text === 'string' ? encoder.encode(text) : text);
+}
+
+/** The shell's legacy owner: the panes, zoom and the status line. */
+export interface Ui {
+    /** The pane that has the keyboard: 'source' or 'document'. */
+    activePane: string;
+    zoom: number;
+    progressShow: number;
+    progressHide: number;
+    /** Shows a message of `kind` (a refusal unless said), replacing the one shown; '' removes
+     * it. */
+    message(text: string, kind?: MessageKind): void;
+    progress(updating: boolean): void;
+    statusText(id: string, value: string): void;
+    status(): void;
+    nextPageCount(): number;
+    focusEditor(pane?: string): void;
+    /** Opens or closes the source pane. The keyboard goes to the pane in use, or to the source
+     * (`'source'`), or stays (`false`). */
+    showSource(open: boolean, focus?: boolean | 'source'): void;
+    applyZoom(target?: HTMLIFrameElement, anchored?: boolean): void;
+    setZoom(value: ZoomChoice): void;
+    /** Scales the pages to the page view where it has another width, with Fit Width. */
+    fitPane(): void;
+    /** Scrolls the canvas to the page before (-1) or after (1) the one it shows. */
+    stepPage(by: -1 | 1): void;
+    showLineFacts(): void;
+    shortcut(event: KeyboardEvent): boolean;
+    switchPane(): void;
+    /** The page shows and takes the keyboard, with Source `beside` it where there is room. */
+    showPage(beside?: boolean): void;
+    /** Whether the source pane is open. */
+    sourceOpen(): boolean;
+}
+
+export function createUi(
+    ports: Pick<
+        EditorPorts,
+        | 'store'
+        | 'events'
+        | 'commands'
+        | 'mirror'
+        | 'mirrorCommit'
+        | 'showView'
+        | 'menus'
+        | 'hosts'
+        | 'refreshPublishing'
+        | 'current'
+        | 'host'
+        | 'installation'
+        | 'draining'
+        | 'preparedFrame'
+        | 'sourceComposition'
+        | 'disconnected'
+        | 'continuation'
+        | 'pending'
+        | 'busy'
+        | 'queryCommandSchema'
+        | 'trustWaiting'
+        | 'changing'
+        | 'wantedRender'
+        | 'renderSchedule'
+        | 'upToDate'
+        | 'frame'
+        | 'view'
+        | 'pendingBytes'
+        | 'querying'
+        | 'installationUrl'
+        | 'installedUrl'
+        | 'queryComposition'
+        | 'sourceBarrier'
+        | 'interruptContinuation'
+        | 'focusPage'
+        | 'focusSource'
+        | 'command'
+        | 'replaceDocument'
+        | 'stageTiming'
+    >,
+): Ui {
+    // No form submits the page (its policy is `form-action 'none'`): each form's own handler acts,
+    // and a form whose part has not loaded yet does nothing.
+    document.addEventListener('submit', (event) => event.preventDefault(), true);
+    let activePane = 'source';
+    let zoom = 1;
+    let fitWidth = false;
+    const opening = fitOnOpen(ports.store);
+    let progressShow = 0;
+    let progressHide = 0;
+    // Disable immediately for admission/accessibility, but paint availability only
+    // after the controls settle. A keystroke must not flash the whole workspace.
+    let availabilityTimer = 0;
+    const availability = new MutationObserver(() => {
+        clearTimeout(availabilityTimer);
+        availabilityTimer = window.setTimeout(() => {
+            if ($('document-pane').getAttribute('aria-busy') === 'true') return;
+            for (const button of document.querySelectorAll('button'))
+                button.toggleAttribute('data-unavailable', button.matches(':disabled'));
+        }, 250);
+    });
+    availability.observe(document.body, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['disabled', 'aria-busy'],
+    });
+    installIcons();
+    /** One message, at the place of its kind (shell/notice.ts). */
+    function message(text: string, kind: MessageKind = 'refusal') {
+        const source = $('source-pane');
+        const page = activePane === 'document';
+        const at = kind === 'refusal' && text ? placeOf(ports.frame, page, source) : null;
+        showNotice($('notice'), text, kind, at, page ? ports.frame : source);
+    }
+    // Presentation only: a brief operation need not flash, and adjacent updates
+    // share one animation. No command eligibility or IME state depends on a timer.
+    function progress(updating: boolean) {
+        const indicator = $('preview-progress');
+        if (updating) {
+            clearTimeout(progressHide);
+            progressHide = 0;
+            if (indicator.hidden && !progressShow)
+                progressShow = window.setTimeout(() => {
+                    progressShow = 0;
+                    indicator.hidden = false;
+                }, 100);
+        } else {
+            clearTimeout(progressShow);
+            progressShow = 0;
+            if (!indicator.hidden && !progressHide)
+                progressHide = window.setTimeout(() => {
+                    progressHide = 0;
+                    indicator.hidden = true;
+                }, 250);
+        }
+    }
+    function statusText(id: string, value: string) {
+        const element = $(id);
+        if (element.textContent !== value) element.textContent = value;
+    }
+    const status = statusSchedule(statusNow, ports, () => ports.mirrorCommit());
+    const declared = declaredCommands(ports, () => status());
+    const statusList = statusLists($('problem-list'), $<HTMLSelectElement>('diagnostic-line'), {
+        get view() {
+            return ports.view;
+        },
+        busy: () => !ports.current || !!ports.pending.length || ports.sourceComposition,
+        showSource: () => showSource(true, 'source'),
+        declared,
+        redraw: () => status(),
+        ontoPage: (from) => void ports.commands.run('object.onto-page', from),
+    });
+    function statusNow() {
+        ports.mirror();
+        syncMenuFrame();
+        // Where a paginate's pages stop is visible; text is never dropped or shrunk.
+        const flow = ports.current?.flow.outcome;
+        const unplaced = ports.current?.flow.unplaced ?? 0;
+        statusText(
+            'composition-view',
+            flow === 'unplaceable'
+                ? say('editor.flow-unplaceable')
+                : flow === 'limit'
+                  ? say('editor.flow-limit')
+                  : unplaced
+                    ? unplaced === 1
+                        ? say('editor.unplaced-story')
+                        : say('editor.unplaced-stories', { count: unplaced })
+                    : '',
+        );
+        if (!ports.current) return;
+        if (ports.continuation.kept && $('notice').hidden) message(say('input.text-kept'));
+        writeField(ports.hosts.name, 'document', ports.current.name);
+        const title = `${ports.current.name} — Litryn Editor`;
+        if (document.title !== title) document.title = title;
+        // The encoding, save and connection states are the status bar's, from the store: dirty
+        // state describes recoverable work, not each transport acknowledgement.
+        const updating =
+            !ports.disconnected &&
+            (ports.busy ||
+                !!ports.pending.length ||
+                ports.changing > 0 ||
+                ports.sourceComposition ||
+                ports.wantedRender ||
+                ports.renderSchedule.pending ||
+                !!ports.installation);
+        statusText(
+            'preview-state',
+            !ports.current.authorized
+                ? ports.trustWaiting
+                    ? say('editor.trust-chosen')
+                    : say('editor.needs-trust')
+                : ports.current.preview === 'outdated' && !updating
+                  ? say('editor.pages-outdated')
+                  : say('editor.pages-current'),
+        );
+        progress(updating);
+        // Out of date (a problem that stands in leaves its publication current; the status bar
+        // counts it) or untrusted: Retry, or Trust (§9).
+        const failed = !ports.upToDate() && !updating;
+        $('stale-banner').hidden = !failed && ports.current.authorized;
+        $('stale-text').textContent = failed
+            ? say('editor.preview-outdated')
+            : say('editor.lua-not-run');
+        document.querySelector<HTMLButtonElement>('[data-run="session.render"]')!.hidden = !failed;
+        $('document-pane').setAttribute('aria-busy', String(updating));
+        const observed = ports.frame.contentWindow?.litrynPreview?.selectionState(),
+            pages = observed?.pages || 0,
+            focusPage = observed?.focusPage ?? null;
+        if (!updating || focusPage !== null)
+            statusText(
+                'page-state',
+                pages
+                    ? focusPage === null
+                        ? `${pages} page${pages === 1 ? '' : 's'}`
+                        : `Page ${focusPage + 1} of ${pages}`
+                    : '',
+            );
+        $('empty-state').hidden = !!pages || ports.current.preview !== 'current';
+        const trust = document.querySelector<HTMLButtonElement>('[data-run="session.trust"]')!;
+        trust.hidden = ports.current.authorized;
+        // A press waiting for the update is taken (one is enough); in source composition or
+        // disconnected Trust cannot act, and says so.
+        trust.disabled = !!ports.trustWaiting || ports.sourceComposition || ports.disconnected;
+        // A press being honoured is the kit's loading state: busy, and inert until it lands.
+        trust.setAttribute('aria-busy', String(!!ports.trustWaiting));
+        const trustLabel = ports.trustWaiting
+            ? 'Trusting after this update…'
+            : ports.disconnected
+              ? 'Trust after reconnecting'
+              : ports.sourceComposition
+                ? 'Trust after composing'
+                : 'Trust and run this document';
+        if (trust.textContent !== trustLabel) trust.textContent = trustLabel;
+        // Undo and Redo's enabled state is the menus', from the store (edit.undo's spec).
+        statusList.show(ports.current, !ports.pending.length && !ports.sourceComposition);
+        showLineFacts();
+        $('diagnostics').textContent = diagnosticsText(ports);
+        ports.refreshPublishing();
+        $('build-info').textContent =
+            `${ports.current.build}${ports.current.buildDirty ? ' (dirty build)' : ''} · worker ${ports.current.workerBuild.slice(0, 12)} · app ${ports.current.protocols.app} · packet ${ports.current.protocols.inspection} / ABI ${ports.current.protocols.abi}\nPolicies: ${JSON.stringify(ports.host?.policies)}\nStartup font resources: ${ports.current.fonts.map((font) => font.name + ' ' + font.sha256).join('; ')}`;
+    }
+    function nextPageCount() {
+        return ports.frame.contentWindow?.litrynPreview?.selectionState().pages || 0;
+    }
+    function focusEditor(pane = activePane) {
+        if (pane === 'source') return ports.focusSource();
+        const p = ports.frame.contentWindow?.litrynPreview;
+        activePane = 'document';
+        // Never leave a hidden source widget receiving keys after Document mode.
+        // Focusing the frame creates no caret or editing permission.
+        ports.focusPage();
+        if (ports.upToDate()) p?.focusInput(p.publication);
+    }
+    keepKeyboardInText(document, () => focusEditor());
+    // In a narrow window an open source pane fills the centre: the page shows when it closes.
+    const narrow = () => matchMedia('(max-width:900px)').matches;
+    let sourceOpen = $('workspace').dataset.sourcePane === 'open';
+    function showSource(open: boolean, focus: boolean | 'source' = true) {
+        if (ports.sourceComposition) {
+            message(say('editor.composing'));
+            return;
+        }
+        $('workspace').dataset.sourcePane = open ? 'open' : 'closed';
+        sourceOpen = open;
+        ports.showView({ sourcePane: open });
+        applyZoom(ports.frame, true);
+        if (focus === 'source') activePane = 'source';
+        if (focus)
+            focusEditor(open && (narrow() || activePane === 'source') ? 'source' : 'document');
+    }
+    function applyZoom(target = ports.frame, anchored = false) {
+        const doc = target.contentDocument;
+        if (!doc) return;
+        const shown = anchored && activePane === 'document' ? caretInSight(target) : null;
+        zoom = (fitWidth ? fitWidthScale(ports.frame, target) : opening.fitted(target)) ?? zoom;
+        // Scale the SVG viewport itself: Firefox's getScreenCTM does not include an
+        // ancestor CSS zoom. Attribute dimensions and native viewBox stay unchanged. Each newly
+        // published page starts unscaled.
+        doc.querySelectorAll<SVGSVGElement>('#document svg.page').forEach((page) => {
+            page.style.width = `${Number(page.getAttribute('width')) * zoom}px`;
+            page.style.height = `${Number(page.getAttribute('height')) * zoom}px`;
+        });
+        zoomSpreads(doc, zoom);
+        // Canvas glyph layers draw again at the shown scale.
+        target.contentWindow?.litrynGlyphRescale?.(zoom);
+        ports.showView({ zoom, fitWidth });
+        // A caret scrolled out of sight stays there: the view is where the person put it.
+        if (shown) keepCaret(target, shown.caret, shown.before);
+        const preview = target.contentWindow?.litrynPreview;
+        preview?.positionInput(preview.publication);
+    }
+    function showLineFacts() {
+        const row = ports.current?.usage.lineDetails.find(
+            (line) => line.line === Number($<HTMLSelectElement>('diagnostic-line').value),
+        );
+        $('diagnostic-line-facts').textContent =
+            ports.current?.preview === 'current' && row
+                ? Object.entries(row)
+                      .map(([key, value]) =>
+                          Q31_32.includes(key)
+                              ? `${key}: ${(Number(value) / 4294967296).toFixed(8)} in (${value} Q31.32)`
+                              : `${key}: ${value}`,
+                      )
+                      .join('\n') +
+                  '\nflags: 1 soft justified, 2 optical policy, 4 both edges fitted, 8 overfull. Origin is content-local; page margins apply once.'
+                : '';
+    }
+    $('diagnostic-line').addEventListener('change', showLineFacts);
+    // Write is the document view with its text tool; Design only restores chrome; Review
+    // shows the problems.
+    let workspace = ports.store.get().workspace.workspace;
+    ports.store.watch(
+        (s) => s.workspace.workspace,
+        (next) => {
+            $('problems').hidden = next !== 'review';
+            if (next === workspace) return;
+            workspace = next;
+            if (next === 'write') {
+                showSource(false, false);
+                $<HTMLButtonElement>('publishing-text-tool').click();
+            }
+            fitPane();
+        },
+    );
+    // A starter is copied through the ordinary Open lifecycle: new document, empty
+    // history, exact bytes. No starter identity reaches the session.
+    async function openStarter(starter: Starter) {
+        const previous = ports.current?.document;
+        await ports.replaceDocument('open', {
+            bytes: base64(starter.source),
+            name: starter.filename,
+            ...(starter.assets ? { assets: starter.assets } : {}),
+        });
+        if (ports.current?.document !== previous) {
+            $<HTMLDialogElement>('new-publication').close();
+            showSource(false);
+        }
+    }
+    async function openExample(example: Example) {
+        const previous = ports.current?.document;
+        await ports.replaceDocument('open', {
+            bytes: base64(example.source),
+            name: example.filename,
+            ...(example.assets ? { assets: example.assets } : {}),
+            ...(example.libraries
+                ? {
+                      libraries: example.libraries.map(({ path, source }) => ({
+                          path,
+                          bytes: base64(source),
+                      })),
+                  }
+                : {}),
+        });
+        if (ports.current?.document !== previous) {
+            $<HTMLDialogElement>('examples').close();
+            await ports.command('trust');
+            message(say('editor.try-this', { hint: example.tryThis }), 'confirmation');
+        }
+    }
+    // The example and starter lists load with their catalogues when their dialog first opens.
+    const loadLists = heldPart(() =>
+        loadPart(() => import('./ui/dialogs/example_list')).then((module) => {
+            $('example-list').append(
+                module.createExampleList({ open: (example) => void openExample(example) }).root,
+            );
+            $('starter-list').append(
+                module.createStarterList({ open: (starter) => void openStarter(starter) }).root,
+            );
+        }),
+    );
+    // The shell's consumers of the session's requests and renderers of its facts.
+    ports.events.on('focus-source', () => {
+        // An open menu or dialog, or a field the person moved to meanwhile, keeps focus.
+        if (ports.menus.isOpen || document.querySelector('dialog[open]')) return;
+        if (document.activeElement?.matches('input, textarea, select')) return;
+        activePane = 'source';
+        ports.focusSource();
+    });
+    ports.events.on('open-dialog', (name) => {
+        if (name !== 'about' && name !== 'examples' && name !== 'new-publication') return;
+        const dialog = $<HTMLDialogElement>(name);
+        if (name === 'about') dialog.showModal();
+        else
+            void loadLists().then(
+                () => dialog.showModal(),
+                (error) => {
+                    fault(error);
+                    message(say('editor.examples-unloaded'));
+                },
+            );
+    });
+    ports.events.on('close-dialog', (name) => {
+        if (name === 'about' || name === 'examples' || name === 'new-publication')
+            $<HTMLDialogElement>(name).close();
+    });
+    ports.events.on('focus-page', () => focusEditor());
+    // A pinch zooms the page, never the interface (`ui/canvas/pinch.ts`).
+    const pinch = createPinch({
+        frame: () => ports.frame,
+        zoom: () => zoom,
+        zoomTo: (scale) => (leaveView(), zoomTo(scale)),
+    });
+    pinch.install(document, false);
+    let menuFrame: Document | null = null;
+    let menuFrameLifetime: AbortController | null = null;
+    const syncMenuFrame = () => {
+        const next = ports.frame?.contentDocument ?? null;
+        if (next === menuFrame) return;
+        menuFrameLifetime?.abort();
+        menuFrame = next;
+        menuFrameLifetime = next ? new AbortController() : null;
+        next?.addEventListener('pointerdown', () => ports.menus.close(), {
+            capture: true,
+            signal: menuFrameLifetime!.signal,
+        });
+        if (next) pinch.install(next, true, menuFrameLifetime!.signal);
+        // A key pressed on the page with no caret reaches the page's document; the page's text
+        // input passes its own keys to the editor itself.
+        next?.addEventListener(
+            'keydown',
+            (event) => {
+                if (!(event.target as Element).matches?.('textarea, [role="textbox"]'))
+                    shortcut(event);
+            },
+            { signal: menuFrameLifetime!.signal },
+        );
+    };
+    // A zoom from the status bar, the View menu or its keys: a scale, the width of the pane, or the
+    // whole widest page once (it stays that scale as the pane resizes).
+    function setZoom(value: ZoomChoice) {
+        leaveView();
+        if (value === 'page') zoomTo(value);
+        else keepPlace(() => zoomTo(value));
+    }
+    // A caret in sight keeps its place through `scale`, which draws the pages at another scale or
+    // at a new pane's (applyZoom); with none, a page's top edge in sight does (keepView).
+    function keepPlace(scale: () => void) {
+        if (activePane === 'document' && caretInSight(ports.frame)) scale();
+        else keepView(ports.frame, scale);
+    }
+    function fitPane() {
+        if (fitWidth && fitWidthScale(ports.frame) !== zoom)
+            keepPlace(() => applyZoom(ports.frame, true));
+    }
+    // A zoom is the page's, so in a narrow window, where the open source pane hides the page, it
+    // shows the page first.
+    function leaveView() {
+        ports.frame.contentWindow?.litrynView?.leave();
+        if (sourceOpen && narrow()) showPage();
+    }
+    function zoomTo(value: ZoomChoice) {
+        fitWidth = value === 'fit';
+        opening.chosen();
+        if (typeof value === 'number') zoom = zoomBounded(value);
+        if (value === 'page') zoom = zoomBounded(fitPageScale(ports.frame) ?? zoom);
+        applyZoom(ports.frame, true);
+    }
+    // The page shown is the first whose foot is in the window: Previous goes to its top when it
+    // is scrolled into, else to the page before; Next to the page after.
+    function stepPage(by: -1 | 1) {
+        const pages = [...(ports.frame.contentDocument?.querySelectorAll('svg.page') ?? [])];
+        const boxes = pages.map((page) => page.getBoundingClientRect());
+        const shown = Math.max(
+            0,
+            boxes.findIndex((box) => box.bottom > 1),
+        );
+        const into = by < 0 && (boxes[shown]?.top ?? 0) < -1;
+        pages[Math.max(0, Math.min(pages.length - 1, into ? shown : shown + by))]?.scrollIntoView({
+            block: 'start',
+        });
+    }
+    // The page takes the keyboard; in a narrow window the open pane closes to show it. With
+    // `beside` (Show on Page) Source opens beside the page where the window has room for both.
+    function showPage(beside = false) {
+        if (narrow()) showSource(false, false);
+        else if (beside && !sourceOpen) showSource(true, false);
+        activePane = 'document';
+        const p = ports.frame.contentWindow?.litrynPreview;
+        if (!p?.focusInput(p.publication)) ports.frame.focus();
+    }
+    // F6: the source pane and the page take turns holding the keyboard. A closed pane opens; in a
+    // narrow window, where the open pane hides the page, the page closes it.
+    function switchPane() {
+        if (ports.sourceComposition) return message(say('editor.composing'));
+        if (activePane === 'source' && sourceOpen) showPage();
+        else {
+            if (!sourceOpen) showSource(true, false);
+            ports.view.focus();
+            activePane = 'source';
+        }
+    }
+    const pageHeld = pageHolding(
+        document,
+        () => ports.frame,
+        () =>
+            ports.store.get().selection.subject.kind === 'text' ||
+            !!ports.frame.contentWindow?.litrynPreview?.selectionState().nativeSelection,
+    );
+    function shortcut(event: KeyboardEvent): boolean {
+        if (event.isComposing || ports.sourceComposition) return false;
+        const subject = ports.store.get().selection.subject;
+        const where = keyContext(event, ports.view?.contentDOM, subject, pageHeld(event));
+        if (where === 'object' && !event.isTrusted) return false;
+        const id = ports.commands.match(event, where);
+        if (!id || (event.target === ports.hosts.name && !ZOOM_COMMANDS.has(id))) return false;
+        event.preventDefault();
+        void ports.commands.run(id);
+        return true;
+    }
+    document.addEventListener('keydown', shortcut);
+    window.addEventListener('resize', () => {
+        if (narrow() && sourceOpen && activePane === 'document') focusEditor('source');
+    });
+    return {
+        get activePane() {
+            return activePane;
+        },
+        set activePane(value) {
+            activePane = value;
+        },
+        get zoom() {
+            return zoom;
+        },
+        set zoom(value) {
+            zoom = value;
+        },
+        get progressShow() {
+            return progressShow;
+        },
+        set progressShow(value) {
+            progressShow = value;
+        },
+        get progressHide() {
+            return progressHide;
+        },
+        set progressHide(value) {
+            progressHide = value;
+        },
+        message,
+        progress,
+        statusText,
+        status,
+        nextPageCount,
+        focusEditor,
+        showSource,
+        applyZoom,
+        setZoom,
+        fitPane,
+        stepPage,
+        showLineFacts,
+        shortcut,
+        switchPane,
+        showPage,
+        sourceOpen: () => sourceOpen,
+    };
+}

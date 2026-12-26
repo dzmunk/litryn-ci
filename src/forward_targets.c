@@ -1,0 +1,1894 @@
+#include "authored_profile.h"
+#include "forward_spine.h"
+#include "forward_target_internal.h"
+#include "hash_slot.h"
+#include <string.h>
+
+#define TRY(expression) \
+    do \
+    { \
+        const litryn_result tried = (expression); \
+        if (tried != LITRYN_OK) \
+        { \
+            return tried; \
+        } \
+    } while (0)
+
+/* A held chunk with its targets in view of litryn_forward_target_at's quick read. */
+static litryn_forward_held held_view(litryn_forward_held h)
+{
+    h.targets = h.chunk ? h.chunk->targets : NULL;
+    h.count = h.chunk ? h.chunk->target_count : 0;
+    return h;
+}
+
+static litryn_result chunk_allocate(litryn_allocator a, size_t targets, size_t mappings,
+                                    litryn_forward_chunk **out)
+{
+    *out = NULL;
+    size_t bytes = sizeof(litryn_forward_chunk);
+    const size_t at_targets = (bytes + _Alignof(litryn_forward_target) - 1) /
+                              _Alignof(litryn_forward_target) * _Alignof(litryn_forward_target);
+    if (targets > (SIZE_MAX - at_targets) / sizeof(litryn_forward_target))
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    bytes = at_targets + targets * sizeof(litryn_forward_target);
+    const size_t at_mappings =
+        (bytes + _Alignof(litryn_i64) - 1) / _Alignof(litryn_i64) * _Alignof(litryn_i64);
+    if (mappings > (SIZE_MAX - at_mappings) / sizeof(litryn_i64))
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    bytes = at_mappings + mappings * sizeof(litryn_i64);
+    unsigned char *memory = NULL;
+    TRY(litryn_allocate(a, bytes, _Alignof(max_align_t), (void **)&memory));
+    litryn_forward_chunk *c = (litryn_forward_chunk *)(void *)memory;
+    *c = (litryn_forward_chunk){.allocator = a,
+                                .references = 1,
+                                .target_count = targets,
+                                .mapping_count = mappings,
+                                .bytes = bytes,
+                                .targets = (litryn_forward_target *)(void *)(memory + at_targets),
+                                .mappings = (litryn_i64 *)(void *)(memory + at_mappings)};
+    *out = c;
+    return LITRYN_OK;
+}
+
+void litryn_forward_targets_destroy(litryn_forward_targets *t)
+{
+    if (t)
+    {
+        litryn_forward_spine_drop(t->spine);
+        litryn_vector_destroy(&t->extras);
+        litryn_vector_destroy(&t->authorities);
+        *t = (litryn_forward_targets){0};
+    }
+}
+
+/* A target a paragraph makes (litryn_forward_paragraph_target). */
+static bool paragraph_kind(const litryn_forward_target *x)
+{
+    return x->kind == LITRYN_FORWARD_TARGET_BLANKLINE ||
+           x->kind == LITRYN_FORWARD_TARGET_EMPTY_STORY;
+}
+
+size_t litryn_forward_paragraph_first(const litryn_forward_targets *t, size_t paragraph)
+{
+    /* The paragraphs' targets lead the extras, in paragraph order. */
+    const litryn_forward_target *x = t->extras.data;
+    size_t low = 0;
+    size_t high = t->extras.length;
+    while (low < high)
+    {
+        const size_t middle = low + (high - low) / 2;
+        if (paragraph_kind(&x[middle]) && x[middle].paragraph < paragraph)
+        {
+            low = middle + 1;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    return t->held_targets + low;
+}
+
+size_t litryn_forward_paragraph_target(const litryn_forward_targets *t, size_t paragraph)
+{
+    const litryn_forward_target *x = t->extras.data;
+    const size_t low = litryn_forward_paragraph_first(t, paragraph) - t->held_targets;
+    return low < t->extras.length && paragraph_kind(&x[low]) && x[low].paragraph == paragraph
+               ? t->held_targets + low
+               : SIZE_MAX;
+}
+
+static bool is_object(const litryn_forward_target *target, litryn_authored_handle construct)
+{
+    return target->kind == LITRYN_FORWARD_TARGET_OBJECT &&
+           litryn_authored_handle_equal(target->owner, construct);
+}
+
+static bool realized_near(const void *context, litryn_authored_handle construct)
+{
+    const litryn_forward_nearby *near = context;
+    const litryn_forward_targets *t = near->targets;
+    const size_t count = litryn_forward_target_count(t);
+    size_t below = 0;
+    size_t above = 0;
+    for (size_t d = 0; near->at < count && (d <= near->at || d < count - near->at); ++d)
+    {
+        if (d <= near->at)
+        {
+            const litryn_forward_target x = litryn_forward_target_at(t, &below, near->at - d);
+            if (is_object(&x, construct))
+            {
+                return true;
+            }
+        }
+        if (d && d < count - near->at)
+        {
+            const litryn_forward_target x = litryn_forward_target_at(t, &above, near->at + d);
+            if (is_object(&x, construct))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool problem_call(const void *context, litryn_authored_handle construct)
+{
+    const litryn_evaluated_snapshot *view = ((const litryn_forward_nearby *)context)->view;
+    litryn_content_cursor at = {0};
+    for (size_t i = 0; i < view->call_count; ++i)
+    {
+        const litryn_content_call call = litryn_content_call_at(view->records.chunks, &at, i);
+        if (call.problem && litryn_authored_handle_equal(call.invocation, construct))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+litryn_authored_realized litryn_forward_realized(const litryn_forward_nearby *near)
+{
+    return (litryn_authored_realized){
+        .object = realized_near, .context = near, .problem = near->view ? problem_call : NULL};
+}
+
+/* An object target's own construct. */
+bool litryn_forward_realized_object(const void *object, litryn_authored_handle construct)
+{
+    return is_object(object, construct);
+}
+
+void litryn_visual_answers_destroy(litryn_visual_answers *a)
+{
+    if (a && a->slots)
+    {
+        litryn_deallocate(a->allocator, a->tokens, a->slots * sizeof(*a->tokens),
+                          _Alignof(litryn_u64));
+        litryn_deallocate(a->allocator, a->capable, a->slots, 1);
+    }
+    if (a)
+    {
+        litryn_forward_spine_drop(a->spine);
+        *a = (litryn_visual_answers){0};
+    }
+}
+
+static size_t answer_slot(const litryn_visual_answers *a, litryn_u64 token)
+{
+    size_t k = litryn_hash_slot(token, a->slots - 1);
+    while (a->tokens[k] && a->tokens[k] != token)
+    {
+        k = (k + 1) & (a->slots - 1);
+    }
+    return k;
+}
+
+/* The answer kept for a token: 1 capable, 0 not, -1 none. */
+static int answer_of(const litryn_visual_answers *a, litryn_u64 token)
+{
+    if (!a || !a->slots)
+    {
+        return -1;
+    }
+    const size_t k = answer_slot(a, token);
+    return a->tokens[k] ? (int)a->capable[k] : -1;
+}
+
+/* An empty table with room for n tokens. */
+static litryn_result answers_sized(litryn_allocator allocator, litryn_u64 lineage,
+                                   const void *domain, size_t n, litryn_visual_answers *out)
+{
+    litryn_visual_answers a = {.allocator = allocator, .lineage = lineage, .domain = domain};
+    size_t slots = 4;
+    while (slots < 2 * n)
+    {
+        if (slots > SIZE_MAX / 4 || slots > SIZE_MAX / sizeof(*a.tokens) / 2)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        slots *= 2;
+    }
+    litryn_result s = litryn_allocate(allocator, slots * sizeof(*a.tokens), _Alignof(litryn_u64),
+                                      (void **)&a.tokens);
+    if (s != LITRYN_OK)
+    {
+        return s;
+    }
+    s = litryn_allocate(allocator, slots, 1, (void **)&a.capable);
+    if (s != LITRYN_OK)
+    {
+        litryn_deallocate(allocator, a.tokens, slots * sizeof(*a.tokens), _Alignof(litryn_u64));
+        return s;
+    }
+    a.slots = slots;
+    for (size_t i = 0; i < slots; ++i)
+    {
+        a.tokens[i] = 0;
+        a.capable[i] = 0;
+    }
+    *out = a;
+    return LITRYN_OK;
+}
+
+/* Adds a capable answer for each token of `count` targets to a table with room. */
+static void answers_add(litryn_visual_answers *a, const litryn_forward_target *targets,
+                        size_t count)
+{
+    for (size_t k = 0; k < count; ++k)
+    {
+        if (targets[k].token)
+        {
+            const size_t slot = answer_slot(a, targets[k].token);
+            a->count += !a->tokens[slot];
+            a->tokens[slot] = targets[k].token;
+            a->capable[slot] = 1;
+        }
+    }
+}
+
+/* Held answers (litryn_visual_answers.spine) as the table they stand for. */
+static litryn_result answers_table(litryn_allocator allocator, const litryn_visual_answers *held,
+                                   litryn_visual_answers *out)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < held->spine->count; ++i)
+    {
+        count += held->spine->held[i].chunk ? held->spine->held[i].chunk->target_count : 0;
+    }
+    TRY(answers_sized(allocator, held->lineage, held->domain, count, out));
+    for (size_t i = 0; i < held->spine->count; ++i)
+    {
+        const litryn_forward_chunk *c = held->spine->held[i].chunk;
+        answers_add(out, c ? c->targets : NULL, c ? c->target_count : 0);
+    }
+    out->exact = true;
+    return LITRYN_OK;
+}
+
+/* The answers given, as a table of their own (each pair a token and its answer). */
+static litryn_result answers_build(litryn_allocator allocator, litryn_u64 lineage,
+                                   const void *domain, const litryn_vector *given,
+                                   litryn_visual_answers *out)
+{
+    const litryn_u64 *pairs = given->data;
+    const size_t n = given->length / 2;
+    litryn_visual_answers a;
+    TRY(answers_sized(allocator, lineage, domain, n, &a));
+    for (size_t i = 0; i < n; ++i)
+    {
+        const size_t k = answer_slot(&a, pairs[2 * i]);
+        a.count += !a.tokens[k];
+        a.tokens[k] = pairs[2 * i];
+        a.capable[k] = (unsigned char)pairs[2 * i + 1];
+    }
+    *out = a;
+    return LITRYN_OK;
+}
+
+static litryn_result reserve(litryn_vector *v, size_t n)
+{
+    if (!n)
+    {
+        return LITRYN_OK;
+    }
+    litryn_result s = litryn_allocate(v->allocator, n * v->element_size, v->alignment, &v->data);
+    if (s == LITRYN_OK)
+    {
+        v->capacity = n;
+    }
+    return s;
+}
+
+/* Completed-flow coverage, then sibling boundary propagation. One record per
+ * occurrence; O(occurrences + mappings + Paragraphs), never one scan per lens.
+ * Zero-length suppressed mappings are real final-position evidence. */
+typedef struct placement
+{
+    size_t first, end, previous, next, scan_previous, scan_next, position;
+} placement;
+
+static void include(placement *p, size_t first, size_t end)
+{
+    if (p->first == SIZE_MAX || first < p->first)
+    {
+        p->first = first;
+    }
+    if (end > p->end)
+    {
+        p->end = end;
+    }
+}
+
+static litryn_result logical_positions(const litryn_evaluated_snapshot *v, placement *p,
+                                       size_t *visits, size_t cap)
+{
+    litryn_result s = litryn_forward_charge(visits, v->mapping_count, cap);
+    if (s == LITRYN_OK)
+    {
+        s = litryn_forward_charge(visits, v->paragraph_count, cap);
+    }
+    for (size_t pass = 0; s == LITRYN_OK && pass < 5; ++pass)
+    {
+        s = litryn_forward_charge(visits, v->occurrence_count, cap);
+    }
+    if (s != LITRYN_OK)
+    {
+        return s;
+    }
+    for (size_t i = 0; i < v->occurrence_count; ++i)
+    {
+        p[i] = (placement){SIZE_MAX, 0, SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX};
+    }
+    litryn_text_cursor at = {0};
+    for (size_t i = 0; i < v->mapping_count; ++i)
+    {
+        const litryn_text_mapping mapping = litryn_text_mapping_at(&v->records, &at, i);
+        const litryn_text_mapping *m = &mapping;
+        if (m->owner.occurrence >= v->occurrence_count ||
+            m->logical_start > SIZE_MAX - m->logical_length)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        include(&p[m->owner.occurrence], m->logical_start, m->logical_start + m->logical_length);
+    }
+    litryn_text_cursor placed = {0};
+    for (size_t i = 0; i < v->paragraph_count; ++i)
+    {
+        const litryn_text_paragraph paragraph_at =
+            litryn_text_paragraph_at(&v->records, &placed, i);
+        const litryn_text_paragraph *paragraph = &paragraph_at;
+        if (paragraph->record->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
+            paragraph->record->transient)
+        {
+            if (paragraph->identity.occurrence >= v->occurrence_count)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            const size_t caret = paragraph->logical_start + paragraph->logical_length;
+            include(&p[paragraph->identity.occurrence], caret, caret);
+        }
+    }
+    const litryn_text_sequence *chunks = v->records.chunks;
+    litryn_text_cursor made = {0};
+    for (size_t i = v->occurrence_count; i-- > 0;)
+    {
+        size_t parent = litryn_content_occurrence_parent(chunks, &made, i);
+        if (parent != SIZE_MAX)
+        {
+            if (parent >= i)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            if (p[i].first != SIZE_MAX)
+            {
+                include(&p[parent], p[i].first, p[i].end);
+            }
+        }
+    }
+    for (size_t i = 0; i < v->occurrence_count; ++i)
+    {
+        size_t parent = litryn_content_occurrence_parent(chunks, &made, i);
+        if (parent != SIZE_MAX)
+        {
+            p[i].previous = p[parent].scan_previous;
+            if (p[i].first != SIZE_MAX)
+            {
+                p[parent].scan_previous = p[i].end;
+            }
+        }
+    }
+    for (size_t i = v->occurrence_count; i-- > 0;)
+    {
+        size_t parent = litryn_content_occurrence_parent(chunks, &made, i);
+        if (parent != SIZE_MAX)
+        {
+            p[i].next = p[parent].scan_next;
+            if (p[i].first != SIZE_MAX)
+            {
+                p[parent].scan_next = p[i].first;
+            }
+        }
+    }
+    litryn_content_cursor here = {0};
+    litryn_content_cursor round = {0};
+    for (size_t i = 0; i < v->occurrence_count; ++i)
+    {
+        size_t parent = litryn_content_occurrence_parent(chunks, &made, i);
+        if (parent == SIZE_MAX || litryn_evaluated_placement_at(v, &here, i).component !=
+                                      litryn_evaluated_placement_at(v, &round, parent).component)
+        {
+            continue;
+        }
+        if (p[i].first != SIZE_MAX)
+        {
+            /* A suppressed mapping is explicit zero-output position evidence,
+             * not a nonempty interval and not absence of evidence. */
+            if (p[i].first == p[i].end)
+            {
+                p[i].position = p[i].first;
+            }
+            continue;
+        }
+        if (p[i].previous != SIZE_MAX && p[i].next != SIZE_MAX)
+        {
+            if (p[i].previous == p[i].next)
+            {
+                p[i].position = p[i].previous;
+            }
+        }
+        else if (p[i].previous != SIZE_MAX || p[i].next != SIZE_MAX)
+        {
+            p[i].position = p[i].previous != SIZE_MAX ? p[i].previous : p[i].next;
+        }
+        else
+        {
+            p[i].position = p[parent].position;
+        }
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_forward_association(const litryn_evaluated_snapshot *v,
+                                         const litryn_source *source,
+                                         const litryn_authored_result *authored)
+{
+    if (!source || !authored)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if ((v->story_source && v->story_source != source) ||
+        (v->story_authored && v->story_authored != authored) ||
+        litryn_source_revision(source) != v->identity.revision ||
+        litryn_source_length(source) != v->identity.source_length)
+    {
+        return LITRYN_ERROR_REVISION_MISMATCH;
+    }
+    litryn_authored_source_entry entry;
+    litryn_result s = litryn_authored_result_source(authored, 0, &entry);
+    if (s != LITRYN_OK)
+    {
+        return s;
+    }
+    if (entry.id.value != v->identity.source_id.value || entry.revision != v->identity.revision ||
+        entry.length != v->identity.source_length)
+    {
+        return LITRYN_ERROR_REVISION_MISMATCH;
+    }
+    return LITRYN_OK;
+}
+
+/* A note's mark, a \\ref, a \\page-number or a \\page-count written in this text: its generated
+ * label (a mapping of its occurrence) is one inline object of its paragraph for editing
+ * (LANGUAGE §5), owned by its construct, whose two ends are its stops; nothing inside the label
+ * is one, and its bytes are never the label's. A note's label where the note is collected (the
+ * marker its body hangs from, `marker`) stays read-only. *construct is null otherwise. `at` is a
+ * cursor to occurrences. */
+static litryn_result field_object(const litryn_evaluated_snapshot *v, litryn_content_cursor *at,
+                                  const litryn_authored_result *authored,
+                                  const litryn_text_mapping *m, bool marker,
+                                  litryn_authored_handle *construct, litryn_authored_origin *whole)
+{
+    *construct = litryn_authored_handle_null();
+    if (m->owner.domain != LITRYN_FLOW_GENERATED || !m->logical_length ||
+        m->owner.occurrence >= v->occurrence_count)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_content_occurrence o = litryn_evaluated_occurrence_at(v, at, m->owner.occurrence);
+    if (o.owner.domain != LITRYN_FLOW_AUTHORED || o.invocation ||
+        !litryn_authored_handle_is_valid(o.authored))
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_node_info info;
+    TRY(litryn_authored_result_node(authored, o.authored, &info));
+    if (info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_construct_info call;
+    TRY(litryn_authored_result_construct(authored, o.authored, &call));
+    const litryn_authored_core_form core = call.core_form;
+    if (!call.complete ||
+        (!litryn_authored_core_note(core) && core != LITRYN_AUTHORED_CORE_REF &&
+         core != LITRYN_AUTHORED_CORE_PAGE_NUMBER && core != LITRYN_AUTHORED_CORE_PAGE_COUNT &&
+         core != LITRYN_AUTHORED_CORE_TODAY) ||
+        (litryn_authored_core_note(core) && marker))
+    {
+        return LITRYN_OK;
+    }
+    TRY(litryn_authored_result_whole(authored, o.authored, whole));
+    if (whole->length && !whole->source_entry) /* Another file of a book: not this Source. */
+    {
+        *construct = o.authored;
+    }
+    return LITRYN_OK;
+}
+
+litryn_authored_text_edit_request
+litryn_forward_edit_request(const litryn_evaluated_snapshot *v, const litryn_source *source,
+                            const litryn_syntax_tree *syntax,
+                            const litryn_authored_result *authored, litryn_authored_handle text)
+{
+    return (litryn_authored_text_edit_request){.source = source,
+                                               .syntax = syntax,
+                                               .result = authored,
+                                               .source_id = v->identity.source_id,
+                                               .expected_revision = v->identity.revision,
+                                               .expected_length = v->identity.source_length,
+                                               .target_kind = LITRYN_AUTHORED_EDIT_TEXT,
+                                               .target = text};
+}
+
+/* Whether the Text a mapping holds is an editing target (*capable), with the note body it is
+ * planned in when it stands in one (*noted) and its locator token when its answer is kept under
+ * one (*token, zero for none). A direct Text's answer is taken from the story's last answers when
+ * they are of this domain and lineage (verify queries and compares), and given to the next. `made`
+ * is a cursor to occurrences. */
+static litryn_result text_answer(const litryn_forward_answering *c, litryn_forward_targets *t,
+                                 litryn_text_cursor *made, const litryn_evaluated_mapping *m,
+                                 size_t occurrence, bool root, litryn_authored_handle scope,
+                                 bool *capable, litryn_authored_handle *noted, litryn_u64 *token)
+{
+    const litryn_visual_admission *admission = c->admission;
+    litryn_authored_text_edit_request r =
+        litryn_forward_edit_request(c->v, c->source, c->syntax, c->authored, m->source.text);
+    *noted = litryn_authored_handle_null();
+    *token = 0;
+    *capable = false;
+    if (root)
+    {
+        TRY(litryn_forward_note_scope(c->v, made, c->authored, occurrence, &t->visits,
+                                      c->limits.visits, noted));
+    }
+    const litryn_authored_handle planned = litryn_authored_handle_is_valid(*noted) ? *noted : scope;
+    litryn_authored_edit_capability cap;
+    litryn_authored_edit_measurement work;
+    /* Reserve both independently bounded planner traversal counters before querying, then charge
+     * their actual visits. No query can overrun the remaining aggregate projection allowance. */
+    size_t records = (c->limits.visits - t->visits) / 2;
+    if (records > c->limits.planner_records)
+    {
+        records = c->limits.planner_records;
+    }
+    if (!records)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    litryn_result s = LITRYN_OK;
+    /* A literal payload is its own bytes: a target with no structure to prove. The planner for it
+     * (literal_edit in the session) needs none of the prose planner's evidence. */
+    litryn_authored_text_fragment first;
+    if (litryn_authored_result_text_fragment(c->authored, m->source.text, 0, &first) == LITRYN_OK &&
+        first.kind == LITRYN_AUTHORED_TEXT_VERBATIM)
+    {
+        cap = LITRYN_AUTHORED_EDIT_CAPABLE;
+        work = (litryn_authored_edit_measurement){0};
+    }
+    else
+    {
+        struct
+        {
+            const void *domain;
+            litryn_u64 token;
+        } locator = {0};
+
+        const bool keyed = admission->answers && root && admission->lineage && admission->locate &&
+                           admission->locate(admission->locate_user, m->source.text,
+                                             &locator.domain, &locator.token) &&
+                           locator.token &&
+                           (!*c->answers_domain || *c->answers_domain == locator.domain);
+        const int kept = keyed && admission->previous &&
+                                 admission->previous->lineage == admission->lineage &&
+                                 admission->previous->domain == locator.domain
+                             ? answer_of(admission->previous, locator.token)
+                             : -1;
+        if (kept >= 0 && !admission->verify_answers)
+        {
+            cap = kept ? LITRYN_AUTHORED_EDIT_CAPABLE : LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET;
+            work = (litryn_authored_edit_measurement){0};
+            ++t->answers_kept;
+        }
+        else
+        {
+            litryn_authored_edit_selection selection;
+            s = litryn_authored_content_text_query(
+                c->a, &r,
+                (litryn_authored_content_scope){
+                    .content = planned, .records = records, .bytes = c->planner_bytes},
+                &selection, &cap, &work);
+            if (s == LITRYN_OK && kept >= 0 && (kept == 1) != (cap == LITRYN_AUTHORED_EDIT_CAPABLE))
+            {
+                s = LITRYN_ERROR_INVALID_ARGUMENT; /* A kept answer the query refutes. */
+            }
+        }
+        if (s == LITRYN_OK && keyed)
+        {
+            *c->answers_domain = locator.domain;
+            *token = locator.token;
+            const litryn_u64 pair[2] = {locator.token,
+                                        cap == LITRYN_AUTHORED_EDIT_CAPABLE ? 1u : 0u};
+            s = litryn_vector_append(c->given, pair, 2);
+        }
+    }
+    s = s == LITRYN_OK
+            ? litryn_forward_charge(&t->visits, work.authored_records_inspected, c->limits.visits)
+            : s;
+    s = s == LITRYN_OK
+            ? litryn_forward_charge(&t->visits, work.syntax_records_inspected, c->limits.visits)
+            : s;
+    s = s == LITRYN_OK
+            ? litryn_forward_charge(&t->planner_records, work.authored_records_inspected, SIZE_MAX)
+            : s;
+    s = s == LITRYN_OK
+            ? litryn_forward_charge(&t->planner_records, work.syntax_records_inspected, SIZE_MAX)
+            : s;
+    s = s == LITRYN_OK
+            ? litryn_forward_charge(&t->planner_bytes, work.context_bytes_inspected, SIZE_MAX)
+            : s;
+    *capable = s == LITRYN_OK && cap == LITRYN_AUTHORED_EDIT_CAPABLE;
+    return s;
+}
+
+static bool target_equal(const litryn_forward_target *a, const litryn_forward_target *b)
+{
+    return a->authority == b->authority && a->occurrence == b->occurrence &&
+           a->logical_start == b->logical_start && a->logical_length == b->logical_length &&
+           litryn_authored_handle_equal(a->owner, b->owner) && a->kind == b->kind &&
+           a->paragraph == b->paragraph && a->gap_position == b->gap_position &&
+           a->marker_origin.source_entry == b->marker_origin.source_entry &&
+           a->marker_origin.start == b->marker_origin.start &&
+           a->marker_origin.length == b->marker_origin.length &&
+           a->marker_origin.role == b->marker_origin.role &&
+           a->marker_origin.occurrence == b->marker_origin.occurrence &&
+           litryn_authored_handle_equal(a->scope, b->scope) && a->scoped == b->scoped &&
+           a->token == b->token;
+}
+
+/* Whether two captures' targets are equal, field by field, read as their readers read them. */
+static bool targets_equal(const litryn_forward_targets *x, const litryn_forward_targets *y)
+{
+    const size_t count = litryn_forward_target_count(x);
+    if (count != litryn_forward_target_count(y) || x->held_targets != y->held_targets ||
+        x->mapping_count != y->mapping_count || x->chunked != y->chunked ||
+        x->authorities.length != y->authorities.length || !x->spine || !y->spine ||
+        x->spine->count != y->spine->count)
+    {
+        return false;
+    }
+    size_t hx = 0;
+    size_t hy = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const litryn_forward_target a = litryn_forward_target_at(x, &hx, i);
+        const litryn_forward_target b = litryn_forward_target_at(y, &hy, i);
+        if (!target_equal(&a, &b))
+        {
+            return false;
+        }
+    }
+    hx = hy = 0;
+    for (size_t i = 0; i < x->mapping_count; ++i)
+    {
+        if (litryn_forward_mapping_target(x, &hx, i) != litryn_forward_mapping_target(y, &hy, i))
+        {
+            return false;
+        }
+    }
+    for (size_t i = 0; x->chunked && i <= x->spine->count; ++i)
+    {
+        if (litryn_forward_chunk_first(x, i) != litryn_forward_chunk_first(y, i))
+        {
+            return false;
+        }
+    }
+    const litryn_visual_authority *p = x->authorities.data;
+    const litryn_visual_authority *q = y->authorities.data;
+    for (size_t i = 0; i < x->authorities.length; ++i)
+    {
+        if (p[i].kind != q[i].kind ||
+            (p[i].kind == LITRYN_VISUAL_FORWARD_INPUT
+                 ? p[i].scope.forward != q[i].scope.forward
+                 : !litryn_authored_handle_equal(p[i].scope.content, q[i].scope.content)))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The numbers the chunk of a view at `c` (NULL: one the whole view is) holds its targets relative
+ * to: its first target `target`. */
+static inline litryn_forward_held held_at(const litryn_text_place *c, size_t target)
+{
+    if (!c)
+    {
+        return (litryn_forward_held){.target = target};
+    }
+    const litryn_evaluated_chunk_bases bases = litryn_evaluated_chunk_bases_of(c);
+    return (litryn_forward_held){.target = target,
+                                 .mapping = c->mapping,
+                                 .occurrence = bases.occurrence,
+                                 .logical = c->logical,
+                                 .source = bases.source};
+}
+
+/* `count` targets (absolute, the first numbered h->target) and the targets of `mapping_count`
+ * mappings (absolute, SIZE_MAX none) as a chunk relative to `h`: none when it has neither. */
+static litryn_result chunk_pack(litryn_allocator a, const litryn_forward_held *h,
+                                const litryn_forward_target *targets, size_t count,
+                                const size_t *mapped, size_t mapping_count,
+                                litryn_forward_chunk **out)
+{
+    *out = NULL;
+    if (!count && !mapping_count)
+    {
+        return LITRYN_OK;
+    }
+    litryn_forward_chunk *c;
+    TRY(chunk_allocate(a, count, mapping_count, &c));
+    for (size_t k = 0; k < count; ++k)
+    {
+        litryn_forward_target x = targets[k];
+        x.occurrence -= h->occurrence; /* Modular: exact either way. */
+        x.logical_start -= h->logical;
+        if (x.kind == LITRYN_FORWARD_TARGET_OBJECT && !x.marker_origin.source_entry)
+        {
+            x.marker_origin.start -= (size_t)h->source;
+            c->objects = true;
+        }
+        c->scoped |= x.scoped;
+        c->authored |= x.authority != SIZE_MAX;
+        const size_t owner = litryn_authored_handle_is_valid(x.owner) ? x.owner.index + 1u : 0;
+        const size_t scope = litryn_authored_handle_is_valid(x.scope) ? x.scope.index + 1u : 0;
+        c->top = owner > c->top ? owner : c->top;
+        c->top = scope > c->top ? scope : c->top;
+        c->targets[k] = x;
+    }
+    for (size_t k = 0; k < mapping_count; ++k)
+    {
+        const size_t m = mapped[k];
+        c->mappings[k] = m == SIZE_MAX    ? LITRYN_FORWARD_NO_TARGET
+                         : m >= h->target ? (litryn_i64)(m - h->target)
+                                          : -(litryn_i64)(h->target - m);
+        c->leans |= m != SIZE_MAX && m < h->target;
+    }
+    *out = c;
+    return LITRYN_OK;
+}
+
+/* The occurrences of a view and of the last one as targets kept from it read them: each view, a
+ * cursor to its occurrences, and `same` of them from the last view's `first`, its base, which the
+ * chunk whose targets are read holds in both, moved with it. */
+typedef struct kept_occurrences
+{
+    const litryn_evaluated_snapshot *now, *was;
+    litryn_text_cursor at_now, at_was;
+    size_t first, same;
+} kept_occurrences;
+
+/* Whether occurrence `i` of the last view, made since its chunk's base, is `o` now: the same place
+ * in the realized tree, its parent moved by o - i as it is or, open round both chunks, the one at
+ * the same level, and its node now. */
+static bool occurrence_kept(kept_occurrences *k, size_t i, size_t o, litryn_authored_handle *node)
+{
+    if (i < k->first || i >= k->was->occurrence_count || o >= k->now->occurrence_count)
+    {
+        return false;
+    }
+    if (i - k->first < k->same)
+    {
+        return true; /* One record, of the node it is. */
+    }
+    const litryn_content_occurrence_node a =
+        litryn_content_occurrence_node_at(k->was->records.chunks, &k->at_was, i);
+    const litryn_content_occurrence_node b =
+        litryn_content_occurrence_node_at(k->now->records.chunks, &k->at_now, o);
+    /* Modular. */
+    const bool moved =
+        a.parent >= k->first ? a.parent + (o - i) == b.parent : b.parent < k->first + (o - i);
+    if (!litryn_authored_handle_equal(a.authored, *node) || a.domain != b.domain ||
+        a.parent == SIZE_MAX || a.level != b.level || !moved || a.called != b.called)
+    {
+        return false;
+    }
+    *node = b.authored;
+    return true;
+}
+
+/* The Text an occurrence realizes in a view, when the target `x` held it in the view `was`: a kept
+ * paragraph's Text is the node the same occurrence realizes now (its handle is this result's). */
+static bool translated(kept_occurrences *k, const litryn_forward_target *x, size_t shift,
+                       const litryn_edit_map *map, const litryn_visual_admission *admission,
+                       const void *domain, litryn_forward_target *out)
+{
+    /* Its occurrence now: moved by `shift` (modular), as its parent is. */
+    const size_t o = x->occurrence + shift;
+    litryn_authored_handle node = x->owner;
+    if (!occurrence_kept(k, x->occurrence, o, &node))
+    {
+        return false;
+    }
+    if (x->kind == LITRYN_FORWARD_TARGET_OBJECT)
+    {
+        /* An object (a footnote's mark, a field, an inline object): its construct the same
+         * node, its origin through the edit's map wherever it stands in the flow (NULL: not
+         * known). */
+        size_t start = 0;
+        const litryn_edit_side side =
+            litryn_edit_map_side(map, LITRYN_EDIT_SOURCE, x->marker_origin.start, &start);
+        if (x->scoped || x->token || x->marker_origin.source_entry ||
+            (side != LITRYN_EDIT_BEFORE && side != LITRYN_EDIT_AFTER) ||
+            !litryn_authored_handle_equal(x->owner, node))
+        {
+            return false;
+        }
+        *out = *x;
+        out->occurrence = o;
+        out->marker_origin.start = start;
+        return true;
+    }
+    if (x->kind != LITRYN_FORWARD_TARGET_TEXT)
+    {
+        return false;
+    }
+    *out = *x;
+    out->occurrence = o;
+    out->owner = node;
+    if (!litryn_authored_handle_is_valid(out->owner))
+    {
+        return false;
+    }
+    /* A kept answer's token is its Text's now: a Text lowered again holds a new one. */
+    const void *at = NULL;
+    litryn_u64 token = 0;
+    const bool keyed = admission->answers && admission->locate &&
+                       admission->locate(admission->locate_user, out->owner, &at, &token) &&
+                       token && at == domain;
+    out->token = keyed ? token : 0;
+    return keyed == !!x->token;
+}
+
+/* The walk over a view's mappings that makes its targets (litryn_visual_targets_create), as one
+ * mapping reads what those before it made: each occurrence's target (SIZE_MAX none yet, SIZE_MAX
+ * - 1 a Text checked and not a target), and the paragraph holding the mapping. */
+typedef struct mapping_walk
+{
+    litryn_forward_answering *c;
+    bool read_only, direct_source;
+    size_t capacity;
+    /* The targets being made (`out`, the first numbered `target_base`), and the target of each
+     * mapping from `mapping_base` (`mapped`). */
+    litryn_vector *out;
+    size_t *mapped;
+    size_t target_base, mapping_base;
+    /* Each occurrence's target in `out` (SIZE_MAX none yet, SIZE_MAX - 1 a Text checked and not
+     * a target): by occurrence in `index`, else (NULL) as pairs of occurrence and target in
+     * `pairs`, the few one chunk holds. */
+    size_t *index;
+    litryn_vector *pairs;
+    litryn_evaluated_mapping_cursor at;
+    litryn_content_cursor occurrence;
+} mapping_walk;
+
+/* Mapping i's target, made or lengthened, in t's mappings: SIZE_MAX when it is none. */
+static litryn_result mapping_target(mapping_walk *w, litryn_forward_targets *t, size_t i)
+{
+    const litryn_evaluated_snapshot *v = w->c->v;
+    const litryn_authored_result *authored = w->c->authored;
+    size_t *mapped = &w->mapped[i - w->mapping_base];
+    *mapped = SIZE_MAX;
+    litryn_vector *out = w->out;
+    const litryn_evaluated_mapping mapping = litryn_evaluated_mapping_at(v, &w->at, i);
+    const litryn_evaluated_mapping *m = &mapping;
+    TRY(litryn_forward_charge(&t->visits, 1, w->c->limits.visits));
+    /* The paragraph holding this mapping is its chunk's, if any: a field's label in a list
+     * marker's is a collected note's. */
+    const litryn_text_place *place =
+        litryn_text_place_of_mapping(&w->at.chunk, v->records.chunks, i);
+    const litryn_text_paragraph *held = &place->part->paragraph;
+    const bool marker = held->record && held->record->list_marker &&
+                        i - place->mapping - held->first_mapping < held->mapping_count;
+    litryn_authored_handle field = litryn_authored_handle_null();
+    litryn_authored_origin field_whole = {0};
+    if (!w->read_only)
+    {
+        TRY(field_object(v, &w->occurrence, authored, &m->source, marker, &field, &field_whole));
+    }
+    const bool is_field = litryn_authored_handle_is_valid(field);
+    if (w->read_only ||
+        (!is_field && (m->source.owner.domain != LITRYN_FLOW_AUTHORED ||
+                       !litryn_authored_handle_is_valid(m->source.text) ||
+                       m->source.origin.source_entry != 0))) /* Another file of a book. */
+    {
+        return LITRYN_OK;
+    }
+    const size_t forward = m->placed.forward;
+    const bool root = w->direct_source && forward == SIZE_MAX && m->placed.component == SIZE_MAX;
+    if (!root && (forward == SIZE_MAX ||
+                  litryn_content_forward_at(v->records.chunks, &w->occurrence, forward).repeated))
+    {
+        return LITRYN_OK;
+    }
+    const size_t authority = root ? v->forward_count : forward;
+    litryn_authored_handle scope;
+    TRY(litryn_forward_capture_content(w->c, t, authority, &scope));
+    const size_t occurrence = m->source.owner.occurrence;
+    if (occurrence >= v->occurrence_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (is_field)
+    {
+        /* A label of several mappings (several scalars, or two sharing one displayed unit, as
+         * spaces a copied title collapses) is one object. */
+        litryn_forward_target *last =
+            out->length ? &((litryn_forward_target *)out->data)[out->length - 1] : NULL;
+        const size_t last_end = last ? last->logical_start + last->logical_length : 0;
+        if (last && last->kind == LITRYN_FORWARD_TARGET_OBJECT && last->occurrence == occurrence &&
+            litryn_authored_handle_equal(last->owner, field) &&
+            m->source.logical_start >= last->logical_start && m->source.logical_start <= last_end)
+        {
+            const size_t end = m->source.logical_start + m->source.logical_length;
+            last->logical_length = (end > last_end ? end : last_end) - last->logical_start;
+            *mapped = w->target_base + out->length - 1;
+            return LITRYN_OK;
+        }
+        if (w->target_base + out->length == w->capacity)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        const litryn_forward_target target = {.authority = authority,
+                                              .occurrence = occurrence,
+                                              .logical_start = m->source.logical_start,
+                                              .logical_length = m->source.logical_length,
+                                              .owner = field,
+                                              .kind = LITRYN_FORWARD_TARGET_OBJECT,
+                                              .marker_origin = field_whole};
+        *mapped = w->target_base + out->length;
+        return litryn_vector_append(out, &target, 1);
+    }
+    if (m->source.role == LITRYN_TEXT_ITEM_OBJECT)
+    {
+        /* An inline object (LANGUAGE §5): a target of its own, owned by its construct; its two
+         * ends are its stops, and its planner proves what an edit there may do. */
+        if (w->target_base + out->length == w->capacity)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        const litryn_forward_target target = {.authority = authority,
+                                              .occurrence = occurrence,
+                                              .logical_start = m->source.logical_start,
+                                              .logical_length = m->source.logical_length,
+                                              .owner = m->source.text,
+                                              .kind = LITRYN_FORWARD_TARGET_OBJECT,
+                                              .marker_origin = m->source.origin};
+        *mapped = w->target_base + out->length;
+        return litryn_vector_append(out, &target, 1);
+    }
+    size_t *index = w->index ? &w->index[occurrence] : NULL;
+    for (size_t k = 0; !index && k < w->pairs->length; k += 2)
+    {
+        size_t *pair = (size_t *)w->pairs->data + k;
+        index = pair[0] == occurrence ? &pair[1] : NULL;
+    }
+    if (!index)
+    {
+        const size_t pair[2] = {occurrence, SIZE_MAX};
+        TRY(litryn_vector_append(w->pairs, pair, 2));
+        index = (size_t *)w->pairs->data + w->pairs->length - 1;
+    }
+    if (*index == SIZE_MAX)
+    {
+        *index = SIZE_MAX - 1;
+        bool capable = false;
+        litryn_authored_handle noted = litryn_authored_handle_null();
+        litryn_u64 token = 0;
+        TRY(text_answer(w->c, t, &w->occurrence.chunk, m, occurrence, root, scope, &capable, &noted,
+                        &token));
+        if (!capable)
+        {
+            return LITRYN_OK;
+        }
+        if (w->target_base + out->length == w->capacity)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        *index = out->length;
+        const litryn_forward_target target = {.authority = authority,
+                                              .occurrence = occurrence,
+                                              .logical_start = m->source.logical_start,
+                                              .owner = m->source.text,
+                                              .scope = noted,
+                                              .scoped = litryn_authored_handle_is_valid(noted),
+                                              .token = token};
+        TRY(litryn_vector_append(out, &target, 1));
+    }
+    if (*index == SIZE_MAX - 1)
+    {
+        return LITRYN_OK;
+    }
+    litryn_forward_target *target = &((litryn_forward_target *)out->data)[*index];
+    if (target->authority != authority ||
+        !litryn_authored_handle_equal(target->owner, m->source.text))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const size_t end = m->source.logical_start + m->source.logical_length;
+    if (end > target->logical_start + target->logical_length)
+    {
+        target->logical_length = end - target->logical_start;
+    }
+    *mapped = w->target_base + *index;
+    return LITRYN_OK;
+}
+
+/* Kept chunk `k` of the last view, held at `h` of this one: as it is when every Text it
+ * holds is the node its occurrence realizes now and each object's origin moved as its chunk's
+ * (*out k itself, held once more), else made again from the last targets moved (translated), or
+ * NULL in *out when they cannot be. */
+static litryn_result chunk_kept_held(const litryn_forward_answering *c, litryn_forward_targets *t,
+                                     kept_occurrences *occurrences, const litryn_forward_held *was,
+                                     const litryn_forward_held *h, const void *domain_of,
+                                     litryn_forward_chunk **out)
+{
+    *out = NULL;
+    litryn_forward_chunk *k = was->chunk;
+    const litryn_visual_local *local = c->admission->local;
+    const size_t shift = h->occurrence - was->occurrence; /* Modular. */
+    bool same = !k || !k->scoped;
+    /* Compare the result of the same translation used for a rebuilt
+     * chunk. Only fields stored relative to this chunk may move.
+     * A scoped target must have its scope resolved again below. */
+    for (size_t q = 0; k && same && q < k->target_count; ++q)
+    {
+        const litryn_forward_target *record = &k->targets[q];
+        const litryn_forward_target then = litryn_forward_target_absolute(
+            (litryn_forward_reference){record, was->occurrence, was->logical, was->source});
+        litryn_forward_target now;
+        same = translated(occurrences, &then, shift, local->map, c->admission, domain_of, &now) &&
+               litryn_authored_handle_equal(record->owner, now.owner) &&
+               record->token == now.token &&
+               (record->kind != LITRYN_FORWARD_TARGET_OBJECT ||
+                record->marker_origin.start + (size_t)h->source == now.marker_origin.start);
+    }
+    if (same)
+    {
+        litryn_forward_chunk_hold(k);
+        *out = k;
+        return LITRYN_OK;
+    }
+    /* Its nodes renamed or its objects moved apart: each target moved as a full capture would
+     * find it. */
+    litryn_vector moved;
+    TRY(litryn_vector_init(&moved, c->a, sizeof(litryn_forward_target),
+                           _Alignof(litryn_forward_target)));
+    litryn_vector mapped;
+    litryn_result s = litryn_vector_init(&mapped, c->a, sizeof(size_t), _Alignof(size_t));
+    s = s == LITRYN_OK ? litryn_vector_reserve_exact(&moved, k->target_count) : s;
+    s = s == LITRYN_OK ? litryn_vector_reserve_exact(&mapped, k->mapping_count) : s;
+    bool fits = s == LITRYN_OK;
+    for (size_t q = 0; fits && q < k->target_count; ++q)
+    {
+        litryn_forward_target now;
+        const litryn_forward_target then = litryn_forward_target_absolute(
+            (litryn_forward_reference){&k->targets[q], was->occurrence, was->logical, was->source});
+        fits = translated(occurrences, &then, shift, local->map, c->admission, domain_of, &now);
+        if (!fits)
+        {
+            break;
+        }
+        now.logical_start += h->logical - was->logical;
+        if (now.scoped)
+        {
+            s = litryn_forward_note_scope(occurrences->now, &occurrences->at_now, c->authored,
+                                          now.occurrence, &t->visits, c->limits.visits, &now.scope);
+            fits = s == LITRYN_OK && litryn_authored_handle_is_valid(now.scope);
+        }
+        (void)litryn_vector_append(&moved, &now, 1); /* Reserved. */
+    }
+    for (size_t q = 0; fits && q < k->mapping_count; ++q)
+    {
+        const size_t m = k->mappings[q] == LITRYN_FORWARD_NO_TARGET
+                             ? SIZE_MAX
+                             : h->target + (size_t)k->mappings[q];
+        (void)litryn_vector_append(&mapped, &m, 1); /* Reserved. */
+    }
+    if (fits)
+    {
+        s = chunk_pack(c->admission->records, h, moved.data, moved.length, mapped.data,
+                       mapped.length, out);
+    }
+    litryn_vector_destroy(&mapped);
+    litryn_vector_destroy(&moved);
+    return s;
+}
+
+/* A figure's object paragraph shares the record but is never a caret target. */
+static bool caret_paragraph(const litryn_text_paragraph_record *p)
+{
+    return !p->object && (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY || p->transient);
+}
+
+/* An edit's targets (litryn_visual_local): the story's last chunks of targets held for every
+ * chunk the edit kept, and each chunk it made again made as a full capture makes it
+ * (mapping_target). Every last target must be one of a chunk's mappings, a chunk holding a Text
+ * begun in the one before it kept only after that one kept, and every Text made answered as
+ * capable. *taken is false, and *t, the given answers and every counter as they were, when the
+ * last ones cannot be taken. */
+static litryn_result chunks_taken(litryn_forward_answering *c, litryn_forward_targets *t,
+                                  mapping_walk *w, bool *taken)
+{
+    *taken = false;
+    const litryn_visual_admission *admission = c->admission;
+    const litryn_visual_local *local = admission->local;
+    const litryn_forward_targets *prev = local->previous;
+    const litryn_evaluated_snapshot *v = c->v;
+    const litryn_evaluated_snapshot *x = local->view;
+    const size_t chunks = v->paragraph_count + 1;
+    const size_t was_chunks = x ? x->paragraph_count + 1 : 0;
+    if (!prev || !x || !prev->spine || !prev->chunked || prev->spine->count != was_chunks ||
+        v->records.chunk_count != chunks || x->records.chunk_count != was_chunks ||
+        v->forward_count || x->forward_count || prev->mapping_count != x->mapping_count ||
+        prev->authorities.length != 1 || t->authorities.length != 1 || !local->taken ||
+        !litryn_evaluated_ranges_fit(local->taken, x->paragraph_count, v->paragraph_count))
+    {
+        return LITRYN_OK;
+    }
+    /* Answers are taken whole: those the last capture gave, of this lineage, each a capable one
+     * for a token of its targets and none else. */
+    const litryn_visual_answers *was_answers = admission->previous;
+    if (admission->answers &&
+        (!was_answers || !admission->lineage || was_answers->lineage != admission->lineage ||
+         (!was_answers->spine && !was_answers->exact)))
+    {
+        return LITRYN_OK;
+    }
+    /* The last chunks are held only where both captures keep them in one lasting allocator. */
+    const litryn_allocator held_by = admission->records;
+    if (!held_by.allocate || prev->spine->allocator.allocate != held_by.allocate ||
+        prev->spine->allocator.user != held_by.user)
+    {
+        return LITRYN_OK;
+    }
+    const void *domain_of = was_answers ? was_answers->domain : NULL;
+    if (local->runs)
+    {
+        TRY(litryn_vector_init(local->runs, c->a, sizeof(litryn_forward_run),
+                               _Alignof(litryn_forward_run)));
+    }
+    const size_t visits = t->visits;
+    const size_t kept = t->answers_kept;
+    const size_t records = t->planner_records;
+    const size_t bytes = t->planner_bytes;
+    const size_t given = c->given->length;
+    const void *domain = *c->answers_domain;
+    litryn_forward_spine *spine = NULL;
+    litryn_vector out = {0};
+    litryn_vector mapped = {0};
+    litryn_vector index = {0};
+    litryn_result s = litryn_forward_spine_create(held_by, chunks, &spine);
+    s = s == LITRYN_OK ? litryn_vector_init(&out, c->a, sizeof(litryn_forward_target),
+                                            _Alignof(litryn_forward_target))
+                       : s;
+    s = s == LITRYN_OK ? litryn_vector_init(&mapped, c->a, sizeof(size_t), _Alignof(size_t)) : s;
+    s = s == LITRYN_OK ? litryn_vector_init(&index, c->a, sizeof(size_t), _Alignof(size_t)) : s;
+    bool fits = true;
+    size_t total = 0;
+    size_t moved_targets = 0;
+    size_t shared_objects = 0;
+    size_t first_caret = v->paragraph_count;
+    litryn_evaluated_cursor retained = {.taken = local->taken};
+    litryn_text_cursor placed = {0};
+    litryn_text_cursor replaced = {0};
+    kept_occurrences occurrences = {.now = v, .was = x};
+    size_t kept_from = SIZE_MAX;       /* The last chunk chunk i - 1 was kept from. */
+    size_t last_occurrence = SIZE_MAX; /* The last target's so far. */
+    for (size_t i = 0; fits && s == LITRYN_OK && i < chunks; ++i)
+    {
+        const litryn_text_place *place = litryn_text_place_at(&placed, v->records.chunks, i);
+        if (i < first_caret && caret_paragraph(place->part->paragraph.record))
+        {
+            first_caret = i;
+        }
+        litryn_forward_held h = held_at(place, total);
+        const size_t m1 = place->mapping + place->chunk->mapping_count;
+        const size_t j = litryn_evaluated_kept(&retained, i);
+        if (j != SIZE_MAX)
+        {
+            const litryn_forward_held *was = &prev->spine->held[j];
+            /* Its occurrences moved as the edit moved them, its text as its chunk's. */
+            h.occurrence = was->occurrence + retained.occurrences;
+            const litryn_forward_chunk *k = was->chunk;
+            const size_t stood =
+                litryn_text_place_at(&replaced, x->records.chunks, j)->base.occurrence;
+            occurrences.first = stood;
+            occurrences.same = 0;
+            if (place->base.occurrence - stood != retained.occurrences ||
+                !litryn_text_cursor_same_nodes(&placed, &replaced, &occurrences.same))
+            {
+                occurrences.same = 0;
+            }
+            fits = (k ? k->mapping_count : 0) == m1 - h.mapping &&
+                   (!k || !k->leans || (i && kept_from + 1 == j)) &&
+                   (!k || !k->objects || local->map);
+            s = fits ? chunk_kept_held(c, t, &occurrences, was, &h, domain_of, &h.chunk) : s;
+            fits = fits && (!k || h.chunk);
+            total += h.chunk ? h.chunk->target_count : 0;
+            moved_targets += h.chunk ? h.chunk->target_count : 0;
+            spine->held[i] = held_view(h);
+            if (s == LITRYN_OK && local->runs && k && h.chunk == k && k->target_count)
+            {
+                s = litryn_forward_run_append(local->runs, &spine->held[i], was);
+            }
+            ++t->work.copied;
+            shared_objects += k && k->objects && h.chunk == k;
+            kept_from = j;
+            if (h.chunk && h.chunk->target_count)
+            {
+                last_occurrence =
+                    h.occurrence + h.chunk->targets[h.chunk->target_count - 1].occurrence;
+            }
+            continue;
+        }
+        kept_from = SIZE_MAX;
+        /* Made as a full capture makes it, its Texts its own: none the target before it holds
+         * (a Text begun in the chunk before) or the next kept chunk's first. */
+        out.length = 0;
+        index.length = 0;
+        s = litryn_vector_reserve_exact(&mapped, m1 - h.mapping);
+        if (s != LITRYN_OK)
+        {
+            break;
+        }
+        mapped.length = m1 - h.mapping;
+        *w = (mapping_walk){.c = w->c,
+                            .read_only = w->read_only,
+                            .direct_source = w->direct_source,
+                            .capacity = w->capacity,
+                            .out = &out,
+                            .mapped = mapped.data,
+                            .target_base = total,
+                            .mapping_base = h.mapping,
+                            .pairs = &index};
+        for (size_t k = h.mapping; s == LITRYN_OK && k < m1; ++k)
+        {
+            s = mapping_target(w, t, k);
+        }
+        fits = s == LITRYN_OK;
+        const litryn_forward_target *made = out.data;
+        size_t next_occurrence = SIZE_MAX;
+        const size_t next_kept =
+            fits && i + 1 < chunks ? litryn_evaluated_kept(&retained, i + 1) : SIZE_MAX;
+        if (next_kept != SIZE_MAX)
+        {
+            const litryn_forward_held *n = &prev->spine->held[next_kept];
+            if (n->chunk && n->chunk->target_count)
+            {
+                next_occurrence =
+                    n->chunk->targets[0].occurrence + n->occurrence + retained.occurrences;
+            }
+        }
+        for (size_t k = 0; fits && k < out.length; ++k)
+        {
+            fits = made[k].kind != LITRYN_FORWARD_TARGET_TEXT ||
+                   (made[k].occurrence != last_occurrence && made[k].occurrence != next_occurrence);
+        }
+        size_t *to = mapped.data;
+        for (size_t k = 0; fits && k < mapped.length; ++k)
+        {
+            fits = to[k] == SIZE_MAX || to[k] >= total;
+            if (fits && to[k] != SIZE_MAX && !made[to[k] - total].logical_length)
+            {
+                to[k] = SIZE_MAX; /* Empty or suppressed: no target. */
+            }
+        }
+        s = fits ? chunk_pack(held_by, &h, made, out.length, to, mapped.length, &h.chunk) : s;
+        last_occurrence = out.length ? made[out.length - 1].occurrence : last_occurrence;
+        total += out.length;
+        t->work.made += out.length;
+        spine->held[i] = held_view(h);
+    }
+    litryn_vector_destroy(&index);
+    litryn_vector_destroy(&mapped);
+    litryn_vector_destroy(&out);
+    /* The Texts made, each answered as capable: the held answers are every answer the full
+     * capture's table would hold. */
+    const litryn_u64 *pairs = c->given->data;
+    for (size_t k = given; fits && k < c->given->length; k += 2)
+    {
+        fits = pairs[k + 1] == 1;
+    }
+    fits = fits && (!admission->answers || c->given->length == given || !domain_of ||
+                    domain_of == *c->answers_domain);
+    if (s == LITRYN_OK && fits)
+    {
+        /* What the full capture charges for its passes, with every other Text's answer kept. */
+        const size_t passes[] = {1, v->mapping_count, v->paragraph_count, v->mapping_count};
+        for (size_t k = 0; s == LITRYN_OK && k < sizeof(passes) / sizeof(*passes); ++k)
+        {
+            s = litryn_forward_charge(&t->visits, passes[k], c->limits.visits);
+        }
+    }
+    const litryn_forward_target *prior = prev->extras.data;
+    size_t cursor = 0;
+    litryn_forward_markers markers = {0};
+    for (size_t i = first_caret; fits && s == LITRYN_OK && i < v->paragraph_count; ++i)
+    {
+        if (caret_paragraph(litryn_text_paragraph_at(&v->records, &placed, i).record))
+        {
+            const litryn_forward_target *old = NULL;
+            const size_t j = litryn_evaluated_kept(&retained, i);
+            if (j != SIZE_MAX)
+            {
+                while (cursor < prev->extras.length && prior[cursor].paragraph < j)
+                {
+                    ++cursor;
+                }
+                if (cursor < prev->extras.length && prior[cursor].paragraph == j)
+                {
+                    old = &prior[cursor];
+                }
+            }
+            s = litryn_forward_capture_paragraph(c, t, i, total, w->capacity, true, old, &markers);
+        }
+    }
+    if (s == LITRYN_OK && fits)
+    {
+        if (admission->answers)
+        {
+            spine->references += 1;
+            *admission->answers =
+                (litryn_visual_answers){.allocator = c->a,
+                                        .lineage = admission->lineage,
+                                        .domain = domain_of ? domain_of : *c->answers_domain,
+                                        .exact = true,
+                                        .spine = spine};
+        }
+        t->spine = spine;
+        t->held_targets = total;
+        t->mapping_count = v->mapping_count;
+        t->chunked = true;
+        t->answers_kept += moved_targets + markers.taken;
+        t->work.made += t->extras.length - markers.taken;
+        t->work.copied += markers.taken;
+        t->taken = moved_targets + markers.taken;
+        t->shared_object_chunks = shared_objects;
+        *taken = true;
+        return LITRYN_OK;
+    }
+    litryn_forward_spine_drop(spine);
+    if (local->runs)
+    {
+        local->runs->length = 0;
+    }
+    /* Not taken: as it was. */
+    t->work = (litryn_stage_count){0};
+    t->visits = visits;
+    t->answers_kept = kept;
+    t->planner_records = records;
+    t->planner_bytes = bytes;
+    c->given->length = given;
+    *c->answers_domain = domain;
+    return s;
+}
+
+litryn_result
+litryn_visual_targets_create(litryn_allocator a, const litryn_evaluated_view *view,
+                             const litryn_source *source, const litryn_syntax_tree *syntax,
+                             const litryn_authored_result *authored, litryn_forward_limits limits,
+                             litryn_visual_admission admission, litryn_forward_targets *out)
+{
+    if (!out || !syntax || !limits.targets || !limits.mappings || !limits.visits ||
+        !limits.blank_targets || !limits.gap_targets || !limits.storage_bytes ||
+        !limits.planner_records || !limits.planner_bytes)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_evaluated_snapshot v;
+    litryn_vector given = {0}; /* Token and answer pairs, for the next capture. */
+    const void *answers_domain = NULL;
+    litryn_result s = litryn_evaluated_get(view, &v);
+    if (s == LITRYN_OK)
+    {
+        s = litryn_vector_init(&given, a, sizeof(litryn_u64), _Alignof(litryn_u64));
+    }
+    if (s != LITRYN_OK)
+    {
+        return s;
+    }
+    s = litryn_forward_association(&v, source, authored);
+    if (s != LITRYN_OK)
+    {
+        return s;
+    }
+    if (admission.kind < LITRYN_VISUAL_ADMIT_FORWARDED ||
+        admission.kind > LITRYN_VISUAL_ADMIT_READ_ONLY ||
+        (admission.kind != LITRYN_VISUAL_ADMIT_STORY && (admission.publishing || admission.story)))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_authored_handle admitted_content = litryn_authored_handle_null();
+    bool margin_text = false, footer = false;
+    if (admission.kind == LITRYN_VISUAL_ADMIT_STORY)
+    {
+        litryn_publishing_view model;
+        s = litryn_publishing_get(admission.publishing, &model);
+        const litryn_publishing_story_view story =
+            litryn_publishing_story_at(admission.publishing, admission.story);
+        /* Repeated text is admitted only as the header or footer its page shows written there. */
+        if (s != LITRYN_OK || !story.definition ||
+            (story.copy.text && !litryn_publishing_margin_text_written(&model, admission.story)))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        margin_text = story.copy.text != NULL;
+        footer = story.definition->margin_text == LITRYN_PUBLISHING_FOOTER_TEXT;
+        s = litryn_publishing_bind(admission.publishing, source, v.identity.source_id, authored,
+                                   admission.story, &admitted_content);
+        litryn_authored_origin story_whole = {0};
+        if (s == LITRYN_OK)
+        {
+            s = litryn_edit_node_whole(authored, admitted_content, &story_whole);
+        }
+        if (s != LITRYN_OK)
+        {
+            return s;
+        }
+        if (story_whole.source_entry != 0)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT; /* Another file of the book: shown read-only. */
+        }
+    }
+    if ((admission.kind == LITRYN_VISUAL_ADMIT_STORY &&
+         (v.story_source != source || v.story_authored != authored ||
+          !litryn_authored_handle_equal(v.story_content, admitted_content))))
+    {
+        return LITRYN_ERROR_REVISION_MISMATCH;
+    }
+    const bool read_only = admission.kind == LITRYN_VISUAL_ADMIT_READ_ONLY;
+    const bool direct_source = !read_only && admission.kind != LITRYN_VISUAL_ADMIT_FORWARDED;
+    if (v.mapping_count > limits.mappings || v.occurrence_count > limits.visits ||
+        v.mapping_count > limits.visits - v.occurrence_count)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    size_t capacity = v.occurrence_count < limits.targets ? v.occurrence_count : limits.targets;
+    if (capacity > limits.storage_bytes / sizeof(litryn_forward_target))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    size_t remaining = limits.storage_bytes - capacity * sizeof(litryn_forward_target);
+    if (v.forward_count == SIZE_MAX || v.forward_count + (direct_source ? 1u : 0u) > limits.targets)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    const size_t authority_count = read_only ? 0 : v.forward_count + (direct_source ? 1u : 0u);
+    if (authority_count > remaining / sizeof(litryn_visual_authority))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    remaining -= authority_count * sizeof(litryn_visual_authority);
+    if (v.mapping_count > remaining / sizeof(size_t))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    remaining -= v.mapping_count * sizeof(size_t);
+    if (v.paragraph_count > remaining / sizeof(size_t))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    remaining -= v.paragraph_count * sizeof(size_t);
+    if (v.occurrence_count > remaining / sizeof(size_t))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    remaining -= v.occurrence_count * sizeof(size_t);
+    if (v.forward_count && v.occurrence_count > remaining / sizeof(placement))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    const size_t placement_bytes = v.forward_count ? v.occurrence_count * sizeof(placement) : 0;
+    remaining -= placement_bytes;
+    /* Scoped acquisition owns at most one fragment array and one source copy,
+     * each separately bounded by planner_bytes; they overlap the retained index. */
+    /* An allowance beyond what remains is only what remains (DEVELOPMENT "No artificial limits").
+     */
+    const size_t planner_bytes =
+        limits.planner_bytes < remaining / 2 ? limits.planner_bytes : remaining / 2;
+    if (!planner_bytes)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    litryn_forward_targets t = {.identity = v.identity,
+                                .view = view,
+                                .visits = v.occurrence_count,
+                                .mapping_count = v.mapping_count,
+                                .story_source = v.story_source,
+                                .story_authored = v.story_authored,
+                                .story_content = v.story_content};
+    const bool chunked = v.paragraph_count && v.records.chunk_count == v.paragraph_count + 1;
+    t.chunked = chunked;
+    litryn_vector flat = {0};        /* The targets made at mappings, before they are chunked. */
+    litryn_vector mapped_flat = {0}; /* Each mapping's target in `flat`. */
+    litryn_vector firsts = {0};      /* Each chunk's first target in `flat`, then their count. */
+    litryn_vector occurrences = {0};
+    placement *positions = NULL;
+    litryn_visual_answers previous_table = {0}; /* The last held answers as a full capture asks. */
+    s = litryn_vector_init(&t.extras, a, sizeof(litryn_forward_target),
+                           _Alignof(litryn_forward_target));
+    if (s == LITRYN_OK)
+    {
+        s = litryn_vector_init(&t.authorities, a, sizeof(litryn_visual_authority),
+                               _Alignof(litryn_visual_authority));
+    }
+    if (s == LITRYN_OK)
+    {
+        s = reserve(&t.authorities, authority_count);
+    }
+    for (size_t i = 0; s == LITRYN_OK && i < authority_count; ++i)
+    {
+        s = litryn_forward_charge(&t.visits, 1, limits.visits);
+        litryn_visual_authority authority = {.kind = LITRYN_VISUAL_FORWARD_INPUT,
+                                             .scope.forward = i};
+        if (s == LITRYN_OK && i == v.forward_count)
+        {
+            authority.kind = margin_text ? LITRYN_VISUAL_MARGIN_TEXT : LITRYN_VISUAL_DIRECT_STORY;
+            authority.footer = footer;
+            authority.scope.content = admitted_content;
+        }
+        if (s == LITRYN_OK)
+        {
+            s = litryn_vector_append(&t.authorities, &authority, 1);
+        }
+    }
+    if (s == LITRYN_OK)
+    {
+        s = litryn_vector_init(&flat, a, sizeof(litryn_forward_target),
+                               _Alignof(litryn_forward_target));
+    }
+    if (s == LITRYN_OK)
+    {
+        s = litryn_vector_init(&mapped_flat, a, sizeof(size_t), _Alignof(size_t));
+    }
+    if (s == LITRYN_OK)
+    {
+        s = litryn_vector_init(&firsts, a, sizeof(size_t), _Alignof(size_t));
+    }
+    if (s == LITRYN_OK)
+    {
+        s = litryn_vector_init(&occurrences, a, sizeof(size_t), _Alignof(size_t));
+    }
+    if (s != LITRYN_OK)
+    {
+        goto done;
+    }
+    litryn_forward_answering answering = {.a = a,
+                                          .content_of = SIZE_MAX,
+                                          .v = &v,
+                                          .source = source,
+                                          .syntax = syntax,
+                                          .authored = authored,
+                                          .limits = limits,
+                                          .admission = &admission,
+                                          .planner_bytes = planner_bytes,
+                                          .answers_domain = &answers_domain,
+                                          .given = &given};
+    mapping_walk walk = {.c = &answering,
+                         .read_only = read_only,
+                         .direct_source = direct_source,
+                         .capacity = capacity};
+    if (admission.local && !read_only && direct_source && chunked)
+    {
+        bool taken = false;
+        s = chunks_taken(&answering, &t, &walk, &taken);
+        if (s == LITRYN_OK && taken && admission.verify_answers)
+        {
+            /* The independent check: the same capture made in full. */
+            litryn_visual_answers answers = {0};
+            litryn_forward_targets full = {0};
+            litryn_visual_admission whole = admission;
+            whole.local = NULL;
+            whole.answers = admission.answers ? &answers : NULL;
+            s = litryn_visual_targets_create(a, view, source, syntax, authored, limits, whole,
+                                             &full);
+            if (s == LITRYN_OK && !targets_equal(&t, &full))
+            {
+                s = LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            litryn_forward_targets_destroy(&full);
+            litryn_visual_answers_destroy(&answers);
+        }
+        if (s != LITRYN_OK || taken)
+        {
+            goto done;
+        }
+    }
+    if (admission.previous && admission.previous->spine)
+    {
+        s = answers_table(a, admission.previous, &previous_table);
+        admission.previous = &previous_table;
+    }
+    if (s == LITRYN_OK)
+    {
+        s = reserve(&flat, capacity);
+    }
+    if (s == LITRYN_OK)
+    {
+        s = reserve(&mapped_flat, v.mapping_count);
+    }
+    if (s == LITRYN_OK && chunked)
+    {
+        s = reserve(&firsts, v.records.chunk_count + 1);
+    }
+    if (s == LITRYN_OK)
+    {
+        s = reserve(&occurrences, v.occurrence_count);
+    }
+    if (s == LITRYN_OK && placement_bytes)
+    {
+        s = litryn_allocate(a, placement_bytes, _Alignof(placement), (void **)&positions);
+    }
+    if (s == LITRYN_OK && positions)
+    {
+        s = logical_positions(&v, positions, &t.placement_visits, limits.visits - t.visits);
+        if (s == LITRYN_OK)
+        {
+            s = litryn_forward_charge(&t.visits, t.placement_visits, limits.visits);
+        }
+        t.placement_bytes = placement_bytes;
+    }
+    if (s != LITRYN_OK)
+    {
+        goto done;
+    }
+    occurrences.length = v.occurrence_count;
+    mapped_flat.length = v.mapping_count;
+    walk = (mapping_walk){.c = &answering,
+                          .read_only = read_only,
+                          .direct_source = direct_source,
+                          .capacity = capacity,
+                          .out = &flat,
+                          .mapped = mapped_flat.data,
+                          .index = occurrences.data};
+    size_t *index = occurrences.data;
+    for (size_t i = 0; i < v.occurrence_count; ++i)
+    {
+        index[i] = SIZE_MAX;
+    }
+    litryn_text_cursor placed = {0};
+    size_t chunk = 0; /* The next chunk whose first target is to be recorded. */
+    size_t *chunk_targets = firsts.data;
+    for (size_t i = 0; i < v.mapping_count; ++i)
+    {
+        while (chunked && chunk < v.records.chunk_count &&
+               litryn_text_place_at(&placed, v.records.chunks, chunk)->mapping <= i)
+        {
+            chunk_targets[chunk++] = flat.length;
+        }
+        s = mapping_target(&walk, &t, i);
+        if (s != LITRYN_OK)
+        {
+            goto done;
+        }
+    }
+    while (chunked && chunk <= v.records.chunk_count)
+    {
+        chunk_targets[chunk++] = flat.length;
+    }
+    firsts.length = chunked ? v.records.chunk_count + 1 : 0;
+    for (size_t i = 0; i < v.paragraph_count; ++i)
+    {
+        s = litryn_forward_charge(&t.visits, 1, limits.visits);
+        if (s == LITRYN_OK && !read_only &&
+            caret_paragraph(litryn_text_paragraph_at(&v.records, &placed, i).record))
+        {
+            s = litryn_forward_capture_paragraph(&answering, &t, i, flat.length, capacity,
+                                                 direct_source, NULL, NULL);
+        }
+        if (s != LITRYN_OK)
+        {
+            goto done;
+        }
+    }
+    litryn_content_cursor declared = {0};
+    for (size_t i = 0; !read_only && i < v.forward_count; ++i)
+    {
+        const litryn_content_forwarded f =
+            litryn_content_forward_at(v.records.chunks, &declared, i);
+        if (!positions || f.occurrence >= v.occurrence_count)
+        {
+            s = LITRYN_ERROR_INVALID_ARGUMENT;
+            goto done;
+        }
+        s = litryn_forward_charge(&t.visits, 1, limits.visits);
+        if (s != LITRYN_OK)
+        {
+            goto done;
+        }
+        if (f.repeated || positions[f.occurrence].position == SIZE_MAX)
+        {
+            continue;
+        }
+        litryn_authored_node_info info;
+        s = litryn_authored_result_node(authored, f.content, &info);
+        if (s != LITRYN_OK)
+        {
+            goto done;
+        }
+        if (info.kind != LITRYN_AUTHORED_CONTENT || info.child_count || info.flags ||
+            info.issue_count)
+        {
+            continue;
+        }
+        litryn_authored_text_edit_request r =
+            litryn_forward_edit_request(&v, source, syntax, authored, f.content);
+        r.target_kind = LITRYN_AUTHORED_EDIT_PARAGRAPH_START;
+        litryn_authored_paragraph_gap gap;
+        litryn_authored_edit_capability cap;
+        litryn_authored_edit_measurement work;
+        size_t records = (limits.visits - t.visits) / 2;
+        if (records > limits.planner_records)
+        {
+            records = limits.planner_records;
+        }
+        if (!records)
+        {
+            s = LITRYN_ERROR_LIMIT;
+            goto done;
+        }
+        s = litryn_authored_content_gap_query(
+            &r,
+            (litryn_authored_content_scope){
+                .content = f.content, .records = records, .bytes = limits.planner_bytes},
+            0, &gap, &cap, &work);
+        if (s == LITRYN_OK)
+        {
+            s = litryn_forward_charge(&t.visits, work.authored_records_inspected, limits.visits);
+        }
+        if (s == LITRYN_OK)
+        {
+            s = litryn_forward_charge(&t.visits, work.syntax_records_inspected, limits.visits);
+        }
+        if (s == LITRYN_OK)
+        {
+            s = litryn_forward_charge(&t.planner_records, work.authored_records_inspected,
+                                      SIZE_MAX);
+        }
+        if (s == LITRYN_OK)
+        {
+            s = litryn_forward_charge(&t.planner_records, work.syntax_records_inspected, SIZE_MAX);
+        }
+        if (s == LITRYN_OK)
+        {
+            s = litryn_forward_charge(&t.planner_bytes, work.context_bytes_inspected, SIZE_MAX);
+        }
+        if (s != LITRYN_OK)
+        {
+            goto done;
+        }
+        if (cap != LITRYN_AUTHORED_EDIT_CAPABLE || gap.slot_count != 1 || gap.slot)
+        {
+            continue;
+        }
+        if (flat.length + t.extras.length == capacity || t.gap_targets == limits.gap_targets)
+        {
+            s = LITRYN_ERROR_LIMIT;
+            goto done;
+        }
+        const litryn_forward_target target = {.authority = i,
+                                              .occurrence = f.occurrence,
+                                              .owner = f.content,
+                                              .logical_start = positions[f.occurrence].position,
+                                              .kind = LITRYN_FORWARD_TARGET_GAP,
+                                              .paragraph = SIZE_MAX,
+                                              .gap_position = gap.position};
+        s = litryn_vector_append(&t.extras, &target, 1);
+        if (s != LITRYN_OK)
+        {
+            goto done;
+        }
+        ++t.gap_targets;
+    }
+    /* Empty/suppressed-only Text leaves cannot become visual targets. */
+    size_t *mapped = mapped_flat.data;
+    const litryn_forward_target *made = flat.data;
+    for (size_t i = 0; i < v.mapping_count; ++i)
+    {
+        s = litryn_forward_charge(&t.visits, 1, limits.visits);
+        if (s != LITRYN_OK)
+        {
+            goto done;
+        }
+        if (mapped[i] != SIZE_MAX && !made[mapped[i]].logical_length)
+        {
+            mapped[i] = SIZE_MAX;
+        }
+    }
+    /* The targets made at mappings, by chunk. */
+    const size_t chunks = chunked ? v.records.chunk_count : 1;
+    const litryn_allocator held_by = admission.records.allocate ? admission.records : a;
+    s = litryn_forward_spine_create(held_by, chunks, &t.spine);
+    placed = (litryn_text_cursor){0};
+    for (size_t i = 0; s == LITRYN_OK && i < chunks; ++i)
+    {
+        const size_t first = chunked ? chunk_targets[i] : 0;
+        const size_t end = chunked ? chunk_targets[i + 1] : flat.length;
+        const litryn_text_place *place =
+            chunked ? litryn_text_place_at(&placed, v.records.chunks, i) : NULL;
+        litryn_forward_held h = held_at(place, first);
+        const size_t m1 = place ? place->mapping + place->chunk->mapping_count : v.mapping_count;
+        s = chunk_pack(held_by, &h, made + first, end - first, mapped + h.mapping, m1 - h.mapping,
+                       &h.chunk);
+        t.spine->held[i] = held_view(h);
+    }
+    t.held_targets = flat.length;
+    if (s == LITRYN_OK && admission.answers)
+    {
+        s = answers_build(a, admission.lineage, answers_domain, &given, admission.answers);
+    }
+    /* Exact when every answer is capable and each a target's token. */
+    litryn_visual_answers tokens = {0};
+    if (s == LITRYN_OK && admission.answers)
+    {
+        s = answers_sized(a, admission.lineage, answers_domain, flat.length, &tokens);
+    }
+    if (s == LITRYN_OK && admission.answers)
+    {
+        answers_add(&tokens, made, flat.length);
+        const litryn_u64 *pairs = given.data;
+        bool exact = tokens.count == admission.answers->count;
+        for (size_t k = 0; exact && k < given.length; k += 2)
+        {
+            exact = pairs[k + 1] == 1 && answer_of(&tokens, pairs[k]) == 1;
+        }
+        admission.answers->exact = exact;
+    }
+    litryn_visual_answers_destroy(&tokens);
+done:
+    litryn_vector_destroy(&given);
+    litryn_deallocate(a, positions, placement_bytes, _Alignof(placement));
+    litryn_vector_destroy(&occurrences);
+    litryn_vector_destroy(&firsts);
+    litryn_vector_destroy(&mapped_flat);
+    litryn_vector_destroy(&flat);
+    litryn_visual_answers_destroy(&previous_table);
+    if (s != LITRYN_OK)
+    {
+        litryn_forward_targets_destroy(&t);
+    }
+    else
+    {
+        /* Made in full: every target. */
+        t.work.made = t.work.made || t.work.copied ? t.work.made : litryn_forward_target_count(&t);
+        *out = t;
+    }
+    return s;
+}

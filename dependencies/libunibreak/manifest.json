@@ -1,0 +1,181 @@
+{
+  "repository": "https://github.com/adah1972/libunibreak",
+  "commit": "bc89397f374af46dfd4870fb19aa44ae0a609a93",
+  "upstream_unicode": "17.0.0",
+  "upstream_uax14_revision": 55,
+  "license": "zlib/libpng",
+  "litryn_patch": "unicode-18.0.0-uax14-57",
+  "unicode": "18.0.0",
+  "uax14_revision": 57,
+  "files": [
+    {
+      "path": "LICENCE",
+      "sha256": "0c57e2ec42ece17791a75d2f9b2f8e0663181be008667a507f765b3ef22522db",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "0c57e2ec42ece17791a75d2f9b2f8e0663181be008667a507f765b3ef22522db"
+    },
+    {
+      "path": "LITRYN_PATCHES.md",
+      "sha256": "154ee9ce50ebe1762f96b3fa6b711e98d9332b35f14e31027152a258a316c30b",
+      "classification": "LITRYN PATCH"
+    },
+    {
+      "path": "README.md",
+      "sha256": "d0a38b8f363d6510df16410e8a29d0d033eb32544b34ec6df17bbde02126f8a9",
+      "classification": "LITRYN PATCH",
+      "upstream_sha256": "5170b576f470a132be3c754681103e7be5ca484fecc7970e115af79566c448e3"
+    },
+    {
+      "path": "regenerate.py",
+      "sha256": "79f67dc7c236e1cc4999a6785d7344c42f8a47a1be7c8339041a7af87d605471",
+      "classification": "LITRYN PATCH"
+    },
+    {
+      "path": "src/eastasianwidthdata.c",
+      "sha256": "2af1d1f8276a2b030c12b3012e01671e5b775e4eb0a3991673024a45de79bfa1",
+      "classification": "GENERATED FROM UNICODE 18 DATA",
+      "upstream_sha256": "cfdc4c2abb651092cfa92fa8004a8dc7ae1e82841912720cb2b627b02534fab7"
+    },
+    {
+      "path": "src/eastasianwidthdef.c",
+      "sha256": "f609d5915e4cf7572765e66aaa8bda6d315cc8ec89e01085c92683a2b1edd42d",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "f609d5915e4cf7572765e66aaa8bda6d315cc8ec89e01085c92683a2b1edd42d"
+    },
+    {
+      "path": "src/eastasianwidthdef.h",
+      "sha256": "181068f45ca8a6ada6acf3567caee7d86ce12a30c077949b1e7dc3738b4d2707",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "181068f45ca8a6ada6acf3567caee7d86ce12a30c077949b1e7dc3738b4d2707"
+    },
+    {
+      "path": "src/expand_single.sed",
+      "sha256": "f2e09f6a4a5bc5051fad43c637198e9bd48f7d54928c97e4c48c369a537abdb1",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "f2e09f6a4a5bc5051fad43c637198e9bd48f7d54928c97e4c48c369a537abdb1"
+    },
+    {
+      "path": "src/extract_data.sed",
+      "sha256": "aa2b7c88a44244389da7ca3e823ef5b12433f9f054441c6d4e20989ac7da37ab",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "aa2b7c88a44244389da7ca3e823ef5b12433f9f054441c6d4e20989ac7da37ab"
+    },
+    {
+      "path": "src/generate_east_asian_width.py",
+      "sha256": "52442bebf36401c87ca57f75670c955f21b6eede33939ad62ae5cf92c921dbaf",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "52442bebf36401c87ca57f75670c955f21b6eede33939ad62ae5cf92c921dbaf"
+    },
+    {
+      "path": "src/generate_linebreak_aux.py",
+      "sha256": "7efff6413e79f2473c292847289cd35cc6f44b7f226ede750b8d5812978cb132",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "7efff6413e79f2473c292847289cd35cc6f44b7f226ede750b8d5812978cb132"
+    },
+    {
+      "path": "src/generate_linebreakdata.py",
+      "sha256": "082f5b0f834b2e093340ba59f62c464478e982172b2a92c9e4876a9f5a02a650",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "082f5b0f834b2e093340ba59f62c464478e982172b2a92c9e4876a9f5a02a650"
+    },
+    {
+      "path": "src/linebreak.c",
+      "sha256": "23606d633c175f5049d6c8a6ebe8a6965a4a1efbd931fba3c3050490918f764e",
+      "classification": "LITRYN PATCH",
+      "upstream_sha256": "b3e358b4853b50fd13172a0f939bc7487cca680ce5c53ecf5f52fdb16de0f249"
+    },
+    {
+      "path": "src/linebreak.h",
+      "sha256": "394d9879d87d6a9930a42a9256c0b732417bbac30d051138b1a0da7c18347538",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "394d9879d87d6a9930a42a9256c0b732417bbac30d051138b1a0da7c18347538"
+    },
+    {
+      "path": "src/linebreakauxdata.c",
+      "sha256": "ab0f421aacdf9f39004d8602228fe3005af43071db21f12080bb9d55e2615526",
+      "classification": "GENERATED FROM UNICODE 18 DATA",
+      "upstream_sha256": "09b9327653433d22cc1c3ff4cbdd176abe577286365275cc70617a79adea29db"
+    },
+    {
+      "path": "src/linebreakdata.c",
+      "sha256": "eb23f9ad401009eeab8008d04c22f7a7cbf9802bee9cf514c37a6275b90caf09",
+      "classification": "GENERATED FROM UNICODE 18 DATA",
+      "upstream_sha256": "d2a1008ad93a15c15389e5cdd3c2d21b5e03820ed9daeee5a5a902ef56649719"
+    },
+    {
+      "path": "src/linebreakdata1.tmpl",
+      "sha256": "cdd77f9b59a3604ce1ef34e3bfce1ea1be63c545353a9bd58fc9ddf07f95f2b6",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "cdd77f9b59a3604ce1ef34e3bfce1ea1be63c545353a9bd58fc9ddf07f95f2b6"
+    },
+    {
+      "path": "src/linebreakdef.c",
+      "sha256": "76256c955a31995bf7a62c8d4d7a836ba95330ce26e05e3b8e9dfcf6b709908c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "76256c955a31995bf7a62c8d4d7a836ba95330ce26e05e3b8e9dfcf6b709908c"
+    },
+    {
+      "path": "src/linebreakdef.h",
+      "sha256": "4ab12c345343555f96d70f87ac8495332c19fa4543d225f01a2780ecb513f5ba",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "4ab12c345343555f96d70f87ac8495332c19fa4543d225f01a2780ecb513f5ba"
+    },
+    {
+      "path": "src/unibreakbase.c",
+      "sha256": "aa44089bcde4bf6cedb387af7bed3ba58d02d3a2c1202b306812a0be74bc0834",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "aa44089bcde4bf6cedb387af7bed3ba58d02d3a2c1202b306812a0be74bc0834"
+    },
+    {
+      "path": "src/unibreakbase.h",
+      "sha256": "0fd4a6eb7264f984a7e30d72b37733f876e4badca894480fe77afff5f8c8dc2c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "0fd4a6eb7264f984a7e30d72b37733f876e4badca894480fe77afff5f8c8dc2c"
+    },
+    {
+      "path": "src/unibreakdef.c",
+      "sha256": "a15be5ff2799dba49d895e9a1b16a5cedd7e0fb46199eef2e3604f8259ab35d3",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "a15be5ff2799dba49d895e9a1b16a5cedd7e0fb46199eef2e3604f8259ab35d3"
+    },
+    {
+      "path": "src/unibreakdef.h",
+      "sha256": "f07d44ee793da606825a0d871c6041b48b6d55c530adaf05d50e56925dcc964c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "f07d44ee793da606825a0d871c6041b48b6d55c530adaf05d50e56925dcc964c"
+    },
+    {
+      "path": "src/unicode_data_property.py",
+      "sha256": "cc36152fccd06b5af46546293ec3667f4b50a22c893021accb5bb75046e3f335",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "cc36152fccd06b5af46546293ec3667f4b50a22c893021accb5bb75046e3f335"
+    }
+  ],
+  "unicode_inputs": [
+    {
+      "path": "../../tests/unicode/data/LineBreak.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/LineBreak.txt",
+      "sha256": "ae8cf1970c73f3f1a12d77852df96c4b2b1723ca8b388e36bb5739250c6849de"
+    },
+    {
+      "path": "../../tests/unicode/data/EastAsianWidth.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/EastAsianWidth.txt",
+      "sha256": "a0cf29eacd00cfcaec4381c6b7c281685f18dbb4e7ff82b4076ccb342ca839aa"
+    },
+    {
+      "path": "../../tests/unicode/data/DerivedGeneralCategory.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedGeneralCategory.txt",
+      "sha256": "d6b151d2d40ee9b1876d26f417980f45ffae47b6055ccf7203cb31f07a030f94"
+    },
+    {
+      "path": "../../tests/unicode/data/emoji-data.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/emoji/emoji-data.txt",
+      "sha256": "80d00f8e616a0ef27fd6b8de3b758c06383b5d917e2977709578e68baf733bf1"
+    },
+    {
+      "path": "../../tests/unicode/data/LineBreakTest.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/auxiliary/LineBreakTest.txt",
+      "sha256": "fd9ff9eca411080085b41471bba79ae19d9db2e16924f9770b8509f1affd3f95"
+    }
+  ]
+}
