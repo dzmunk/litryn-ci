@@ -1474,7 +1474,7 @@ static const edit_case edit_cases[] = {
     {23, EDIT_ERASE, 1, 22, AT_RANGE, "", 0, true, 1, 22, "d\n-- [ comment ] \n", 18, CLASS_ADMITS},
     {24, EDIT_ERASE, 1, 18, AT_RANGE, "", 0, true, 1, 17, "", 0, CLASS_ADMITS},
     {25, EDIT_ERASE, 1, 4, AT_RANGE, "", 0, true, 1, 3, "", 0, CLASS_JOINED},
-    {26, EDIT_ERASE, 2, 6, AT_RANGE, "", 0, false, 7, 0, "", 0, CLASS_SAME},
+    {26, EDIT_ERASE, 2, 6, AT_RANGE, "", 0, true, 1, 5, "\\-", 2, CLASS_ADMITS},
     {27, EDIT_ERASE, 10, 49, AT_RANGE, "", 0, true, 9, 40, "}\\emph{", 7, CLASS_SPACE_BESIDE},
     {28, EDIT_ERASE, 0, 15, AT_RANGE, "", 0, true, 0, 15, "", 0, CLASS_BLANK_ENDPOINT},
     {29, EDIT_REPLACE, 5, 25, AT_RANGE, "X", 1, true, 5, 20, "X", 1, CLASS_SAME},
@@ -3812,7 +3812,8 @@ static const edit_case edit_cases[] = {
      * 1032) keeps the line endings, as its twin does. Strong over a range holding the comment
      * refuses. Deleting a letter beside the comment keeps its line endings, any `\space` on the
      * text's line where the comment's space reads nothing; so does a typed line break beside it.
-     * Typing over just its space joins the words, Enter over it is Enter at its start. Then the
+     * Typing over just its space joins the words. Enter over a selection keeps the comments it
+     * holds, after the text before it, an indented one as far in as that text. Then the
      * same edits without the comment, whose bytes these follow, and Enter at the end of a story's
      * last paragraph whose comment line follows it (comment_follows at the body's end; 994 and 1006
      * witness it beside a following paragraph). */
@@ -3922,8 +3923,8 @@ static const edit_case edit_cases[] = {
     {1024, EDIT_BACKSPACE, 10, 10, AT_BEFORE, "", 0, true, 2, 8, "-- c\nAx", 7, CLASS_ADMITS},
     {1025, EDIT_BACKSPACE, 16, 16, AT_BEFORE, "", 0, true, 10, 7, "c\n-- c\n", 7, CLASS_ADMITS},
     {1010, EDIT_REPLACE, 1, 7, AT_RANGE, "X", 1, true, 1, 7, "XB\n-- c\n", 8, CLASS_ADMITS},
-    {1011, EDIT_RANGE_ENTER, 1, 9, AT_RANGE, "", 0, true, 1, 8, "\n\n", 2, CLASS_ADMITS},
-    {1011, EDIT_RANGE_ENTER, 2, 8, AT_RANGE, "", 0, true, 3, 0, "\n\n", 2, CLASS_ADMITS},
+    {1011, EDIT_RANGE_ENTER, 1, 9, AT_RANGE, "", 0, true, 1, 8, "\n-- c\n\n", 7, CLASS_ADMITS},
+    {1011, EDIT_RANGE_ENTER, 2, 8, AT_RANGE, "", 0, true, 8, 0, "\n", 1, CLASS_ADMITS},
     {1026, EDIT_ERASE, 1, 11, AT_RANGE, "", 0, true, 1, 11, "C\n-- c\n", 7, CLASS_ADMITS},
     {1026, EDIT_ERASE, 8, 11, AT_RANGE, "", 0, true, 8, 3, "", 0, CLASS_ADMITS},
     {1027, EDIT_BACKSPACE, 16, 16, AT_BEFORE, "", 0, true, 10, 7, "b\n-- c\n", 7, CLASS_ADMITS},
@@ -3970,7 +3971,7 @@ static const edit_case edit_cases[] = {
      CLASS_SAME},
     {1011, EDIT_REPLACE, 2, 8, AT_RANGE, "X", 1, true, 2, 8, "XyB\n-- c\n", 9, CLASS_ADMITS},
     {1015, EDIT_REPLACE, 2, 3, AT_RANGE, "X", 1, true, 2, 1, "X", 1, CLASS_SAME},
-    {1010, EDIT_RANGE_ENTER, 1, 7, AT_RANGE, "", 0, true, 2, 0, "\n\n", 2, CLASS_ADMITS},
+    {1010, EDIT_RANGE_ENTER, 1, 7, AT_RANGE, "", 0, true, 7, 0, "\n", 1, CLASS_ADMITS},
     {1014, EDIT_RANGE_ENTER, 1, 2, AT_RANGE, "", 0, true, 2, 0, "\n", 1, CLASS_SAME},
     {1010, EDIT_REPLACE, 1, 7, AT_RANGE, "\n", 1, true, 1, 7, "\\newline()B\n-- c\n", 17,
      CLASS_ADMITS},
@@ -3978,7 +3979,8 @@ static const edit_case edit_cases[] = {
     {1022, EDIT_REPLACE, 4, 10, AT_RANGE, "X", 1, true, 1, 9, "\n-- c\nAxX", 9, CLASS_ADMITS},
     {1013, EDIT_REPLACE, 1, 17, AT_RANGE, "X", 1, true, 1, 17, "XB\r\n  -- c\r\n-- d\r\n", 18,
      CLASS_ADMITS},
-    {1013, EDIT_RANGE_ENTER, 1, 17, AT_RANGE, "", 0, true, 3, 0, "\r\n\r\n", 4, CLASS_ADMITS},
+    {1013, EDIT_RANGE_ENTER, 1, 17, AT_RANGE, "", 0, true, 3, 14, "-- c\r\n-- d\r\n\r\n", 14,
+     CLASS_ADMITS},
     /* The former caret tests' fragment ranges (`test_text_ranges.h`): each Source range over
      * explicit spaces, escapes, line endings, wrappers and folded whitespace, selected and
      * deleted: each deletes exactly its range, a story's whole text emptying its braces. */

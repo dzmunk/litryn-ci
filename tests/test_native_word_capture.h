@@ -272,14 +272,12 @@ static bool capture_unit_checks(const litryn_native_edit *index, size_t count,
     CHECK(a.outcome == LITRYN_NATIVE_EDIT_CARET && b.outcome == LITRYN_NATIVE_EDIT_CARET &&
           a.stop.logical == low && b.stop.logical == high);
     /* Ctrl+Up from inside its paragraph is the paragraph's start; Ctrl+Down the next one's. */
-    CHECK(litryn_native_edit_unit_step(index, id, stop, LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH, false,
-                                       &a) == LITRYN_OK);
+    CHECK(litryn_native_edit_paragraph_step(index, id, stop, false, &a) == LITRYN_OK);
     CHECK(a.outcome != LITRYN_NATIVE_EDIT_CARET || a.stop.logical <= low ||
           (a.stop.logical == low));
     if (own.start != low)
         CHECK(a.outcome == LITRYN_NATIVE_EDIT_CARET && a.stop.logical == low);
-    CHECK(litryn_native_edit_unit_step(index, id, stop, LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH, true,
-                                       &b) == LITRYN_OK);
+    CHECK(litryn_native_edit_paragraph_step(index, id, stop, true, &b) == LITRYN_OK);
     CHECK(b.outcome != LITRYN_NATIVE_EDIT_CARET || b.stop.logical >= high);
     return true;
 }

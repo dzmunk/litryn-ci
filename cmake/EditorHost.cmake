@@ -58,7 +58,7 @@ if(LITRYN_BUILD_EDITOR)
     # said alike by `litryn compile` and the editor's worker.
     add_library(litryn_live_session STATIC app/live_session.c app/live_session_calls.c app/live_session_chunks.c
         app/live_session_format.c app/live_session_local.c app/live_session_objects.c app/live_session_reveal.c
-        app/live_session_keys.c app/live_session_paste.c app/live_session_selection.c app/live_session_space.c app/live_session_typing.c
+        app/live_session_keys.c app/live_session_landing.c app/live_session_opened.c app/live_session_paste.c app/live_session_selection.c app/live_session_space.c app/live_session_typing.c
         app/live_session_text_formats.c app/live_session_text_shown.c app/live_session_text_values.c
         app/live_session_typed_formats.c
         app/source_trial.c
@@ -103,7 +103,7 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
     # The editor session's cases, one executable a subject (tests/test_editor_session_<subject>.c,
     # the checks they share in tests/test_editor_session.h).
     set(LITRYN_EDITOR_SESSION_SUBJECTS journal generated inputs typography paragraphs scopes tables
-        publication blocks structure inline formats objects frames maths general spaces keys)
+        publication blocks structure inline formats objects frames maths general spaces keys groups)
     foreach(subject IN LISTS LITRYN_EDITOR_SESSION_SUBJECTS)
         set(target litryn_editor_session_${subject}_tests)
         add_executable(${target} tests/test_editor_session_${subject}.c tests/test_allocator.c)
@@ -117,7 +117,7 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
     # in about 25 minutes), as subject:shards; each subject's check proves its shards take every
     # case exactly once.
     foreach(entry journal:3 generated:1 inputs:1 typography:1 publication:1 blocks:1 structure:1
-            inline:2 formats:3 objects:1 frames:2 maths:2 general:1 spaces:2 keys:2)
+            inline:2 formats:3 objects:1 frames:2 maths:2 general:1 spaces:2 keys:2 groups:2)
         string(REPLACE ":" ";" entry "${entry}")
         list(GET entry 0 subject)
         list(GET entry 1 shards)

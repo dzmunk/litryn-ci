@@ -2149,6 +2149,27 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
         return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_EMPTY_BLOCK, work, out_plan,
                                        out_disposition, out_capability, out_measurement);
     }
+    /* A selection may leave a scope no text: on either side of a break inside it, or all of it. */
+    bool emptied = false;
+    for (size_t w = 0; from != to && !emptied && w < count; ++w)
+    {
+        bool left = false;
+        bool right = false;
+        status = flow_blank(r, path[wrappers[w]].interior_start, from, &left, &work);
+        status = status == LITRYN_OK
+                     ? flow_blank(r, to, path[wrappers[w]].interior_end, &right, &work)
+                     : status;
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        emptied = before && after ? left || right : left && right;
+    }
+    if (emptied)
+    {
+        return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY, work,
+                                       out_plan, out_disposition, out_capability, out_measurement);
+    }
     const size_t box_end = box->whole.start + box->whole.length;
     /* The line endings a paragraph written before or after the heading needs. */
     size_t lead_lines = 0;
@@ -2522,8 +2543,7 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
             lead = from;
         }
         /* The caret goes to the rest's first text: in this Text, or in the scopes and blocks the
-         * rest starts with. A selection's end at a scope's edge would leave the scope empty, and
-         * refuses. */
+         * rest starts with. */
         size_t caret = spaces;
         for (size_t i = depth; separated && i-- > container + 1;)
         {
@@ -2541,16 +2561,6 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
              * gives the caret no text to stand in: refused, pending a caret on its stop. */
             edge = caret == SIZE_MAX;
             caret = edge ? spaces : caret;
-        }
-        for (size_t w = 0; status == LITRYN_OK && !edge && from != to && w < count; ++w)
-        {
-            bool empty = false;
-            status = flow_blank(r, path[wrappers[w]].interior_start, from, &empty, &work);
-            if (status == LITRYN_OK && !empty)
-            {
-                status = flow_blank(r, to, path[wrappers[w]].interior_end, &empty, &work);
-            }
-            edge = empty;
         }
         /* Spaces the rest starts with stay as written, showing nothing at its start, so a join
          * gives the bytes back; the caret goes past them to the rest's first text. */

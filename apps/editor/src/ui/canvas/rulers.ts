@@ -229,6 +229,17 @@ function storeChanges(ui: UiContext, schedule: (again?: boolean) => void) {
     ];
 }
 
+/** Tells the width of `corner` once it is laid out, before the frame that shows it first is drawn:
+ * asked for, everything that waits to be laid out would be, at once. Returns what stops it. */
+function onceLaidOut(corner: HTMLElement, tell: (width: number) => void) {
+    const sizes = new ResizeObserver(([change]) => {
+        sizes.disconnect();
+        tell(change!.borderBoxSize[0]!.inlineSize);
+    });
+    sizes.observe(corner);
+    return () => sizes.disconnect();
+}
+
 /** Lays the rulers over the top and left edges of the page frame in `pane`, its scroll bars left
  * clear, while the workspace shows them and there is a page to measure. */
 export function createRulers(ui: UiContext, pane: HTMLElement) {
@@ -238,12 +249,14 @@ export function createRulers(ui: UiContext, pane: HTMLElement) {
     const parts = [corner, top.strip, left.strip];
     for (const part of parts) part.setAttribute('aria-hidden', 'true');
     pane.append(...parts);
-    const depth = corner.offsetWidth;
+    // How far they reach into the view; nothing until they are laid out.
+    let depth = 0;
     let fresh = true,
         // The document in whose next animation frame the rulers are placed, and that frame's id.
         wanted: { shown: Document; id: number } | null = null;
     const place = () => {
         wanted = null;
+        if (!depth) return;
         const frame = pane.querySelector<HTMLIFrameElement>('iframe#native-frame');
         const { selection, workspace } = ui.store.get();
         const shown = rulersShown(workspace);
@@ -270,6 +283,10 @@ export function createRulers(ui: UiContext, pane: HTMLElement) {
     const sizes = new ResizeObserver(() => schedule());
     sizes.observe(pane);
     const stops = [
+        onceLaidOut(corner, (width) => {
+            depth = width;
+            place();
+        }),
         frameScrolls(pane, () => schedule()),
         () => sizes.disconnect(),
         ...storeChanges(ui, schedule),

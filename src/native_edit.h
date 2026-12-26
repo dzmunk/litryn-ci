@@ -620,18 +620,18 @@ litryn_result litryn_native_edit_unit_range(const litryn_native_edit *, litryn_i
                                             size_t stop, litryn_native_edit_unit,
                                             litryn_native_edit_hit *start,
                                             litryn_native_edit_hit *end);
-/* Word's Ctrl+Down and Ctrl+Up by unit (selection extension included): forward, the start of the
- * unit after the one holding STOP's text; backward, the start of the unit holding it, or of the
- * one before when STOP is at that start already. NONE past the first or last unit held, or at a
- * stop of no text. O(unit lengths + log n) visits, zero allocation. */
-litryn_result litryn_native_edit_unit_step(const litryn_native_edit *, litryn_inspection_identity,
-                                           size_t stop, litryn_native_edit_unit, bool forward,
-                                           litryn_native_edit_hit *);
-/* The logical start (`end` false) or end stop of TARGET's text: its first or last text cell in
- * the logical order; NONE when it holds none (Ctrl+A takes a story's text from its first target
- * holding text to its last). O(cells of the target) visits. */
-litryn_result litryn_native_edit_target_edge(const litryn_native_edit *, litryn_inspection_identity,
-                                             size_t target, bool end, litryn_native_edit_hit *);
+/* Ctrl+Home and Ctrl+End: the first (`end` false) or last caret position of the text holding STOP,
+ * its navigation group's, an empty paragraph's or an empty line's too (Ctrl+A takes the text from
+ * one to the other). O(log n + a line's placements) visits, no allocation. */
+litryn_result litryn_native_edit_text_edge(const litryn_native_edit *, litryn_inspection_identity,
+                                           size_t stop, bool end, litryn_native_edit_hit *);
+/* Ctrl+Down and Ctrl+Up (selection extension included): forward, the start of the paragraph after
+ * STOP's, an empty one too, and in the last one the text's end; backward, the start of STOP's own,
+ * or of the one before when STOP is at that start already, NONE before the text's first.
+ * O(paragraph lengths + log n) visits, no allocation. */
+litryn_result litryn_native_edit_paragraph_step(const litryn_native_edit *,
+                                                litryn_inspection_identity, size_t stop,
+                                                bool forward, litryn_native_edit_hit *);
 /* The stop of TARGET at the logical position, its side the wanted one (`after`) where the position
  * has it; NONE where no caret stands there. O(log n + cells at the position) visits. */
 litryn_result litryn_native_edit_target_place(const litryn_native_edit *,

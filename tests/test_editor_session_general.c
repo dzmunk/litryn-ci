@@ -443,10 +443,10 @@ static bool clearing_cells(void)
          GE_HEAD "\\table{\n  \\row{Red ca | ort}\n  \\row{Green | Starboard}\n}\n}\n"},
         {GE_HEAD "\\table{\n  \\row{Red ca[n | Port}\n  \\row{Gre]en | Starboard}\n}\n}\n",
          GENERAL_BACKSPACE, NULL,
-         GE_HEAD "\\table{\n  \\row{Red ca | }\n  \\row{en | Starboard}\n}\n}\n"},
+         GE_HEAD "\\table{\n  \\row{Red ca | \\cell{}}\n  \\row{en | Starboard}\n}\n}\n"},
         {GE_HEAD "\\table{\n  \\row{Red ca[n | Port}\n  \\row{Gre]en | Starboard}\n}\n}\n",
          GENERAL_TYPE, "a|b",
-         GE_HEAD "\\table{\n  \\row{Red caa\\|b | }\n  \\row{en | Starboard}\n}\n}\n"},
+         GE_HEAD "\\table{\n  \\row{Red caa\\|b | \\cell{}}\n  \\row{en | Starboard}\n}\n}\n"},
         {GE_HEAD "\\table{\n  \\row{\\cell{One [\\strong{two}} | \\cell{\\emph{thr]ee}}}\n}\n}\n",
          GENERAL_DELETE, NULL,
          GE_HEAD "\\table{\n  \\row{\\cell{One } | \\cell{\\emph{ee}}}\n}\n}\n"},
@@ -459,14 +459,14 @@ static bool clearing_cells(void)
     return true;
 }
 
-/* Literal text joins as text (EDITING "The general edit"): a literal group's or `\verbatim`'s text
- * a join brings into a paragraph is written as typing writes it, a literal-group block taking text
- * is written with an ordinary body, and `\verbatim` takes a paragraph of text alone, staying apart
- * from one holding anything else. */
+/* Literal text joins as text (EDITING "The general edit"): prose in a literal group is written in
+ * braces by the edit that changes it, `\verbatim`'s text a join brings into a paragraph as typing
+ * writes it, and `\verbatim` takes a paragraph of text alone, staying apart from one holding
+ * anything else, its closer on the line of its own it had. */
 static bool literal_joins(void)
 {
     static const general_row rows[] = {
-        /* A literal-group heading the join brings text into takes an ordinary body. */
+        /* A heading written as a literal group which the join brings text into. */
         {GE_HEAD "\\heading[[Literal te" GE_FROM "xt]]\n\nR" GE_TO
                  "un \\verb{tool --help} to list.}\n",
          GENERAL_DELETE, NULL,
@@ -487,19 +487,19 @@ static bool literal_joins(void)
         {GE_HEAD "Code:\n\n\\verbatim{\n  local x\n  en" GE_FROM "d\n}\n\nA" GE_TO
                  " level \\verb[=[t[i]]=] and \\{.}\n",
          GENERAL_DELETE, NULL,
-         GE_HEAD "Code:\n\n\\verbatim{\n  local x\n  en}\n\n level "
+         GE_HEAD "Code:\n\n\\verbatim{\n  local x\n  en\n}\n\n level "
                  "\\verb[=[t[i]]=] and \\{.}\n"},
         {GE_HEAD "Code:\n\n\\verbatim{\n  lit" GE_FROM "eral\n}\n\nS" GE_TO "ee \\strong{this}.}\n",
          GENERAL_DELETE, NULL,
-         GE_HEAD "Code:\n\n\\verbatim{\n  lit}\n\nee "
+         GE_HEAD "Code:\n\n\\verbatim{\n  lit\n}\n\nee "
                  "\\strong{this}.}\n"},
         {GE_HEAD "Code:\n\n\\verbatim{\n  lit" GE_FROM "eral\n}\n\nS" GE_TO "ee \\strong{this}.}\n",
          GENERAL_TYPE, "Q",
-         GE_HEAD "Code:\n\n\\verbatim{\n  litQ}\n\nee "
+         GE_HEAD "Code:\n\n\\verbatim{\n  litQ\n}\n\nee "
                  "\\strong{this}.}\n"},
         {GE_HEAD "Code:\n\n\\verbatim{\n  lit" GE_FROM "eral\n}\n\nS" GE_TO "ee \\strong{this}.}\n",
          GENERAL_ENTER, NULL,
-         GE_HEAD "Code:\n\n\\verbatim{\n  lit}\n\nee "
+         GE_HEAD "Code:\n\n\\verbatim{\n  lit\n}\n\nee "
                  "\\strong{this}.}\n"},
         /* `\\verbatim` standing in a paragraph, and one written as a literal group. */
         {GE_HEAD "Text to" GE_FROM "o,\n\\verbatim{t" GE_TO
@@ -507,11 +507,10 @@ static bool literal_joins(void)
          GENERAL_DELETE, NULL, GE_HEAD "Text toool report\nafter which it goes on.}\n"},
         {GE_HEAD "Own" GE_FROM ".\n\n\\verbatim[=[\n\\" GE_TO "heading{Literal}\n]=]\n\nEnd.}\n",
          GENERAL_DELETE, NULL, GE_HEAD "Ownheading\\{Literal\\}\n\nEnd.}\n"},
-        /* Enter: `\\verbatim` opens again with its lines' indentation; a literal group stays one.
-         */
+        /* Enter: `\\verbatim` opens again with its lines' indentation, and in its literal group. */
         {GE_HEAD "Own.\n\n\\verbatim[=[\n\\heading{Lit" GE_FROM "eral}\n]=]\n\nS" GE_TO "ee.}\n",
          GENERAL_ENTER, NULL,
-         GE_HEAD "Own.\n\n\\verbatim[=[\n\\heading{Lit]=]\n\nee.}"
+         GE_HEAD "Own.\n\n\\verbatim[=[\n\\heading{Lit\n]=]\n\nee.}"
                  "\n"},
         {GE_HEAD "Spaces: \\verb{a  b   " GE_FROM "c}.\n\n\\verbatim{\n    " GE_TO
                  "-- A line.\n      x\n}\n\nEnd.}\n",
@@ -519,23 +518,23 @@ static bool literal_joins(void)
          GE_HEAD "Spaces: \\verb{a  b   }\n\n\\verbatim{\n    -- A "
                  "line.\n      x\n}\n\nEnd.}\n"},
         {GE_HEAD "\\heading[[Literal te" GE_FROM "xt]]\n\nR" GE_TO "un.}\n", GENERAL_ENTER, NULL,
-         GE_HEAD "\\heading[[Literal te]]\n\nun.}\n"},
+         GE_HEAD "\\heading{Literal te}\n\nun.}\n"},
         /* A paragraph of text alone joins `\\verbatim` as its characters. */
         {GE_HEAD "Code:\n\n\\verbatim{\n  local x\n  en" GE_FROM "d\n}\n\nA" GE_TO
                  " level \\verb{t  i} here.}\n",
          GENERAL_DELETE, NULL,
          GE_HEAD "Code:\n\n\\verbatim{\n  local x\n  en level t  i "
-                 "here.}}\n"},
-        /* Inline literal groups close and open again as wrappers do. */
+                 "here.\n}}\n"},
+        /* A `\\verb` closes as wrappers do, and prose in a literal group opens in braces. */
         {GE_HEAD "A \\verb[=[t[i[j]" GE_FROM "]]=].\n\n\\format(font-size: 10pt)[[" GE_TO
                  "Any {x} here]]\n\nEnd.}\n",
          GENERAL_DELETE, NULL,
          GE_HEAD "A \\verb[=[t[i[j]]=]\\format(font-size: "
-                 "10pt)[[Any {x} here]]\n\nEnd.}\n"},
+                 "10pt){Any \\{x\\} here}\n\nEnd.}\n"},
     };
     CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "literal joins"));
-    puts("PASS literal text joins as text; a literal-group block taking text is written with an "
-         "ordinary body; \\verbatim takes text alone and stays apart from anything else");
+    puts("PASS literal text joins as text; prose in a literal group is written in braces where an "
+         "edit changes it; \\verbatim takes text alone and stays apart from anything else");
     return true;
 }
 
@@ -559,10 +558,31 @@ static bool code_delimiters(void)
         {GE_HEAD "See \\verb{o" GE_FROM "ne {two}} and \\verb[[th" GE_TO "ree]] now.}\n",
          GENERAL_DELETE, NULL, GE_HEAD "See \\verb{o}\\verb[[ree]] now.}\n"},
         {GE_HEAD "See \\verb{" GE_FROM "one" GE_TO "} now.}\n", GENERAL_ENTER, NULL,
-         GE_HEAD "See \n\n now.}\n"},
+         GE_HEAD "See\\space\n\n\\space()now.}\n"},
     };
     CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "code delimiters"));
     puts("PASS a \\verb's delimiters follow the text an edit leaves in it");
+    return true;
+}
+
+/* A space typed first or last in the place of a selection shows, whatever stands beside it: it is
+ * `\\space` at an edge of the text, after another space and beside a `\\newline`. */
+static bool typed_spaces(void)
+{
+    static const general_row rows[] = {
+        {GE_HEAD "\\heading{[a}\n\nb] c}\n", GENERAL_TYPE, " x ",
+         GE_HEAD "\\heading{\\space()x\\space c}}\n"},
+        {GE_HEAD "\\heading{a [b}\n\nc]}\n", GENERAL_TYPE, " x ",
+         GE_HEAD "\\heading{a \\space()x\\space}}\n"},
+        {GE_HEAD "\\heading{a \\strong{b }[b}\n\n\\strong{c] d}}\n", GENERAL_TYPE, " x ",
+         GE_HEAD "\\heading{a \\strong{b }\\space()x\\space\\strong{ d}}}\n"},
+        {GE_HEAD "\\list{\\item{[a}\\item{b] c}}}\n", GENERAL_TYPE, " x ",
+         GE_HEAD "\\list{\\item{\\space()x\\space c}}}\n"},
+        {GE_ART GE_HEAD "a\\newline[\\cone]\\newline()b}\n", GENERAL_TYPE, " x ",
+         GE_ART GE_HEAD "a\\newline\\space()x\\space\\newline()b}\n"},
+    };
+    CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "typed spaces"));
+    puts("PASS a space typed at either end of what replaces a selection shows there");
     return true;
 }
 
@@ -574,7 +594,7 @@ static bool caret_beside_spaces(void)
         {GE_HEAD "One " GE_FROM "\\unknown" GE_TO "   two.}\n", GENERAL_DELETE, NULL,
          GE_HEAD "One two.}\n"},
         {GE_HEAD "\\table{\n  \\row{High " GE_FROM "one | 06:12}\n}\n\nT" GE_TO "he end.}\n",
-         GENERAL_DELETE, NULL, GE_HEAD "\\table{\n  \\row{High | }\n}\n\nhe end.}\n"},
+         GENERAL_DELETE, NULL, GE_HEAD "\\table{\n  \\row{High | \\cell{}}\n}\n\nhe end.}\n"},
     };
     CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "caret beside spaces"));
     puts("PASS a deletion beside spaces leaves a caret");
@@ -741,6 +761,7 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(footnote_selection_typing());
     SESSION_CASE(literal_joins());
     SESSION_CASE(code_delimiters());
+    SESSION_CASE(typed_spaces());
     SESSION_CASE(caret_beside_spaces());
     SESSION_CASE(cells_to_text());
     SESSION_CASE(escapes_are_atoms());

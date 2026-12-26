@@ -457,7 +457,8 @@ bool litryn_text_source_before(const litryn_text_sequence *, size_t at, size_t *
 /* Around: before's mapping (*before, *held, returning whether there is one) and, where none holds
  * `at`, from the same halving the one starting first at or after it (of two alike, the earlier in
  * the text), *after its place and *later whether there is one (false where one holds `at`): the
- * text on each side of a place no written mapping holds. */
+ * text on each side of a place no written mapping holds. One with no text, blanks that show
+ * nothing, holds none past its start here: what it ends at may be an empty paragraph. */
 bool litryn_text_source_around(const litryn_text_sequence *, size_t at, size_t *before, bool *held,
                                size_t *after, bool *later, size_t *visited);
 /* The unique paragraph whose marker (litryn_text_part.marker) starts at this byte, or SIZE_MAX.

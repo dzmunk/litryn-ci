@@ -37,4 +37,10 @@ litryn_result litryn_live_typed_try(litryn_live_session *, litryn_live_edit_targ
                                     litryn_live_typed_trial *out);
 void litryn_live_typed_trial_destroy(litryn_live_typed_trial *);
 
+/* Where the typed `text` begins in an edit's insert that ends it at `end`, no sooner than `from`:
+ * past what the plan writes before it, or `from` where it is spelled otherwise than typing spells
+ * it. */
+size_t litryn_live_typed_start(const unsigned char *insert, size_t from, size_t end,
+                               const unsigned char *text, size_t length);
+
 #endif

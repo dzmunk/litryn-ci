@@ -233,6 +233,73 @@ m^{‹one› two}
   selection: m^{‹› two}
   key: m^{‹› two}
 
+-- What a deletion leaves of a command with nothing that shows goes with it
+one \strong{ ‹two›}three
+  selection: one ‹›three
+  at once: one \strong{x‹›}three
+  key: one ‹›three
+  enter: one\space¶‹›three
+one \strong{ ‹two›} three
+  selection: one ‹›three
+  key: one ‹›\space()three
+  enter: one\space¶‹›\space()three
+one\strong{‹two› } three
+  selection: one‹› three
+  at once: one\strong{x‹›} three
+  key: one‹› three
+  enter: one¶‹›\space()three
+one \strong{ ‹two›}, three
+  selection: one‹›, three
+  key: one ‹›, three
+one \emph{ \strong{ ‹two›}}three
+  selection: one ‹›three
+  at once: one \emph{\strong{x‹›}}three
+  key: one ‹›three
+one \link("https://example.org"){ ‹two›}three
+  selection: one ‹›three
+  at once: one x‹›three
+  key: one ‹›three
+one \strong[[ ‹two›]]three
+  selection: one ‹›three
+  key: one ‹›three
+one\newline\strong{ ‹two›}three
+  selection: one\newline()‹›three
+  key: one\newline()‹›three
+one\strong{‹two› }\newline three
+  selection: one‹›\newline three
+  key: one‹›\newline three
+\strong{ ‹one›} two
+  selection: ‹›two
+  key: ‹›\space()two
+\emph{one }\strong{ ‹two›}\emph{three}
+  selection: \emph{one ‹›}\emph{three}
+  key: \emph{one ‹›}\emph{three}
+  enter: \emph{one\space}¶\emph{‹›three}
+\heading{\strong{ ‹one›}}
+  selection: \heading{‹›}
+  at once: \heading{\strong{x‹›}}
+  key: \heading{‹›}
+one \strong{ ‹two}¶\emph{three› }four
+  selection: one ‹›four
+  key: one ‹›\emph{\space}four
+one \strong{ ‹two› three} four
+  selection: one \strong{ ‹›three} four
+  key: one \strong{ ‹›\space()three} four
+  enter: one\space¶\strong{‹›\space()three} four
+one \strong{two ‹three› } four
+  selection: one \strong{two‹› } four
+  key: one \strong{two ‹›\space}four
+  enter: one \strong{two\space}¶‹›\space()four
+
+-- A space of its own that shows stays in the command
+one\strong{ ‹two›}three
+  selection: one\strong{ ‹›}three
+  key: one\strong{ ‹›}three
+  enter: one\strong{\space}¶‹›three
+\underline{one\strong{ ‹two›}}three
+  selection: \underline{one\strong{ ‹›}}three
+  key: \underline{one\strong{ ‹›}}three
+
 -- Beside what is no word
 one ‹\(x\)› three
   selection: one ‹›three
@@ -529,21 +596,61 @@ one⏎‹two¶three›⏎four
 \heading{one ‹two}¶three› four
   selection: \heading{one ‹›four}
   key: \heading{one ‹›\space()four}
+  enter: \heading{one\space}¶‹›\space()four
 one ‹two¶\heading{three› four}
   selection: one ‹›four
   key: one ‹›\space()four
+  enter: one\space¶\heading{‹›\space()four}
 \list{\item{one ‹two}\item{three› four}}
   selection: \list{\item{one ‹›four}}
   key: \list{\item{one ‹›\space()four}}
+  enter: \list{\item{one\space}⏎\item{‹›\space()four}}
 one ‹two¶\list{\item{three› four}}
   selection: one ‹›four
   key: one ‹›\space()four
+  enter: one\space¶\list{\item{‹›\space()four}}
 \quote{one ‹two}⏎three› four
   selection: \quote{one ‹›four}
   key: \quote{one ‹›\space()four}
+  enter: \quote{one\space}¶‹›\space()four
 \block(space-after: 6pt){one ‹two¶three› four}
   selection: \block(space-after: 6pt){one ‹›four}
   key: \block(space-after: 6pt){one ‹›\space()four}
+  enter: \block(space-after: 6pt){one\space¶‹›\space()four}
+
+-- Enter in the place of the words: what shows beside them shows beside the break
+one ‹two› three
+  enter: one\space¶‹›\space()three
+one ‹\(x\)› two
+  enter: one\space¶‹›\space()two
+\list{\item{one ‹two› three}\item{4}}
+  enter: \list{\item{one\space}⏎\item{‹›\space()three}\item{4}}
+one \verb{two ‹three} four› five
+  enter: one \verb{two }¶‹›\space()five
+one ‹two \verb{three› four} five
+  enter: one\space¶\verb{‹› four} five
+one \verb{‹two›} three
+  enter: one\space¶‹›\space()three
+one \strong{‹two›}¶three
+  enter: one\space¶‹›\blankline¶three
+\heading{one \strong{‹two›}}
+  enter: \heading{one\space}¶‹›\blankline
+\heading{\strong{‹one›} two}
+  enter: \blankline¶\heading{‹›\space()two}
+\list{\item{one \strong{‹two›}}\item{3}}
+  enter: \list{\item{one\space}⏎\item{‹›}\item{3}}
+\list{\item{\strong{‹one›} two}\item{3}}
+  enter: \list{\item{}⏎\item{‹›\space()two}\item{3}}
+one ‹two›⏎-- note⏎three
+  enter: one\space¶-- note⏎‹›\space()three
+one \strong{‹two›}⏎-- note⏎three
+  enter: one\space¶-- note⏎‹›\space()three
+one\strong{‹two› }three
+  enter: one¶\strong{‹›\space}three
+one ‹two› ⏎three
+  enter: one\space¶‹›\space()three
+one ‹two› ⏎-- note⏎three
+  enter: one\space¶-- note⏎‹›\space()three
 
 -- Where two paragraphs join beside what is no word: that stays, whatever takes the words' place
 one \(x\)‹2¶3›
@@ -580,7 +687,7 @@ one \ellipse(anchor: free, width: 9mm, height: 6mm)‹2¶3›
   selection: one \ellipse(anchor: free, width: 9mm, height: 6mm)‹›
   key: one\space‹›\ellipse(anchor: free, width: 9mm, height: 6mm)
   typed: one \ellipse(anchor: free, width: 9mm, height: 6mm)x‹›
-  enter: one \ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›\blankline
+  enter: one\space\ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›\blankline
 one ‹2¶3›\ellipse(anchor: free, width: 9mm, height: 6mm) four
   selection: one‹›\ellipse(anchor: free, width: 9mm, height: 6mm) four
   key: one ‹›\ellipse(anchor: free, width: 9mm, height: 6mm)\space()four
@@ -603,6 +710,48 @@ one \rectangle(width: 3mm, height: 2mm)‹2¶3› four
 one ‹two¶\table{\row{three› four | 5}}
   selection: one‹›¶\table{\row{four | 5}}
   key: one\space‹›¶\table{\row{\space()four | 5}}
+
+-- Two hyphens of the text that come to stand first on their line open no comment
+one¶‹two›-- three
+  selection: one¶‹›\-- three
+  key: one¶‹›\-- three
+  hyphen: one¶\-‹›-- three
+  enter: one¶\blankline¶‹›\-- three
+one¶\strong{‹two›}-- three
+  selection: one¶‹›\-- three
+  key: one¶‹›\-- three
+  enter: one¶\blankline¶‹›\-- three
+one¶\strong{‹two›}  -- three
+  selection: one¶‹›\-- three
+one¶\strong{‹two}¶3›-- four
+  selection: one¶‹›\-- four
+  key: one¶‹›\-- four
+  enter: one¶\blankline¶‹›\-- four
+one¶-\strong{‹two›}- three
+  selection: one¶\-‹›- three
+  key: one¶\-‹›- three
+  enter: one¶-¶‹›- three
+one¶‹\(x\)›-- three
+  selection: one¶‹›\-- three
+  key: one¶‹›\-- three
+  hyphen: one¶\-‹›-- three
+one¶-‹\(x\)› three
+  hyphen: one¶\--‹› three
+one ‹two›-- three
+  selection: one ‹›-- three
+  key: one ‹›-- three
+  enter: one\space¶‹›\-- three
+one⏎\strong{‹two›}-- three
+  selection: one⏎‹›\-- three
+  key: one⏎‹›\-- three
+  enter: one\space¶‹›\-- three
+\heading{one⏎‹\(x\)›-- three}
+  selection: \heading{one⏎‹›\-- three}
+  key: \heading{one⏎‹›\-- three}
+  enter: \heading{one\space}¶\heading{‹›-- three}
+\verbatim{⏎  one⏎  ‹two›-- three⏎}
+  selection: \verbatim{⏎  one⏎  ‹›-- three⏎}
+  key: \verbatim{⏎  one⏎  ‹›-- three⏎}
 
 -- Beside a soft hyphen: a hyphen after it stands in its place, since `\--` is two
 ko\-‹›ne

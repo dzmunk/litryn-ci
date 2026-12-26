@@ -341,6 +341,7 @@ static bool source_positions(const litryn_text_itemization_view *v)
         bool starts = false;
         bool ends = false;
         bool holds = false;
+        bool texts = false;
         for (size_t i = 0; i < v->mapping_count; ++i)
         {
             const litryn_text_mapping m = litryn_text_mapping_get(v, i);
@@ -361,6 +362,7 @@ static bool source_positions(const litryn_text_itemization_view *v)
                     latest = m.origin.start;
                     holds = into == 0 || into == m.origin.length ||
                             (into < m.origin.length && m.origin.length == m.logical_length);
+                    texts = m.logical_length != 0;
                 }
                 starts = true;
             }
@@ -399,7 +401,9 @@ static bool source_positions(const litryn_text_itemization_view *v)
                 first_place = m.logical_start;
             }
         }
-        /* Around: before's, and after's where no mapping holds `at`, from one halving. */
+        /* Around: before's, one with no text holding just its start, and after's where none holds
+         * `at`, from one halving. */
+        holds = holds && (texts || latest == at);
         later = later && !(starts && holds);
         size_t near = 0;
         bool next = false;

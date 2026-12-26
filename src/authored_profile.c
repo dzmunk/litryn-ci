@@ -301,14 +301,15 @@ static litryn_result verify_root_placement(litryn_authored_profile_projection *p
     }
     if (kind == LITRYN_AUTHORED_PROFILE_ROOT_CONTENT)
     {
-        /* Explicit query of a real Content body. It does not authorize changing
-         * its enclosing wrapper; the operation must prove that separately. */
+        /* Explicit query of a real Content body, or for pieces a literal group. It does not
+         * authorize changing its enclosing wrapper; the operation must prove that separately. */
         while (entry != LITRYN_SYNTAX_NONE)
         {
             const litryn_syntax_record *record = litryn_syntax_record_at(request->syntax, entry);
             ++projection->measurement.syntax_records_inspected;
             if (record && record->type == LITRYN_SYNTAX_RECORD_NODE &&
-                record->as.node.kind == LITRYN_SYNTAX_CONTENT &&
+                (record->as.node.kind == LITRYN_SYNTAX_CONTENT ||
+                 (request->pieces && record->as.node.kind == LITRYN_SYNTAX_LITERAL)) &&
                 syntax_record_start(request->syntax, entry) == root_origin.start &&
                 record->as.node.length == root_origin.length && !record->as.node.flags)
             {
@@ -1315,6 +1316,19 @@ static litryn_result begin_wrapper(litryn_authored_profile_projection *projectio
             mark->origin = whole;
         }
         children = node;
+        if (info.child_count == 1)
+        {
+            /* A literal group is a Content of its own. */
+            litryn_authored_handle child;
+            litryn_authored_node_info part;
+            status = litryn_authored_result_child(projection->result, node, 0, &child);
+            status = status == LITRYN_OK ? node_info(projection, child, &part) : status;
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+            children = part.kind == LITRYN_AUTHORED_CONTENT ? child : node;
+        }
     }
     size_t context;
     status = add_context(projection, kind, node, body, parent_context, strong, emphasis, strike,
@@ -1503,9 +1517,10 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
                 return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
                               LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE);
             }
-            /* Literal-group payloads have no visual editing proof yet; their
-             * bytes stay editable in Source. */
-            if (fragment.kind == LITRYN_AUTHORED_TEXT_VERBATIM)
+            /* Nothing is written into a literal group: prose in one is planned on the source
+             * with the group opened (src/prose_group.h). A request for pieces changes what stands
+             * round its text alone. */
+            if (fragment.kind == LITRYN_AUTHORED_TEXT_VERBATIM && !request->pieces)
             {
                 return refuse(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
                               LITRYN_AUTHORED_PROFILE_REASON_UNSUPPORTED_CONTENT);
@@ -1632,6 +1647,36 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
                   LITRYN_AUTHORED_PROFILE_REASON_UNSUPPORTED_CONTENT);
 }
 
+/* The spaces, tabs and line endings a literal group's text begins and ends with: they show as
+ * prose's do. */
+static litryn_result verbatim_blanks(litryn_authored_profile_projection *projection,
+                                     const litryn_authored_profile_request *request,
+                                     const litryn_authored_origin *text, size_t *prefix,
+                                     size_t *suffix)
+{
+    litryn_result status = LITRYN_OK;
+    size_t *const run[2] = {prefix, suffix};
+    for (size_t side = 0; side < 2; ++side)
+    {
+        size_t length = 0;
+        while (status == LITRYN_OK && length < text->length)
+        {
+            unsigned char byte = 0;
+            status = litryn_source_copy(
+                request->source, request->expected_revision,
+                side ? text->start + text->length - 1 - length : text->start + length, 1, &byte);
+            ++projection->measurement.source_bytes_inspected;
+            if (byte != ' ' && byte != '\t' && byte != '\n' && byte != '\r')
+            {
+                break;
+            }
+            ++length;
+        }
+        *run[side] = length;
+    }
+    return status;
+}
+
 /* Walk the Paragraph's complete event sequence, across transparent formatting
  * contexts. A wrapper's first/last Text is not independently an edge. */
 static litryn_result suppress_paragraph_edges(litryn_authored_profile_projection *projection,
@@ -1724,6 +1769,14 @@ static litryn_result suppress_paragraph_edges(litryn_authored_profile_projection
             }
             prefix = first == ' ' ? 1u : 0u;
             suffix = last == ' ' ? 1u : 0u;
+        }
+        else if (fragment.kind == LITRYN_AUTHORED_TEXT_VERBATIM)
+        {
+            status = verbatim_blanks(projection, request, &fragment.origin, &prefix, &suffix);
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
         }
         if (prefix != 0 && supplier != SIZE_MAX &&
             litryn_authored_handle_equal(events[supplier].owner, event->owner) &&

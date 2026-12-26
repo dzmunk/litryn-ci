@@ -322,7 +322,7 @@ litryn_result litryn_forward_range_plan(
     const litryn_result s = range_plan(
         allocator, targets, view, source, syntax, authored, first, last, selection, action, ending,
         bytes, length, limits, out_plan, out_disposition, out_capability, out_work, out_unicode);
-    return s == LITRYN_OK ? litryn_forward_comments_kept(source, syntax, out_plan, out_disposition,
-                                                         out_capability)
+    return s == LITRYN_OK ? litryn_forward_comments_kept(source, syntax, selection, out_plan,
+                                                         out_disposition, out_capability)
                           : s;
 }

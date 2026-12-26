@@ -721,12 +721,14 @@ static litryn_result standalone_paragraph(const litryn_authored_result *result,
 }
 
 /* The cell holding source position `at`: the innermost written cell or bare-cell row containing
- * it, with, for a row, how many of its `|` stand before `at`; none outside every table. */
+ * it, with, for a row, how many of its `|` stand before `at`, or the table's `caption`; none
+ * outside every table. */
 typedef struct cell_place
 {
     litryn_authored_handle owner;
     size_t part;
     bool table;
+    bool caption;
 } cell_place;
 
 static bool strictly_inside(litryn_authored_origin o, size_t at)
@@ -783,9 +785,10 @@ static litryn_result child_holding(const litryn_authored_result *result,
 static litryn_result cell_at(const litryn_authored_result *result, litryn_authored_handle content,
                              size_t at, cell_place *out)
 {
-    *out = (cell_place){litryn_authored_handle_null(), 0, false};
+    *out = (cell_place){litryn_authored_handle_null(), 0, false, false};
     litryn_authored_edit_measurement work = {0};
     litryn_authored_handle node = content, row = litryn_authored_handle_null();
+    litryn_authored_core_form outer = LITRYN_AUTHORED_CORE_NONE;
     for (size_t depth = 0; depth < 512; ++depth)
     {
         litryn_authored_node_info info;
@@ -815,13 +818,18 @@ static litryn_result cell_at(const litryn_authored_result *result, litryn_author
             }
             else if (core == LITRYN_AUTHORED_CORE_CELL)
             {
-                *out = (cell_place){node, 0, true};
+                *out = (cell_place){node, 0, true, false};
             }
             else if (core == LITRYN_AUTHORED_CORE_ROW)
             {
-                *out = (cell_place){node, 0, true};
+                *out = (cell_place){node, 0, true, false};
                 row = body;
             }
+            else if (core == LITRYN_AUTHORED_CORE_CAPTION && outer == LITRYN_AUTHORED_CORE_TABLE)
+            {
+                *out = (cell_place){node, 0, true, true};
+            }
+            outer = core;
             node = body;
             continue;
         }
@@ -995,7 +1003,7 @@ litryn_result litryn_authored_same_cell(const litryn_authored_result *result,
     {
         status = cell_at(result, content, end, &b);
     }
-    *out_same = status == LITRYN_OK && a.table && b.table &&
+    *out_same = status == LITRYN_OK && a.table && b.table && !a.caption &&
                 litryn_authored_handle_is_valid(a.owner) &&
                 litryn_authored_handle_equal(a.owner, b.owner) && a.part == b.part;
     return status;
@@ -1338,6 +1346,173 @@ static litryn_result style_named_option(const litryn_authored_text_edit_request 
     return status;
 }
 
+/* The range of the one paragraph of `body`, whose text stands in it itself: `owner`, a call of kind
+ * `core` whose body it is, or a Content written as one literal group. `whole` gives the paragraph's
+ * bytes where they are not the body's own. The caller destroys *out, given with a refusal too. */
+static litryn_result
+body_range_create(litryn_allocator allocator, const litryn_authored_text_edit_request *request,
+                  litryn_authored_handle last_text, const litryn_authored_content_scope *outer,
+                  litryn_authored_handle owner, litryn_authored_core_form core,
+                  litryn_authored_handle body, const litryn_authored_origin *whole,
+                  litryn_authored_format_range **out, litryn_authored_edit_measurement *work,
+                  litryn_authored_edit_capability *capability)
+{
+    const size_t bytes = sizeof(litryn_authored_format_range) + sizeof(format_paragraph);
+    litryn_result status = litryn_edit_allocate_counted(
+        allocator, bytes, alignof(litryn_authored_format_range), (void **)out, work);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    litryn_authored_format_range *const range = *out;
+    *range = (litryn_authored_format_range){
+        .allocator = allocator,
+        .allocation_size = bytes,
+        .count = 1,
+        .owner_count = 1,
+        .body = body,
+        .syntax_publication = request->syntax->publication,
+        .request = {.first = {.source = request->source,
+                              .syntax = request->syntax,
+                              .result = request->result,
+                              .source_id = request->source_id,
+                              .expected_revision = request->expected_revision,
+                              .expected_length = request->expected_length,
+                              .text = request->target,
+                              .selection = request->selection},
+                    .last_text = last_text,
+                    .roles = {LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT}}};
+    format_paragraph *p = &range->paragraphs[0];
+    *p = (format_paragraph){.owner = owner,
+                            .start = request->selection.start,
+                            .end = request->selection.start + request->selection.length};
+    if (core == LITRYN_AUTHORED_CORE_LISTING)
+    {
+        /* A \\verbatim's text is literal and nothing is written in it: its own options alone
+         * change, for all of it. */
+        litryn_authored_origin text;
+        status = litryn_edit_node_whole(request->result, body, &text);
+        ++work->authored_records_inspected;
+        if (status == LITRYN_OK &&
+            (text.source_entry || p->start < text.start || p->end > text.start + text.length))
+        {
+            *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+        }
+        p->current.paragraph = *whole;
+        p->current.visible_start = p->current.leaf_start = p->start;
+        p->current.visible_end = p->current.leaf_end = p->end;
+        return status;
+    }
+    litryn_authored_profile_context root;
+    /* A windowed caller's window and realized objects hold in the scope's body too. A list
+     * item's or a table cell's body is block text, its paragraph a Paragraph of its own: the one
+     * paragraph it holds is projected as a window at the selection reads it (a second refuses). */
+    bool held = false;
+    if (core == LITRYN_AUTHORED_CORE_ITEM || core == LITRYN_AUTHORED_CORE_CELL)
+    {
+        litryn_authored_node_info node;
+        status = litryn_authored_result_node(request->result, body, &node);
+        ++work->authored_records_inspected;
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        for (size_t i = 0; i < node.child_count; ++i)
+        {
+            litryn_authored_handle child;
+            litryn_authored_node_info child_node;
+            status = litryn_authored_result_child(request->result, body, i, &child);
+            if (status == LITRYN_OK)
+            {
+                status = litryn_authored_result_node(request->result, child, &child_node);
+            }
+            work->authored_records_inspected += 2;
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+            if (child_node.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR ||
+                (child_node.kind == LITRYN_AUTHORED_PARAGRAPH && held))
+            {
+                *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PARAGRAPH;
+                return status;
+            }
+            held = held || child_node.kind == LITRYN_AUTHORED_PARAGRAPH;
+        }
+    }
+    const litryn_authored_content_scope inner = {
+        .content = body,
+        .records = outer->records,
+        .bytes = outer->bytes,
+        .windowed = outer->windowed || held,
+        .pieces = outer->pieces,
+        .window_start = outer->windowed ? outer->window_start : request->selection.start,
+        .window_end = outer->windowed ? outer->window_end : request->selection.start,
+        .realized = outer->realized};
+    status = litryn_edit_project_edit_content(
+        &inner, allocator, request->source, request->syntax, request->result, request->source_id,
+        request->expected_revision, request->expected_length, body, litryn_authored_handle_null(),
+        &p->current.projection, &p->current.block, &root, work, capability);
+    if (status != LITRYN_OK || *capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        return status;
+    }
+    p->current.paragraph = whole ? *whole : root.whole_origin;
+    /* Even a suppressed/empty second paragraph is a sibling, not permission
+     * to restyle the whole Content on behalf of its one visible paragraph. */
+    for (size_t i = 0; i < litryn_authored_profile_projection_event_count(p->current.projection);
+         ++i)
+    {
+        litryn_authored_profile_event event;
+        status = litryn_authored_profile_projection_event(p->current.projection, i, &event);
+        ++work->profile_events_inspected;
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (event.kind == LITRYN_AUTHORED_PROFILE_PARAGRAPH_SEPARATOR)
+        {
+            *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PARAGRAPH;
+            return status;
+        }
+    }
+    for (size_t side = 0; side < 2; ++side)
+    {
+        status = litryn_edit_formatted_projection_text(
+            request->result, &p->current, side ? last_text : request->target, capability, work);
+        if (status != LITRYN_OK || *capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+        {
+            return status;
+        }
+        const size_t position = side ? p->end : p->start;
+        if (position < p->current.leaf_start || position > p->current.leaf_end)
+        {
+            *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+            return status;
+        }
+    }
+    return status;
+}
+
+/* Whether the text of a Content stands in it itself, no Paragraph between: a body written as one
+ * literal group (FRONTEND "Literal groups"). */
+static litryn_result text_itself(const litryn_authored_result *result,
+                                 litryn_authored_handle content, bool *out)
+{
+    litryn_authored_node_info info;
+    litryn_authored_handle child;
+    *out = false;
+    litryn_result status = litryn_authored_result_node(result, content, &info);
+    if (status != LITRYN_OK || info.child_count != 1)
+    {
+        return status;
+    }
+    status = litryn_authored_result_child(result, content, 0, &child);
+    status = status == LITRYN_OK ? litryn_authored_result_node(result, child, &info) : status;
+    *out = status == LITRYN_OK && info.kind == LITRYN_AUTHORED_TEXT;
+    return status;
+}
+
 /* A paragraph's own scope, for a paragraph style or another change of its options: the element or
  * \\block round this one paragraph. */
 static litryn_result paragraph_scope_range_create(
@@ -1346,13 +1521,26 @@ static litryn_result paragraph_scope_range_create(
     litryn_authored_handle style, litryn_authored_format_range **out_range,
     litryn_authored_edit_capability *out_capability, litryn_authored_edit_measurement *out_work)
 {
-    if (!litryn_authored_handle_is_valid(style))
+    if (!request)
     {
-        return litryn_authored_content_format_range_create(allocator, request, last_text, outer,
-                                                           out_range, out_capability, out_work);
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (!litryn_allocator_is_valid(allocator) || !request || !out_range || !out_capability ||
-        !out_work || !outer.records || !outer.bytes || !request->selection.length ||
+    const bool scoped = litryn_authored_handle_is_valid(style);
+    if (!scoped)
+    {
+        bool itself;
+        const litryn_result status = text_itself(request->result, outer.content, &itself);
+        if (status != LITRYN_OK || !itself)
+        {
+            return status != LITRYN_OK
+                       ? status
+                       : litryn_authored_content_format_range_create(allocator, request, last_text,
+                                                                     outer, out_range,
+                                                                     out_capability, out_work);
+        }
+    }
+    if (!litryn_allocator_is_valid(allocator) || !out_range || !out_capability || !out_work ||
+        !outer.records || !outer.bytes || !request->selection.length ||
         request->selection.start > request->expected_length ||
         request->selection.length > request->expected_length - request->selection.start)
     {
@@ -1385,7 +1573,14 @@ static litryn_result paragraph_scope_range_create(
     }
     litryn_authored_node_info node;
     litryn_authored_construct_info construct;
-    litryn_authored_origin whole;
+    litryn_authored_origin whole = {.start = start, .length = end - start};
+    if (!scoped)
+    {
+        status = body_range_create(allocator, request, last_text, &outer, outer.content,
+                                   LITRYN_AUTHORED_CORE_NONE, outer.content, &whole, &range, &work,
+                                   &capability);
+        goto done;
+    }
     status = litryn_authored_result_node(request->result, style, &node);
     if (status != LITRYN_OK)
     {
@@ -1618,133 +1813,10 @@ static litryn_result paragraph_scope_range_create(
         }
         goto done;
     }
-    const size_t bytes = sizeof(*range) + sizeof(format_paragraph);
-    status = litryn_edit_allocate_counted(allocator, bytes, alignof(litryn_authored_format_range),
-                                          (void **)&range, &work);
-    if (status != LITRYN_OK)
-    {
-        goto done;
-    }
-    *range = (litryn_authored_format_range){
-        .allocator = allocator,
-        .allocation_size = bytes,
-        .count = 1,
-        .owner_count = 1,
-        .body = body,
-        .syntax_publication = request->syntax->publication,
-        .request = {.first = {.source = request->source,
-                              .syntax = request->syntax,
-                              .result = request->result,
-                              .source_id = request->source_id,
-                              .expected_revision = request->expected_revision,
-                              .expected_length = request->expected_length,
-                              .text = request->target,
-                              .selection = request->selection},
-                    .last_text = last_text,
-                    .roles = {LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT}}};
-    format_paragraph *p = &range->paragraphs[0];
-    *p = (format_paragraph){.owner = style,
-                            .start = request->selection.start,
-                            .end = request->selection.start + request->selection.length};
-    if (construct.core_form == LITRYN_AUTHORED_CORE_LISTING)
-    {
-        /* A \\verbatim's text is literal and nothing is written in it: its own options alone
-         * change, for all of it. */
-        litryn_authored_origin text;
-        status = litryn_edit_node_whole(request->result, body, &text);
-        ++work.authored_records_inspected;
-        if (status == LITRYN_OK &&
-            (text.source_entry || p->start < text.start || p->end > text.start + text.length))
-        {
-            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
-        }
-        p->current.paragraph = whole;
-        p->current.visible_start = p->current.leaf_start = p->start;
-        p->current.visible_end = p->current.leaf_end = p->end;
-        goto done;
-    }
-    litryn_authored_profile_context root;
-    /* A windowed caller's window and realized objects hold in the scope's body too. A list
-     * item's or a table cell's body is block text, its paragraph a Paragraph of its own: the one
-     * paragraph it holds is projected as a window at the selection reads it (a second refuses). */
-    bool held = false;
-    if (construct.core_form == LITRYN_AUTHORED_CORE_ITEM ||
-        construct.core_form == LITRYN_AUTHORED_CORE_CELL)
-    {
-        for (size_t i = 0; i < node.child_count; ++i)
-        {
-            litryn_authored_handle child;
-            litryn_authored_node_info child_node;
-            status = litryn_authored_result_child(request->result, body, i, &child);
-            if (status == LITRYN_OK)
-            {
-                status = litryn_authored_result_node(request->result, child, &child_node);
-            }
-            work.authored_records_inspected += 2;
-            if (status != LITRYN_OK)
-            {
-                goto done;
-            }
-            if (child_node.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR ||
-                (child_node.kind == LITRYN_AUTHORED_PARAGRAPH && held))
-            {
-                capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PARAGRAPH;
-                goto done;
-            }
-            held = held || child_node.kind == LITRYN_AUTHORED_PARAGRAPH;
-        }
-    }
-    const litryn_authored_content_scope inner = {
-        .content = body,
-        .records = outer.records,
-        .bytes = outer.bytes,
-        .windowed = outer.windowed || held,
-        .pieces = outer.pieces,
-        .window_start = outer.windowed ? outer.window_start : request->selection.start,
-        .window_end = outer.windowed ? outer.window_end : request->selection.start,
-        .realized = outer.realized};
-    status = litryn_edit_project_edit_content(
-        &inner, allocator, request->source, request->syntax, request->result, request->source_id,
-        request->expected_revision, request->expected_length, body, litryn_authored_handle_null(),
-        &p->current.projection, &p->current.block, &root, &work, &capability);
-    if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
-    {
-        goto done;
-    }
-    p->current.paragraph = root.whole_origin;
-    /* Even a suppressed/empty second paragraph is a sibling, not permission
-     * to restyle the whole Content on behalf of its one visible paragraph. */
-    for (size_t i = 0; i < litryn_authored_profile_projection_event_count(p->current.projection);
-         ++i)
-    {
-        litryn_authored_profile_event event;
-        status = litryn_authored_profile_projection_event(p->current.projection, i, &event);
-        ++work.profile_events_inspected;
-        if (status != LITRYN_OK)
-        {
-            goto done;
-        }
-        if (event.kind == LITRYN_AUTHORED_PROFILE_PARAGRAPH_SEPARATOR)
-        {
-            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PARAGRAPH;
-            goto done;
-        }
-    }
-    for (size_t side = 0; side < 2; ++side)
-    {
-        status = litryn_edit_formatted_projection_text(
-            request->result, &p->current, side ? last_text : request->target, &capability, &work);
-        if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
-        {
-            goto done;
-        }
-        const size_t position = side ? p->end : p->start;
-        if (position < p->current.leaf_start || position > p->current.leaf_end)
-        {
-            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
-            goto done;
-        }
-    }
+    status =
+        body_range_create(allocator, request, last_text, &outer, style, construct.core_form, body,
+                          construct.core_form == LITRYN_AUTHORED_CORE_LISTING ? &whole : NULL,
+                          &range, &work, &capability);
 
 done:
     if (status == LITRYN_OK && (work.authored_records_inspected > outer.records ||
@@ -1759,7 +1831,7 @@ done:
     {
         if (capability == LITRYN_AUTHORED_EDIT_CAPABLE)
         {
-            range->paragraph_scope = !row;
+            range->paragraph_scope = scoped && !row;
             range->scope_owner = style;
             range->paragraph_style = value;
             range->subject_end = subject_end;
@@ -2166,7 +2238,7 @@ static litryn_result body_paragraph_extent(const litryn_authored_paragraph_text_
 }
 
 /* Whether the byte at `at` is a space or a line ending that shows nothing at a paragraph's edge:
- * the text's own, not a call's or a literal's. */
+ * the text's own, in a literal group too, not a call's. */
 static litryn_result edge_blank(const litryn_authored_paragraph_text_request *r, size_t at,
                                 bool *out, litryn_authored_edit_measurement *work)
 {
@@ -2189,7 +2261,8 @@ static litryn_result edge_blank(const litryn_authored_paragraph_text_request *r,
            (record->as.node.kind == LITRYN_SYNTAX_TRIVIA ||
             record->as.node.kind == LITRYN_SYNTAX_SPACE ||
             record->as.node.kind == LITRYN_SYNTAX_SOFT_NEWLINE ||
-            record->as.node.kind == LITRYN_SYNTAX_RAW_CONTENT);
+            record->as.node.kind == LITRYN_SYNTAX_RAW_CONTENT ||
+            record->as.node.kind == LITRYN_SYNTAX_LITERAL_PAYLOAD);
     return LITRYN_OK;
 }
 
@@ -2652,6 +2725,25 @@ size_t litryn_authored_header_body(const litryn_syntax_tree *syntax, size_t at)
     return SIZE_MAX;
 }
 
+/* How long each delimiter of the body `whole` is, a brace or a literal group's `[[`: 0 for what
+ * is no body. */
+static litryn_result body_delimiter(const litryn_authored_paragraph_text_request *r,
+                                    const litryn_authored_origin *whole, size_t *length,
+                                    litryn_authored_edit_measurement *work)
+{
+    size_t entry;
+    const litryn_result status = litryn_edit_leaf_at(r->syntax, whole->start, &entry, work);
+    const litryn_syntax_record *const leaf =
+        status == LITRYN_OK ? litryn_syntax_record_at(r->syntax, entry) : NULL;
+    *length = leaf && leaf->type == LITRYN_SYNTAX_RECORD_NODE &&
+                      leaf->as.node.kind == LITRYN_SYNTAX_TOKEN &&
+                      litryn_edit_record_start(r->syntax, entry) == whole->start &&
+                      leaf->as.node.length <= whole->length / 2
+                  ? leaf->as.node.length
+                  : 0;
+    return status;
+}
+
 litryn_result litryn_authored_paragraph_header_range_plan(
     litryn_allocator allocator, const litryn_authored_format_range *range,
     const litryn_authored_paragraph_header *header, litryn_authored_text_edit_plan **out_plan,
@@ -2838,23 +2930,16 @@ litryn_result litryn_authored_paragraph_header_range_plan(
         else
         {
             litryn_authored_origin whole = p->current.paragraph;
-            /* Its own scope's paragraph is that scope's body: the opening goes inside its braces.
-             */
-            unsigned char braces[2] = {0};
-            status = whole.length >= 2 ? litryn_source_copy(r->source, r->expected_revision,
-                                                            whole.start, 1, &braces[0])
-                                       : LITRYN_ERROR_INVALID_ARGUMENT;
-            status = status == LITRYN_OK
-                         ? litryn_source_copy(r->source, r->expected_revision,
-                                              whole.start + whole.length - 1, 1, &braces[1])
-                         : status;
-            work.context_bytes_inspected += 2;
-            if (status != LITRYN_OK || braces[0] != '{' || braces[1] != '}')
+            /* Its own scope's paragraph is that scope's body: the opening goes inside its
+             * delimiters. */
+            size_t delimiter = 0;
+            status = body_delimiter(r, &whole, &delimiter, &work);
+            if (status != LITRYN_OK || !delimiter)
             {
                 return status != LITRYN_OK ? status : LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            ++whole.start;
-            whole.length -= 2;
+            whole.start += delimiter;
+            whole.length -= 2 * delimiter;
             /* `\\block(x){` on a line of its own: the heading starts at its text. */
             for (unsigned char byte = ' ';
                  status == LITRYN_OK && whole.length &&

@@ -372,10 +372,11 @@ follows; `--note` at the start of a text line, `Run tool --help` and `A -- B` ar
 comment ends with its line, excluding the line ending; there are no long comments (LANGUAGE §2).
 So in code `--[[` opens a line comment like any other `--`, and in text a line beginning `--[[`
 is prose. Comments contribute no guessed space. Quoted values and Lua islands own their bytes
-(Lua `--` comments are Lua's); slash spellings are prose. An edit never changes whether retained
-text opens a comment: a planner that would move a `--` to or from a line prefix refuses. One
-reader (`litryn_parser_comment_opens`) decides where a comment opens for parsing, the command-gap
-checks and the planners; the lexer's LINE_COMMENT_CANDIDATE is only its context-free candidate.
+(Lua `--` comments are Lua's); slash spellings are prose. No edit makes a comment of text or text of
+a comment: a `--` of the text that comes first on its line is written `\--`
+([EDITING](EDITING.md#the-general-edit)). One reader (`litryn_parser_comment_opens`) decides where a
+comment opens for parsing, the command-gap checks and the planners; the lexer's
+LINE_COMMENT_CANDIDATE is only its context-free candidate.
 
 Exact `\lua{...}` owns an opaque Lua chunk; other argument shapes are diagnosed, and qualified
 `\package.lua` is generic. A separate non-executing boundary scanner, matched to the pinned LuaJIT

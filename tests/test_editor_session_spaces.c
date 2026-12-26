@@ -1,7 +1,8 @@
 /* What a deletion does with the spaces beside it (EDITING "The space beside a deletion"): a deleted
  * selection takes along the one that parts nothing any more, a key at a caret none, in each body a
  * text stands in and beside each thing a line holds; and what an edit does with a soft hyphen
- * before it (tests/deleted_spaces.txt). */
+ * before it (tests/deleted_spaces.txt). What edits of selections and at carets make of lists,
+ * blocks, tables and comments, with the caret they leave (tests/edited_texts.txt). */
 #include "live_session_internal.h"
 #include "test_editor_session.h"
 #include "test_marked_text.h"
@@ -17,6 +18,9 @@ typedef enum deletion
     TYPED, /* and with the letter x, a hyphen or a paragraph's break in their place. */
     HYPHENED,
     ENTERED,
+    SPACED, /* A space, a bracket and two typed there. */
+    BRACKETED,
+    BRACKETS,
     DELETIONS
 } deletion;
 
@@ -33,6 +37,9 @@ static const struct
     {"typed over", LITRYN_LIVE_EDIT_REPLACE_RANGE, "x"},
     {"a hyphen over", LITRYN_LIVE_EDIT_REPLACE_RANGE, "-"},
     {"Enter over", LITRYN_LIVE_EDIT_PARAGRAPH_BREAK, ""},
+    {"a space over", LITRYN_LIVE_EDIT_REPLACE_RANGE, " "},
+    {"a bracket over", LITRYN_LIVE_EDIT_REPLACE_RANGE, "["},
+    {"two brackets over", LITRYN_LIVE_EDIT_REPLACE_RANGE, "[["},
 };
 
 /* Whether the page's selection, or its caret, stands at the marks of `want` in the source. */
@@ -134,7 +141,11 @@ static bool deletes(document *d, const marked_text *text, const marked_text *wan
     litryn_editor_receipt receipt;
     d->from = head + text->from;
     d->to = head + text->to;
-    CHECK(selected(d, &deleted.target));
+    if (!selected(d, &deleted.target) && !ends_selected(d, &deleted.target))
+    {
+        text_told(d, "not selected");
+        return false;
+    }
     CHECK(!back ||
           target_of(d->session, deleted.target.focus, deleted.target.anchor, &deleted.target));
     CHECK(execute(d, deleted, &receipt));
@@ -164,7 +175,8 @@ static bool typed_at_once(document *d, const marked_text *text, const marked_tex
                                    .length = step};
         d->from = sizeof(declared) - 1 + text->from;
         d->to = sizeof(declared) - 1 + text->to;
-        CHECK(step ? settled_selection(d->session, &c.target) : selected(d, &c.target));
+        CHECK(step ? settled_selection(d->session, &c.target)
+                   : selected(d, &c.target) || ends_selected(d, &c.target));
         CHECK(execute(d, c, &receipt) && receipt.status == LITRYN_OK && receipt.update.committed);
     }
     if (!stands_at(d, want) || !holds_text(d, want, false))
@@ -191,7 +203,7 @@ static bool copied(document *d, const marked_text *text, char *words, size_t cap
 {
     d->from = sizeof(declared) - 1 + text->from;
     d->to = sizeof(declared) - 1 + text->to;
-    CHECK(selected(d, target) &&
+    CHECK((selected(d, target) || ends_selected(d, target)) &&
           litryn_vector_init(source, litryn_allocator_system(), 1, 1) == LITRYN_OK &&
           litryn_editor_session_extract(d->session, *target, words, capacity, length) ==
               LITRYN_OK &&
@@ -229,9 +241,10 @@ static bool returns(document *d, const marked_text *text, const marked_text *lef
            stepped(d, LITRYN_EDITOR_UNDO, text, text->from, text->to);
 }
 
-/* Each text of tests/deleted_spaces.txt: its words, and what stands in the source where they are
- * deleted as a selection, by a key, for what is typed, or before what is typed at once. */
-static bool table_holds(void)
+/* Each text of the table `path`: its words, or its caret, and what stands in the source where they
+ * are deleted as a selection, by a key, for what is typed, or before what is typed at once;
+ * `returned`, and cut and pasted back they are there again. */
+static bool table_holds(const char *path, size_t least, bool returned)
 {
     static const struct
     {
@@ -242,11 +255,16 @@ static bool table_holds(void)
                  {"  typed: ", {TYPED, TYPED}},
                  {"  hyphen: ", {HYPHENED, HYPHENED}},
                  {"  enter: ", {ENTERED, ENTERED}},
+                 {"  space: ", {SPACED, SPACED}},
+                 {"  bracket: ", {BRACKETED, BRACKETED}},
+                 {"  brackets: ", {BRACKETS, BRACKETS}},
+                 {"  backspace: ", {BACKSPACE, BACKSPACE}},
+                 {"  delete: ", {DELETE_KEY, DELETE_KEY}},
                  {"  at once: ", {DELETIONS, DELETIONS}}};
 
     static marked_text text, want;
     litryn_vector file;
-    CHECK(read_fixture(LITRYN_TEST_ROOT "/tests/deleted_spaces.txt", &file));
+    CHECK(read_fixture(path, &file));
     const char *const bytes = (const char *)file.data;
     document d = {0};
     size_t texts = 0;
@@ -282,7 +300,7 @@ static bool table_holds(void)
             }
             marked_text back = text;
             back.from = back.to;
-            if (!kind && !returns(&d, &text, &want, &back))
+            if (returned && !kind && !returns(&d, &text, &want, &back))
             {
                 fprintf(stderr, "  %.*s\n", source_length, source);
                 ++failed;
@@ -300,10 +318,10 @@ static bool table_holds(void)
     }
     CHECK(document_close(&d));
     litryn_vector_destroy(&file);
-    CHECK(!failed && texts >= 90);
-    printf("PASS on %zu texts a deleted selection takes along the space that parts nothing, a key "
-           "none; one Undo step each, the words selected again\n",
-           texts);
+    CHECK(!failed && texts >= least);
+    printf("PASS %zu texts of %s hold as edited, the caret where it is wanted; one Undo step each, "
+           "the words selected again\n",
+           texts, path + sizeof(LITRYN_TEST_ROOT));
     return true;
 }
 
@@ -568,7 +586,8 @@ static bool typed_over_itself(void)
 static bool session_cases(case_selection *selection)
 {
     bool passed = true;
-    SESSION_CASE(table_holds());
+    SESSION_CASE(table_holds(LITRYN_TEST_ROOT "/tests/deleted_spaces.txt", 90, true));
+    SESSION_CASE(table_holds(LITRYN_TEST_ROOT "/tests/edited_texts.txt", 90, false));
     SESSION_CASE(other_pastes_hold());
     SESSION_CASE(bodies_hold());
     SESSION_CASE(typed_over_itself());

@@ -433,46 +433,16 @@ static bool command_given(const format_changer *c, size_t id)
     return command_gives(c, id, &answer, &moves);
 }
 
-/* The mark a wrapper with a literal group is, FORMAT for another piece. */
-static litryn_format_kind piece_mark(const litryn_format_text *t, const litryn_format_piece *p)
-{
-    static const struct
-    {
-        litryn_authored_kind node;
-        litryn_format_kind kind;
-    } kinds[] = {{LITRYN_AUTHORED_STRONG, LITRYN_FORMAT_STRONG},
-                 {LITRYN_AUTHORED_EMPHASIS, LITRYN_FORMAT_EMPHASIS},
-                 {LITRYN_AUTHORED_STRIKE, LITRYN_FORMAT_STRIKE},
-                 {LITRYN_AUTHORED_UNDERLINE, LITRYN_FORMAT_UNDERLINE},
-                 {LITRYN_AUTHORED_SUPERSCRIPT, LITRYN_FORMAT_SUPERSCRIPT},
-                 {LITRYN_AUTHORED_SUBSCRIPT, LITRYN_FORMAT_SUBSCRIPT}};
-
-    litryn_authored_node_info info;
-    if (p->raw && litryn_authored_result_node(t->request.authored, p->node, &info) == LITRYN_OK)
-    {
-        for (size_t i = 0; i < sizeof(kinds) / sizeof(*kinds); ++i)
-        {
-            if (kinds[i].node == info.kind)
-            {
-                return kinds[i].kind;
-            }
-        }
-    }
-    return LITRYN_FORMAT_FORMAT;
-}
-
 bool litryn_format_piece_takes(const litryn_format_text *t, const litryn_format_piece *p,
                                const litryn_format_change *change)
 {
-    const litryn_format_mark mark = litryn_format_mark_of(piece_mark(t, p));
     const bool listing =
         p->scope != NONE && litryn_format_scope_at(t, p->scope)->kind == LITRYN_FORMAT_LISTING;
     /* A formula is as bold, slanted and high as it is written. */
     const bool maths = !is_mark(change->mark) || change->mark == LITRYN_FORMAT_STRIKE;
     return p->chosen &&
            (p->kind == LITRYN_FORMAT_LISTED || (p->kind == LITRYN_FORMAT_MATHS && maths) ||
-            (p->kind == LITRYN_FORMAT_WORDS && !(listing && !strcmp(change->property, "script")) &&
-             !(mark.opening && !strcmp(mark.property, change->property))));
+            (p->kind == LITRYN_FORMAT_WORDS && !(listing && !strcmp(change->property, "script"))));
 }
 
 /* Pieces counted in and out of the commands round them -------------------------------------- */

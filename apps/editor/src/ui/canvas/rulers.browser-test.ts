@@ -12,8 +12,8 @@ import { createRulers } from './rulers';
 const DEPTH = 18;
 
 /** The document pane in `root` with `width` by 800 pixels of one page in its frame, and its rulers
- * as `on` says. */
-async function shown(root: HTMLElement, width: number, on: boolean) {
+ * as `on` says; `hidden`, made before the pane is shown. */
+async function shown(root: HTMLElement, width: number, on: boolean, hidden = false) {
     const pane = document.createElement('section');
     Object.assign(pane.style, { position: 'relative', width: '500px', height: '350px' });
     const frame = document.createElement('iframe');
@@ -30,7 +30,9 @@ async function shown(root: HTMLElement, width: number, on: boolean) {
     const set = (design: boolean) =>
         writers.workspace.set({ rulers: { ...store.get().workspace.rulers, design } });
     set(on);
+    pane.hidden = hidden;
     const rulers = createRulers({ store } as unknown as UiContext, pane);
+    pane.hidden = false;
     const steps = () =>
         new Promise((done) =>
             view.requestAnimationFrame(() => view.requestAnimationFrame(() => done(null))),
@@ -95,6 +97,18 @@ test('a page nearly as wide as the view stands clear of the left ruler, back in 
         s.set(false);
         await s.steps();
         assert.equal(s.page().left, 15, 'back in the middle');
+    } finally {
+        s.rulers.destroy();
+    }
+});
+
+test('rulers made while their pane is hidden stand in it once it is shown', async (root) => {
+    const s = await shown(root, 900, true, true);
+    try {
+        assert.equal(clearView(s.doc).left, DEPTH, 'what the left ruler covers of the view');
+        assert.equal(s.page().left, 0, 'under which the page keeps its place');
+        s.view.scrollTo(0, 0);
+        assert.equal(s.page().left, DEPTH, 'until it is scrolled to its left edge');
     } finally {
         s.rulers.destroy();
     }

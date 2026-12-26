@@ -1,7 +1,10 @@
 #include "edit_fragment.h"
 
 #include "command_names.h"
+#include "edit_general.h"
+#include "prose_group.h"
 #include "root_declaration.h"
+#include "source_edits.h"
 #include "utf8.h"
 
 #include <string.h>
@@ -24,7 +27,8 @@ struct litryn_fragment
     litryn_vector parts; /* litryn_fragment_part at offsets of `bytes` until read. */
     litryn_vector inner;
     litryn_vector names;
-    size_t length; /* The fragment's own bytes. */
+    litryn_vector opened; /* litryn_source_edit: what wrote its literal groups in braces. */
+    size_t length;        /* The fragment's own bytes. */
     bool lead, tail, plain;
 };
 
@@ -692,6 +696,7 @@ static litryn_result wrapped(const unsigned char *bytes, size_t length, litryn_v
 
 static litryn_result parse(litryn_fragment *f)
 {
+    f->length = f->bytes.length - sizeof(wrapper);
     litryn_result r =
         litryn_source_create(f->allocator, f->bytes.data, f->bytes.length, &f->source);
     r = r == LITRYN_OK ? litryn_token_stream_create(f->allocator, &f->tokens) : r;
@@ -702,6 +707,67 @@ static litryn_result parse(litryn_fragment *f)
     return r == LITRYN_OK ? litryn_syntax_tree_parse(f->syntax, f->source, f->tokens,
                                                      litryn_source_revision(f->source))
                           : r;
+}
+
+/* Where the closer of each literal group stands, in order: a place in its text. */
+static litryn_result closers_of(const tree *t, litryn_vector *out)
+{
+    litryn_result r = LITRYN_OK;
+    for (size_t id = 0; r == LITRYN_OK && id < litryn_syntax_tree_node_count(t->syntax); ++id)
+    {
+        litryn_syntax_node_info info;
+        if (!node(t, id, &info) || info.kind != LITRYN_SYNTAX_LITERAL)
+        {
+            continue;
+        }
+        size_t last = first_child(t, id);
+        for (size_t next = last; next != LITRYN_SYNTAX_NONE; next = next_sibling(t, last))
+        {
+            last = next;
+        }
+        r = node(t, last, &info) ? litryn_vector_append(out, &info.start, 1) : r;
+    }
+    return r;
+}
+
+/* The literal groups of its prose written in braces, and the fragment read again. */
+static litryn_result open_groups(litryn_fragment *f)
+{
+    const tree t = {f->source, f->syntax, litryn_source_revision(f->source)};
+    litryn_vector places = {0};
+    litryn_vector written = {0};
+    litryn_result r = litryn_vector_init(&places, f->allocator, sizeof(size_t), _Alignof(size_t));
+    r = r == LITRYN_OK ? litryn_vector_init(&written, f->allocator, 1, 1) : r;
+    r = r == LITRYN_OK ? closers_of(&t, &places) : r;
+    r = r == LITRYN_OK ? litryn_general_edit_groups_open(f->source, t.revision, f->syntax,
+                                                         places.data, places.length, &f->opened)
+                       : r;
+    if (r == LITRYN_OK && f->opened.length)
+    {
+        litryn_source_edit edit = {0};
+        r = litryn_edits_join(f->source, t.revision, f->opened.data, f->opened.length, &written,
+                              &edit);
+        const size_t end = edit.start + edit.delete_length;
+        litryn_vector bytes = {0};
+        r = r == LITRYN_OK ? litryn_vector_init(&bytes, f->allocator, 1, 1) : r;
+        r = r == LITRYN_OK ? litryn_vector_append(&bytes, f->bytes.data, edit.start) : r;
+        r = r == LITRYN_OK ? litryn_vector_append(&bytes, edit.insert, edit.insert_length) : r;
+        r = r == LITRYN_OK ? litryn_vector_append(&bytes, (unsigned char *)f->bytes.data + end,
+                                                  f->bytes.length - end)
+                           : r;
+        litryn_vector_destroy(&f->bytes);
+        f->bytes = bytes;
+        litryn_syntax_tree_destroy(f->syntax);
+        litryn_token_stream_destroy(f->tokens);
+        litryn_source_destroy(f->source);
+        f->syntax = NULL;
+        f->tokens = NULL;
+        f->source = NULL;
+        r = r == LITRYN_OK ? parse(f) : r;
+    }
+    litryn_vector_destroy(&written);
+    litryn_vector_destroy(&places);
+    return r;
 }
 
 /* The breaks and spaces at the fragment's edges: a break before its first text, or after its
@@ -804,13 +870,16 @@ litryn_result litryn_fragment_read(litryn_allocator allocator, const void *bytes
     r = r == LITRYN_OK ? litryn_vector_init(&f->names, allocator, sizeof(litryn_fragment_name),
                                             _Alignof(litryn_fragment_name))
                        : r;
+    r = r == LITRYN_OK ? litryn_vector_init(&f->opened, allocator, sizeof(litryn_source_edit),
+                                            _Alignof(litryn_source_edit))
+                       : r;
     bool alone = false;
     r = r == LITRYN_OK ? wrapped(bytes, length, &f->bytes, &alone) : r;
     if (r == LITRYN_OK && alone)
     {
-        f->length = f->bytes.length - sizeof(wrapper);
         r = parse(f);
         alone = r == LITRYN_OK && !litryn_syntax_tree_diagnostic_count(f->syntax);
+        r = alone ? open_groups(f) : r;
     }
     if (r == LITRYN_OK && alone)
     {
@@ -858,6 +927,7 @@ void litryn_fragment_destroy(litryn_fragment *f)
     litryn_vector_destroy(&f->parts);
     litryn_vector_destroy(&f->inner);
     litryn_vector_destroy(&f->names);
+    litryn_vector_destroy(&f->opened);
     litryn_deallocate(f->allocator, f, sizeof(*f), _Alignof(litryn_fragment));
 }
 
@@ -865,6 +935,20 @@ const unsigned char *litryn_fragment_bytes(const litryn_fragment *f, size_t *len
 {
     *length = f->length;
     return (const unsigned char *)f->bytes.data + sizeof(wrapper) - 1;
+}
+
+size_t litryn_fragment_read_from(const litryn_fragment *f, size_t at)
+{
+    const litryn_source_edit *const opened = f->opened.data;
+    at += sizeof(wrapper) - 1;
+    for (size_t i = 0; i < f->opened.length && opened[i].start < at; ++i)
+    {
+        const size_t past = at - opened[i].start;
+        at = past < opened[i].insert_length
+                 ? opened[i].start
+                 : at - opened[i].insert_length + opened[i].delete_length;
+    }
+    return at - (sizeof(wrapper) - 1);
 }
 
 const litryn_fragment_part *litryn_fragment_parts(const litryn_fragment *f, size_t *count)

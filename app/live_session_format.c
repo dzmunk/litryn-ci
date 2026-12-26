@@ -4,6 +4,7 @@
 #include "command_names.h"
 #include "edit_general.h"
 #include "editor_range.h"
+#include "live_session_opened.h"
 #include "live_session_text_formats.h"
 #include "source_form.h"
 #include <stdlib.h>
@@ -28,17 +29,43 @@ static litryn_authored_edit_post_selection keep_selection(litryn_live_session *s
     return post;
 }
 
-/* `*out_refused` when the plan's bytes would not parse (litryn_live_planned_admits): nothing
- * commits. `extra`, when it changes anything, is one more edit outside the plan's (a paragraph's
- * style declaration), committed in the same transaction. */
+/* A change of paragraphs committed, the literal groups of prose opened that it writes in
+ * (litryn_live_rounds): `*admitted` is false, and nothing commits, where the source would not
+ * parse or a field's own check refuses it. *post, the selection in the source that `edits` make,
+ * becomes the one kept in the source made. */
+static litryn_result change_apply(litryn_live_session *s,
+                                  const litryn_live_paragraph_fields *fields,
+                                  const litryn_source_edit *edits, size_t count, bool *admitted,
+                                  litryn_live_update *out,
+                                  litryn_authored_edit_post_selection *post)
+{
+    litryn_live_rounds change;
+    *admitted = false;
+    litryn_result r = litryn_live_rounds_make(s, edits, count, &change);
+    r = r == LITRYN_OK ? litryn_live_planned_admits(s, fields, change.made, change.count, admitted)
+                       : r;
+    r = r == LITRYN_OK && *admitted ? litryn_live_apply(s, s->state.epoch, s->state.revision,
+                                                        change.made, change.count, out)
+                                    : r;
+    if (r == LITRYN_OK && *admitted && out->committed)
+    {
+        litryn_live_rounds_post(&change, post);
+        post->revision = s->state.revision;
+        *post = keep_selection(s, *post);
+    }
+    litryn_live_rounds_destroy(&change);
+    return r;
+}
+
+/* The change of a plan made with `extra`, one more edit outside the plan's when it changes anything
+ * (a paragraph's style declaration), in the same transaction; *post is the selection in the source
+ * the plan makes, then the one kept (change_apply). */
 static litryn_result apply_source_plan(litryn_live_session *s, litryn_authored_text_edit_plan *plan,
                                        const litryn_source_edit *extra,
                                        const litryn_live_paragraph_fields *fields,
                                        litryn_live_update *out,
-                                       litryn_authored_edit_post_selection *out_post,
-                                       bool *out_refused)
+                                       litryn_authored_edit_post_selection *post, bool *admitted)
 {
-    *out_refused = false;
     const bool more = extra && (extra->delete_length || extra->insert_length);
     const size_t count = litryn_authored_text_edit_plan_edit_count(plan);
     if (count + more > s->policy.edits || count > SIZE_MAX / sizeof(litryn_source_edit) - 1)
@@ -61,15 +88,11 @@ static litryn_result apply_source_plan(litryn_live_session *s, litryn_authored_t
             r = litryn_vector_append(&edits, &edit, 1);
         }
     }
-    litryn_authored_edit_post_selection post;
-    if (r == LITRYN_OK)
-    {
-        r = litryn_authored_text_edit_plan_post_selection(plan, &post);
-    }
     if (r == LITRYN_OK && more)
     {
         /* In order among the plan's, overlapping none; a selection after it moves with it. */
         litryn_source_edit *all = edits.data;
+        const bool before = extra->start < (count ? all->start : post->start);
         size_t at = 0;
         while (at < edits.length && all[at].start < extra->start)
         {
@@ -86,27 +109,10 @@ static litryn_result apply_source_plan(litryn_live_session *s, litryn_authored_t
             all = edits.data;
             memmove(all + at + 1, all + at, (edits.length - 1 - at) * sizeof(*all));
             all[at] = *extra;
-            if (r == LITRYN_OK && !at) /* Before the paragraph, and so before its selection. */
-            {
-                post.start = post.start - extra->delete_length + extra->insert_length;
-            }
+            post->start += before ? extra->insert_length - extra->delete_length : 0;
         }
     }
-    bool parses = false;
-    if (r == LITRYN_OK)
-    {
-        r = litryn_live_planned_admits(s, fields, edits.data, edits.length, &parses);
-        *out_refused = r == LITRYN_OK && !parses;
-    }
-    if (r == LITRYN_OK && parses)
-    {
-        r = litryn_live_apply(s, s->state.epoch, s->state.revision, edits.data, edits.length, out);
-        if (r == LITRYN_OK)
-        {
-            post = keep_selection(s, post);
-            *out_post = post;
-        }
-    }
+    r = r == LITRYN_OK ? change_apply(s, fields, edits.data, edits.length, admitted, out, post) : r;
     litryn_vector_destroy(&edits);
     return r;
 }
@@ -1656,7 +1662,7 @@ static litryn_result paragraph_planned(litryn_live_session *s,
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            bool refused = false;
+            bool admitted = true;
             if (r == LITRYN_OK)
             {
                 restored.start = retained.start >= selection.start
@@ -1668,24 +1674,15 @@ static litryn_result paragraph_planned(litryn_live_session *s,
                 r = collect
                         ? collect_plan(plan, collect)
                         : apply_source_plan(s, plan, &change.extra, header ? header->fields : NULL,
-                                            &update, &post, &refused);
+                                            &update, &restored, &admitted);
             }
-            if (refused)
+            if (r == LITRYN_OK && !admitted)
             {
                 info.reason = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
             }
             else if (r == LITRYN_OK)
             {
-                size_t planned = 0;
-                size_t span = 0;
-                const litryn_source_edit *const extra = &change.extra;
-                if ((extra->delete_length || extra->insert_length) &&
-                    litryn_authored_text_edit_plan_footprint(plan, &planned, &span) == LITRYN_OK &&
-                    extra->start < planned)
-                {
-                    restored.start = restored.start - extra->delete_length + extra->insert_length;
-                }
-                post = keep_selection(s, restored);
+                post = restored;
             }
         }
     }
@@ -3059,26 +3056,22 @@ static litryn_result empty_paragraph(litryn_live_session *s, litryn_live_format_
     litryn_authored_edit_post_selection post = {0};
     if (r == LITRYN_OK && info.set_on && apply && change.edits.length)
     {
-        const litryn_live_paragraph_fields *const fields = header ? header->fields : NULL;
-        const litryn_source_edit *const edits = change.edits.data;
         bool parses = false;
-        r = litryn_live_planned_admits(s, fields, edits, change.edits.length, &parses);
+        post = change.post;
+        post.source_id = id;
+        r = change_apply(s, header ? header->fields : NULL, change.edits.data, change.edits.length,
+                         &parses, &update, &post);
         if (r == LITRYN_OK && !parses)
         {
             info = (litryn_live_format_info){
                 .reason = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY};
         }
-        r = r == LITRYN_OK && parses ? litryn_live_apply(s, s->state.epoch, s->state.revision,
-                                                         edits, change.edits.length, &update)
-                                     : r;
-        if (r == LITRYN_OK && update.committed)
+        if (r == LITRYN_OK && update.committed && change.emptied)
         {
-            post = change.post;
-            r = change.emptied ? empty_stop(s, id, post.start, &post.start) : r;
-            post.source_id = id;
-            post.revision = s->state.revision;
+            r = empty_stop(s, id, post.start, &post.start);
             post = keep_selection(s, post);
         }
+        post = update.committed ? post : (litryn_authored_edit_post_selection){0};
     }
     if (change.line)
     {
@@ -3314,43 +3307,34 @@ static litryn_result paragraph_kind(litryn_live_session *s, litryn_live_format_s
             all_edits[i].insert =
                 all_edits[i].insert_length ? copied + ((const size_t *)offsets.data)[i] : NULL;
         }
+        /* The selection kept on the text it held; a caret in Source stays where it was. A caret
+         * stands on its text's side of what is written there: after what opens the paragraph's
+         * braces at its start, before what closes them at its end. */
+        const size_t start = probed ? selected.source.start : reach.selection.start;
+        const size_t length = probed ? 0 : reach.selection.length;
+        ending = !length &&
+                 (probed ? ending
+                         : reach.selection.start_affinity == LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS);
+        const size_t moved = kind_moved(all_edits, edits.length, start, !ending);
+        litryn_authored_edit_post_selection kept = {
+            .source_id = proof.owner->edits.identity.source_id,
+            .start = moved,
+            .length =
+                length ? kind_moved(all_edits, edits.length, start + length, false) - moved : 0,
+            .start_affinity =
+                ending ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS : LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
+            .end_affinity = length || ending ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS
+                                             : LITRYN_AUTHORED_EDIT_BEFORE_NEXT};
         bool parses = false;
         /* A field's own check (a bound value's kind, say) is asked of all the edits together. */
-        r = litryn_live_planned_admits(s, given ? given->fields : NULL, all_edits, edits.length,
-                                       &parses);
+        r = change_apply(s, given ? given->fields : NULL, all_edits, edits.length, &parses, &update,
+                         &kept);
         if (r == LITRYN_OK && !parses)
         {
             info = (litryn_live_format_info){
                 .reason = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY};
         }
-        else if (r == LITRYN_OK)
-        {
-            /* The selection kept on the text it held; a caret in Source stays where it was. A
-             * caret stands on its text's side of what is written there: after what opens the
-             * paragraph's braces at its start, before what closes them at its end. */
-            const size_t start = probed ? selected.source.start : reach.selection.start;
-            const size_t length = probed ? 0 : reach.selection.length;
-            ending = !length && (probed ? ending
-                                        : reach.selection.start_affinity ==
-                                              LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS);
-            const size_t moved = kind_moved(all_edits, edits.length, start, !ending);
-            post = (litryn_authored_edit_post_selection){
-                .start = moved,
-                .length =
-                    length ? kind_moved(all_edits, edits.length, start + length, false) - moved : 0,
-                .start_affinity =
-                    ending ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS : LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
-                .end_affinity = length || ending ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS
-                                                 : LITRYN_AUTHORED_EDIT_BEFORE_NEXT};
-            r = litryn_live_apply(s, s->state.epoch, s->state.revision, all_edits, edits.length,
-                                  &update);
-            if (r == LITRYN_OK && update.committed)
-            {
-                post.source_id = proof.owner->edits.identity.source_id;
-                post.revision = s->state.revision;
-                post = keep_selection(s, post);
-            }
-        }
+        post = update.committed ? kept : post;
     }
     litryn_vector_destroy(&items);
     litryn_vector_destroy(&extents);

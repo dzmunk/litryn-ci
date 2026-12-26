@@ -2,7 +2,8 @@
 // click selects a word, a triple click a paragraph, a Ctrl+click a sentence; a drag from a double
 // click and a Shift+click after one extend by words; Ctrl+Shift+Left/Right extend by words,
 // Ctrl+Up and Ctrl+Shift+Down by paragraphs, Shift+End to the line's end and Ctrl+A takes the
-// story's text. The units are the native cells' (UAX29 words and sentences, the story's
+// story's text; the keys by paragraphs and to the story's ends stop in its empty paragraphs and
+// leave it for no other story. The units are the native cells' (UAX29 words and sentences, the story's
 // paragraphs), never browser geometry: a hyphenated word broken across lines is one word, Greek
 // text segments as Latin does and a turned group's text selects as upright text does. Each
 // selection is proved by typing over it: the source shows exactly the text it replaced.
@@ -167,6 +168,44 @@ try {
         await caret();
         await b.key('a', [ctrl]);
         await replaced([`{${lead}\n\nA second paragraph stands below.}`, '{#}']);
+        stage = 'keys by paragraphs and to the ends stop in empty paragraphs, and in their story';
+        g = await glyphs(0);
+        await b.clicks(g[7].x, g[7].y);
+        await caret();
+        const second = 'A second paragraph stands below.';
+        const holds = async (words) => {
+            const expected = source.replace(`${lead}\n\n${second}`, words.join('\n\n'));
+            await b
+                .wait(async () => (await text()) === expected)
+                .catch(async () => assert.equal(await text(), expected, stage));
+            await ready();
+        };
+        const keys = async (...list) => {
+            for (const [key, ...held] of list) await b.key(key, held);
+        };
+        await keys(['End', ctrl], ['Enter'], ['Home', ctrl], ['Enter']);
+        await holds(['\\blankline', lead, second, '\\blankline']);
+        // At the first word: up is the empty paragraph above it, and there is none before that.
+        await keys(['ArrowUp', ctrl], ['ArrowUp', ctrl]);
+        await b.type('1');
+        await holds(['1', lead, second, '\\blankline']);
+        // Down goes through every paragraph to the last, an empty one, and stays there.
+        for (let n = 0; n < 5; ++n) await b.key('ArrowDown', [ctrl]);
+        await b.type('2');
+        await holds(['1', lead, second, '2']);
+        await keys(['Backspace'], ['Home', ctrl], ['Delete']);
+        await holds(['\\blankline', lead, second, '\\blankline']);
+        await b.key('End', [ctrl]);
+        await b.type('2');
+        await holds(['\\blankline', lead, second, '2']);
+        await keys(['Backspace'], ['a', ctrl]);
+        await b.type('#');
+        await holds(['#']);
+        for (let n = 0; n < 20 && (await text()) !== source; ++n) {
+            await b.key('z', [ctrl]);
+            await ready();
+        }
+        assert.equal(await text(), source, `${stage}: undone`);
 
         stage = 'a hyphenated word broken across lines is one word';
         g = await glyphs(1);

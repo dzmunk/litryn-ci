@@ -35,12 +35,24 @@ export const assert: {
     },
 };
 
-type Results = { passed: string[]; failed: { name: string; message: string }[] };
+type Results = {
+    passed: string[];
+    failed: { name: string; message: string }[];
+    /** The test that runs; null before the first and after the last. */
+    running: string | null;
+    done: boolean;
+};
 
-/** Runs every registered test in order and reports the results. */
-export async function run(): Promise<Results> {
-    const results: Results = { passed: [], failed: [] };
+/** Runs every registered test in order. The results returned are filled as the tests finish. */
+export function run(): Results {
+    const results: Results = { passed: [], failed: [], running: null, done: false };
+    void runInto(results);
+    return results;
+}
+
+async function runInto(results: Results) {
     for (const c of cases) {
+        results.running = c.name;
         const root = document.createElement('div');
         document.body.append(root);
         try {
@@ -56,5 +68,6 @@ export async function run(): Promise<Results> {
             root.remove();
         }
     }
-    return results;
+    results.running = null;
+    results.done = true;
 }

@@ -1182,13 +1182,15 @@ static bool typing_beside_edge_objects(void)
         {TO_CELL, TO_END, 0, false, true, NULL, TO_HEAD "\\table{\\row{a \\(x\\)\\newline | b}}}\n",
          NULL},
         /* Pasted: a line break, hyphens mid-line, a literal opener after the construct, which has
-         * its body and takes no more; a comment opener at a line's start refuses. */
+         * its body and takes no more; hyphens at a line's start take the backslash without which
+         * they open a comment. */
         {TO_LAST, TO_END, 0, false, false, "one\ntwo",
          TO_HEAD "Lead tail " TO_PICTURE "one\\newline()two}\n", NULL},
         {TO_LAST, TO_END, 0, false, false, "--", TO_HEAD "Lead tail " TO_PICTURE "--}\n", NULL},
         {TO_LAST, TO_END, 0, false, false, "[[x]]", TO_HEAD "Lead tail " TO_PICTURE "[[x]]}\n",
          TO_HEAD "Lead tail " TO_PICTURE "[[x]]a}\n"},
-        {TO_HEAD "Lead.\n\n" TO_PICTURE " tail}\n", TO_AT, 5, false, false, "--x", NULL, NULL},
+        {TO_HEAD "Lead.\n\n" TO_PICTURE " tail}\n", TO_AT, 5, false, false, "--x",
+         TO_HEAD "Lead.\n\n\\--x" TO_PICTURE " tail}\n", NULL},
         /* Maths in a collected endnote: "A" and its mark 0-5, the note's "see " 6-9, the maths
          * 10-12; last in the note's body, and with the note's text after it. */
         {TO_HEAD "A\\endnote{see \\(x\\)} b.\n\n\\endnotes}\n", TO_AT, 13, true, false, "Z",
@@ -2478,8 +2480,9 @@ static bool enter_over_note_mark(void)
     } rows[] = {
         {EN, 1, false, 4, true, EO("a\n\ncd"), 1},
         {EN, 1, false, 5, true, EO("a\n\nd"), 1},
-        {EN, 2, true, 3, false, EO("ab\n\n cd"), 2},
-        {EN, 0, false, 3, false, EO("\\blankline\n\n cd"), 0},
+        /* The space beside the mark shows at the new paragraph's start (EDITING "Enter"). */
+        {EN, 2, true, 3, false, EO("ab\n\n\\space()cd"), 2},
+        {EN, 0, false, 3, false, EO("\\blankline\n\n\\space()cd"), 0},
         {EN, 2, true, 6, true, EO("ab\n\n\\blankline"), 2},
         /* An inline picture, one object of its line. */
         {EP EO("ab" EG " cd"), 1, false, 6, true, EP EO("a\n\ncd"), 1}, /* Its stops 2 and 5. */
@@ -2491,7 +2494,7 @@ static bool enter_over_note_mark(void)
          * the scope again (EDITING "The general edit"). A range's end is a text's stop, so a rest
          * cannot start at a mark; two marks selected go together. */
         {EO("ab\\footnote{N}\\strong{cd} ef"), 1, false, 3, false, EO("a\n\n\\strong{cd} ef"), 1},
-        {EO("ab\\footnote{N}\\footnote{M} cd"), 1, false, 4, false, EO("a\n\n cd"), 1},
+        {EO("ab\\footnote{N}\\footnote{M} cd"), 1, false, 4, false, EO("a\n\n\\space()cd"), 1},
         /* Both ends in a paragraph's \strong: it closes and opens again. */
         {EO("\\strong{ab\\footnote{N} cd}"), 1, false, 4, true, EO("\\strong{a}\n\n\\strong{cd}"),
          1},
@@ -2500,7 +2503,7 @@ static bool enter_over_note_mark(void)
          * at its end and before it at its start; all of its text, an empty heading and an empty
          * paragraph after it. */
         {EH(""), 1, false, 4, true, EO("\\heading{a}\n\n\\heading{cd}"), 1},
-        {EH(""), 2, true, 3, false, EO("\\heading{ab}\n\n\\heading{ cd}"), 2},
+        {EH(""), 2, true, 3, false, EO("\\heading{ab}\n\n\\heading{\\space()cd}"), 2},
         {EH(""), 0, false, 4, true, EO("\\blankline\n\n\\heading{cd}"), 0},
         {EH(""), 2, true, 6, true, EO("\\heading{ab}\n\n\\blankline"), 2},
         {EH(""), 0, false, 6, true, EO("\\heading{}\n\n\\blankline"), 0},
@@ -2660,9 +2663,10 @@ static bool enter_in_container(void)
         {EC "\\list{\\item{One\\footnote{N} two}}\n\nef}\n", 6, 6, true,
          EC "\\list{\\item{One}\n\\item{\\footnote{N} two}}\n\nef}\n", 9},
         /* An item of two paragraphs splits like any: the rest, its later paragraph with it, is
-         * the next item; at a paragraph's edge the blank line goes. */
+         * the next item; at a paragraph's end that starts with an empty one, at its start the blank
+         * line goes. */
         {EC "\\list{\\item{One.\n\n\\block{In.}}}\n\nef}\n", 7, 7, true,
-         EC "\\list{\\item{One.}\n\\item{\\block{In.}}}\n\nef}\n", 10},
+         EC "\\list{\\item{One.}\n\\item{\\blankline\n\n\\block{In.}}}\n\nef}\n", 10},
         {EC "\\list{\\item{One.\n\nTwo.}}\n\nef}\n", 5, 5, false,
          EC "\\list{\\item{On}\n\\item{e.\n\nTwo.}}\n\nef}\n", 8},
         {EC "\\list{\\item{One.\n\nTwo.}}\n\nef}\n", 7, 7, false,
@@ -3812,8 +3816,11 @@ static bool enter_over_text(void)
         litryn_live_edit_refusal refusal;
     } rows[] = {
         /* Beside a paragraph holding a problem (an `\\emph` left open, which takes the
-         * story's closing brace), Enter says so. */
-        {"A.\n\n<\\blankline\n\nBy \\emph{in.\n\nAfter.", NULL, LITRYN_LIVE_EDIT_REFUSAL_PROBLEM},
+         * story's closing brace). */
+        {"A.\n\n<\\blankline\n\nBy \\emph{in.\n\nAfter.",
+         "A.\n\n\\blankline\n\n\\blankline\n\nBy \\emph{in.\n\nAfter.", 0},
+        /* Beside one whose open `(` would take it, a letter typed. */
+        {"A \\strong(\n\n<\\blankline\n\nAfter.", NULL, LITRYN_LIVE_EDIT_REFUSAL_PROBLEM},
         /* An empty paragraph beside any complete call: its neighbour stays whole. */
         {"A.\n\n<\\blankline\n\nTwo \\verb{x}.",
          "A.\n\n\\blankline\n\n\\blankline\n\nTwo \\verb{x}.", 0},
@@ -3887,6 +3894,7 @@ static bool enter_over_text(void)
                  given[to] ? (int)(to - from - 1) : 0, given + from + 1, given + rest);
         snprintf(after, sizeof(after), "%s%s\n}\n", head, expected ? expected : "");
         const char *wanted = expected ? after : source;
+        const bool typed = rows[row].refusal == LITRYN_LIVE_EDIT_REFUSAL_PROBLEM;
         litryn_live_policy policy = session_policy();
         policy.editable = true;
         litryn_editor_session *session;
@@ -3904,7 +3912,10 @@ static bool enter_over_text(void)
                                          .revision = litryn_editor_session_state(session).revision,
                                          .kind = LITRYN_EDITOR_VISUAL_EDIT,
                                          .target = target,
-                                         .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
+                                         .action = typed ? LITRYN_LIVE_EDIT_REPLACE_RANGE
+                                                         : LITRYN_LIVE_EDIT_PARAGRAPH_BREAK,
+                                         .text = typed ? "x" : NULL,
+                                         .length = typed};
         litryn_editor_receipt receipt;
         CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
         size_t length;

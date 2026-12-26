@@ -78,6 +78,7 @@ static litryn_result target_plan(
 
 litryn_result litryn_forward_comments_kept(const litryn_source *source,
                                            const litryn_syntax_tree *syntax,
+                                           litryn_authored_edit_selection selection,
                                            litryn_authored_text_edit_plan **plan,
                                            litryn_authored_edit_disposition *disposition,
                                            litryn_authored_edit_capability *capability)
@@ -87,7 +88,8 @@ litryn_result litryn_forward_comments_kept(const litryn_source *source,
         return LITRYN_OK;
     }
     bool kept = true;
-    const litryn_result s = litryn_authored_plan_keeps_comments(*plan, source, syntax, &kept);
+    const litryn_result s =
+        litryn_authored_plan_keeps_comments(*plan, source, syntax, selection, &kept);
     if (s == LITRYN_OK && !kept)
     {
         litryn_authored_text_edit_plan_destroy(*plan);
@@ -122,9 +124,9 @@ litryn_result litryn_forward_target_plan(
         s = target_plan(a, t, view, source, syntax, authored, id, selection, action, ending, bytes,
                         length, limits, plan, disposition, capability, work, true);
     }
-    return s == LITRYN_OK
-               ? litryn_forward_comments_kept(source, syntax, plan, disposition, capability)
-               : s;
+    return s == LITRYN_OK ? litryn_forward_comments_kept(source, syntax, selection, plan,
+                                                         disposition, capability)
+                          : s;
 }
 
 static litryn_result target_plan(

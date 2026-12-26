@@ -1,6 +1,8 @@
-#include "edit_general.h"
+#include "edit_general_internal.h"
 
+#include "authored_plan.h"
 #include "authored_wrapper.h"
+#include "command_names.h"
 #include "litryn/authored.h"
 #include "litryn/lexer.h"
 #include "litryn/source.h"
@@ -9,65 +11,6 @@
 #include "syntax_internal.h"
 
 #include <string.h>
-
-enum
-{
-    GENERAL_DEPTH = 64, /* Scopes nested deeper than this are not rewritten. */
-    GENERAL_NAME = 16,  /* A command name read to classify it; longer names are blocks. */
-};
-
-/* How a scope's body takes part in a rewrite. INLINE closes after the kept start and opens again
- * before the kept end; BLOCK is a paragraph's kind (or holds paragraphs); LITERAL is \\verb's
- * literal body, closed and opened again as INLINE is; VERBATIM is `\\verbatim`'s or
- * `\\equation`'s, a block whose body is one paragraph of literal text; TABLE, ROW and CELL keep
- * their own edits. Any other command with a literal group for its body (`\\heading[[…]]`) has
- * its name's kind, its `literal` set. */
-typedef enum scope_kind
-{
-    SCOPE_INLINE,
-    SCOPE_LITERAL,
-    SCOPE_BLOCK,
-    SCOPE_VERBATIM,
-    SCOPE_TABLE,
-    SCOPE_ROW,
-    SCOPE_CELL
-} scope_kind;
-
-/* A command or wrapper whose body holds a position: its header [start, open_end), its body
- * [open_end, close_start) and its closer [close_start, end). `body` is the node whose children
- * are the body's. */
-typedef struct scope
-{
-    size_t node, body;
-    size_t start, open_end, close_start, end;
-    scope_kind kind;
-    bool single;  /* A heading: Enter splits it in two. */
-    bool caption; /* A figure's or a table's caption, which holds one paragraph. */
-    bool item;    /* A list's item: Enter makes its rest the next item. */
-    bool line;    /* Its empty body is one empty line of its own kind (LANGUAGE "Empty blocks"). */
-    bool flow;    /* A heading, `\block` or `\quote`: a paragraph, or paragraphs, of its text. */
-    bool note;    /* A footnote's or endnote's text, a story of its own. */
-    bool literal; /* Its body is literal text: a literal group, or a brace-literal body. */
-    bool maths;   /* An `\\equation`'s: its literal body is maths, which takes no text. */
-} scope;
-
-typedef struct scope_path
-{
-    scope at[GENERAL_DEPTH];
-    const char *margin; /* The binding enclosing a margin story in the check. */
-    size_t depth;
-    bool overflow;
-} scope_path;
-
-typedef struct general_context
-{
-    litryn_allocator allocator;
-    const litryn_source *source;
-    litryn_u64 revision;
-    const litryn_syntax_tree *syntax;
-    size_t length;
-    const litryn_vector *free; /* litryn_authored_origin, in order: objects standing free. */
-} general_context;
 
 struct litryn_general_edit
 {
@@ -93,25 +36,6 @@ struct litryn_general_edit
     size_t shed[2][2]; /* Its first and last block's header, where the text joins without it. */
 };
 
-static litryn_result node(const general_context *c, size_t id, litryn_syntax_node_info *out)
-{
-    return litryn_syntax_tree_node(c->syntax, id, out);
-}
-
-static size_t first_child(const general_context *c, size_t id)
-{
-    size_t child = LITRYN_SYNTAX_NONE;
-    return litryn_syntax_tree_first_child(c->syntax, id, &child) == LITRYN_OK ? child
-                                                                              : LITRYN_SYNTAX_NONE;
-}
-
-static size_t next_sibling(const general_context *c, size_t id)
-{
-    size_t next = LITRYN_SYNTAX_NONE;
-    return litryn_syntax_tree_next_sibling(c->syntax, id, &next) == LITRYN_OK ? next
-                                                                              : LITRYN_SYNTAX_NONE;
-}
-
 static size_t previous_sibling(const general_context *c, size_t id)
 {
     return litryn_syntax_previous_sibling(c->syntax, id);
@@ -122,37 +46,7 @@ static size_t last_child(const general_context *c, size_t id)
     return litryn_syntax_last_child(c->syntax, id);
 }
 
-/* The first child of `id` that ends at or after `at`, where a walk over the children at a place or
- * in a range begins: those before it, as many as the text before it has, are not read. */
-static size_t child_reaching(const general_context *c, size_t id, size_t at)
-{
-    return litryn_syntax_child_reaching(c->syntax, id, at);
-}
-
-static bool byte_at(const general_context *c, size_t at, unsigned char *out)
-{
-    return at < c->length && litryn_source_copy(c->source, c->revision, at, 1, out) == LITRYN_OK;
-}
-
-static bool blank(unsigned char b)
-{
-    return b == ' ' || b == '\t' || b == '\n' || b == '\r';
-}
-
-static bool name_is(const char *name, size_t length, const char *const *names, size_t count)
-{
-    for (size_t i = 0; i < count; ++i)
-    {
-        if (strlen(names[i]) == length && !memcmp(names[i], name, length))
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* The name of a command node, up to GENERAL_NAME bytes; 0 for none or a longer one. */
-static size_t command_name(const general_context *c, size_t id, char name[GENERAL_NAME])
+size_t litryn_general_command_name(const general_context *c, size_t id, char name[GENERAL_NAME])
 {
     for (size_t child = first_child(c, id); child != LITRYN_SYNTAX_NONE;
          child = next_sibling(c, child))
@@ -187,9 +81,28 @@ static const char *const block_names[] = {
     "heading", "block", "quote", "title", "author",   "list",     "item",     "figure",
     "caption", "table", "row",   "cell",  "equation", "verbatim", "contents", "endnotes"};
 
-/* Whether `id` is a scope, and its parts. */
-static bool scope_of(const general_context *c, size_t id, const litryn_syntax_node_info *info,
-                     scope *out)
+/* The part of a formatting command that opens its body: its brace, in one token with the name or,
+ * where something stands between, in the next; or its literal group. Its name where it has none. */
+static size_t body_opener(const general_context *c, size_t id)
+{
+    for (size_t child = first_child(c, id); child != LITRYN_SYNTAX_NONE;
+         child = next_sibling(c, child))
+    {
+        litryn_syntax_node_info part;
+        unsigned char last = 0;
+        if (node(c, child, &part) == LITRYN_OK &&
+            (part.kind == LITRYN_SYNTAX_LITERAL ||
+             (part.kind == LITRYN_SYNTAX_TOKEN && part.length &&
+              byte_at(c, part.start + part.length - 1, &last) && last == '{')))
+        {
+            return child;
+        }
+    }
+    return first_child(c, id);
+}
+
+bool litryn_general_scope_of(const general_context *c, size_t id,
+                             const litryn_syntax_node_info *info, scope *out)
 {
     const bool wrapper =
         info->kind == LITRYN_SYNTAX_STRONG || info->kind == LITRYN_SYNTAX_EMPHASIS ||
@@ -199,7 +112,17 @@ static bool scope_of(const general_context *c, size_t id, const litryn_syntax_no
     scope_kind kind = SCOPE_INLINE;
     bool single = false, caption = false, item = false, flow = false, note = false;
     bool literal = false, maths = false;
-    if (!wrapper)
+    size_t open = LITRYN_SYNTAX_NONE;
+    if (wrapper)
+    {
+        /* Its braces are its own; a literal group is a part of it. */
+        litryn_syntax_node_info part;
+        open = body_opener(c, id);
+        literal = open != LITRYN_SYNTAX_NONE && node(c, open, &part) == LITRYN_OK &&
+                  part.kind == LITRYN_SYNTAX_LITERAL;
+        body = literal ? open : body;
+    }
+    else
     {
         if (info->kind != LITRYN_SYNTAX_CONSTRUCT)
         {
@@ -222,7 +145,7 @@ static bool scope_of(const general_context *c, size_t id, const litryn_syntax_no
             return false;
         }
         char name[GENERAL_NAME];
-        const size_t n = command_name(c, id, name);
+        const size_t n = litryn_general_command_name(c, id, name);
         const bool verb = n == 4 && !memcmp(name, "verb", 4);
         maths = literal && n == 8 && !memcmp(name, "equation", 8);
         kind = literal && verb                                                  ? SCOPE_LITERAL
@@ -244,7 +167,7 @@ static bool scope_of(const general_context *c, size_t id, const litryn_syntax_no
                            (n == 6 && !memcmp(name, "author", 6))));
     }
     /* The body's opening token ends its header; its closing token, or the missing one, ends it. */
-    const size_t open = first_child(c, body);
+    open = wrapper && !literal ? open : first_child(c, body);
     const size_t close = last_child(c, body);
     litryn_syntax_node_info opened;
     litryn_syntax_node_info closed;
@@ -295,7 +218,7 @@ static bool margin_scope(const general_context *c, size_t command, size_t at, sc
     static const char *const fields[] = {"header", "footer"};
     static const char *const keys[] = {"first", "left", "right", "rest"};
     char name[GENERAL_NAME];
-    const size_t n = command_name(c, command, name);
+    const size_t n = litryn_general_command_name(c, command, name);
     if (!name_is(name, n, owners, sizeof(owners) / sizeof(*owners)))
     {
         return false;
@@ -372,7 +295,7 @@ static litryn_result descend(const general_context *c, size_t id, size_t at, sco
             break;
         }
         scope s;
-        bool holds = scope_of(c, child, &info, &s);
+        bool holds = litryn_general_scope_of(c, child, &info, &s);
         if ((!holds || at < s.open_end) && info.kind == LITRYN_SYNTAX_CONSTRUCT && !path->margin &&
             margin_scope(c, child, at, &s, &path->margin))
         {
@@ -410,7 +333,7 @@ static litryn_result descend(const general_context *c, size_t id, size_t at, sco
     return LITRYN_OK;
 }
 
-static litryn_result path_of(const general_context *c, size_t at, scope_path *out)
+litryn_result litryn_general_path_of(const general_context *c, size_t at, scope_path *out)
 {
     out->depth = 0;
     out->overflow = false;
@@ -434,14 +357,12 @@ static bool paragraph_stop(const general_context *c, size_t id, const litryn_syn
         return false;
     }
     char name[GENERAL_NAME];
-    const size_t n = command_name(c, id, name);
+    const size_t n = litryn_general_command_name(c, id, name);
     return name_is(name, n, block_names, sizeof(block_names) / sizeof(*block_names));
 }
 
-/* Where the paragraph holding `at` ends, in the body `content` holds it in: past the last
- * text, wrapper or call before a blank line, a block, a cell's edge or the body's end, its
- * trailing spaces left out. */
-static litryn_result paragraph_end(const general_context *c, size_t content, size_t at, size_t *out)
+litryn_result litryn_general_paragraph_end(const general_context *c, size_t content, size_t at,
+                                           size_t *out)
 {
     *out = at;
     size_t owner = content;
@@ -798,9 +719,7 @@ static void move_atoms(litryn_general_edit *g, size_t from, size_t to, size_t de
     }
 }
 
-/* Whether the bytes just before `at` end a bare command's name, which a following name
- * character, option list, body or literal group would extend or attach to. */
-static bool bare_command_before(const general_context *c, size_t at)
+bool litryn_general_bare_command_before(const general_context *c, size_t at)
 {
     size_t k = at;
     unsigned char b = 0;
@@ -873,9 +792,10 @@ typedef struct planned_edit
     size_t start, end, offset, length;
 } planned_edit;
 
-/* The comments the deleted bytes [from, to) hold, each kept at the joined paragraph's end. */
+/* The comments the deleted bytes [from, to) hold, each kept at the joined paragraph's end on a line
+ * of its own, which starts with the spaces `indent`. */
 static litryn_result kept_comments(const general_context *c, size_t id, size_t from, size_t to,
-                                   litryn_vector *out, const unsigned char *ending,
+                                   span indent, litryn_vector *out, const unsigned char *ending,
                                    size_t ending_length)
 {
     for (size_t child = child_reaching(c, id, from); child != LITRYN_SYNTAX_NONE;
@@ -899,11 +819,12 @@ static litryn_result kept_comments(const general_context *c, size_t id, size_t f
         if (info.kind == LITRYN_SYNTAX_COMMENT && info.start >= from && end <= to)
         {
             r = append(out, ending, ending_length);
+            r = r == LITRYN_OK ? append_source(c, out, indent.start, indent.end) : r;
             r = r == LITRYN_OK ? append_source(c, out, info.start, end) : r;
         }
         else if (info.child_count)
         {
-            r = kept_comments(c, child, from, to, out, ending, ending_length);
+            r = kept_comments(c, child, from, to, indent, out, ending, ending_length);
         }
         if (r != LITRYN_OK)
         {
@@ -918,6 +839,20 @@ static bool any_kind(const scope_path *p, size_t from, scope_kind a, scope_kind 
     for (size_t i = from; i < p->depth; ++i)
     {
         if (p->at[i].kind == a || p->at[i].kind == b || p->at[i].kind == d)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Whether a scope from `from` on is prose written as a literal group: what changes its text is
+ * planned with the group opened (litryn_general_edit_groups_open). */
+static bool prose_group(const scope_path *p, size_t from)
+{
+    for (size_t i = from; i < p->depth; ++i)
+    {
+        if (p->at[i].literal && p->at[i].kind != SCOPE_LITERAL && p->at[i].kind != SCOPE_VERBATIM)
         {
             return true;
         }
@@ -950,6 +885,24 @@ static void payload_of(const general_context *c, const scope *s, size_t *from, s
             *from = *to = info.start + info.length;
         }
     }
+}
+
+bool litryn_general_group_words(const general_context *c, size_t id, litryn_syntax_node_info *child)
+{
+    litryn_syntax_node_info command;
+    scope s;
+    if (child->kind != LITRYN_SYNTAX_LITERAL || node(c, id, &command) != LITRYN_OK ||
+        !litryn_general_scope_of(c, id, &command, &s) || s.kind == SCOPE_LITERAL ||
+        s.kind == SCOPE_VERBATIM)
+    {
+        return false;
+    }
+    size_t from;
+    size_t to;
+    payload_of(c, &s, &from, &to);
+    child->start = from;
+    child->length = to - from;
+    return true;
 }
 
 /* Whether literal text fits the body of `s` where it is written: a brace-literal body takes no
@@ -1115,31 +1068,23 @@ static size_t verbatim_indent(const general_context *c, size_t from, size_t to, 
     return shared == SIZE_MAX ? 0 : shared;
 }
 
-/* Literal text [from, to) of the literal body of `owner` written as text shows it. Of a
- * `\\verbatim` (its lines' shared indentation left out): escaped as typing writes it, a line
- * ending `\\newline`, a tab `\\tab` (each ended by `()` where what follows needs it), two hyphens
- * starting a line `\\--`. Of a literal group in text, where spaces and line endings show as text's
- * whitespace: each run of them one space. `left` and `right`: a space stands beside it;
- * `line_start`: it starts a source line. */
-static litryn_result literal_to_text(const general_context *c, const scope *owner, size_t from,
-                                     size_t to, bool left, bool right, bool line_start,
-                                     litryn_vector *out)
+/* The text [from, to) of the `\\verbatim` `owner` written as text shows it, its lines' shared
+ * indentation left out: escaped as typing writes it, a line ending `\\newline`, a tab `\\tab`
+ * (each ended by `()` where what follows needs it), two hyphens starting a line `\\--`. `left`: a
+ * space stands before it; `line_start`: it starts a source line. */
+static litryn_result listing_to_text(const general_context *c, const scope *owner, size_t from,
+                                     size_t to, bool left, bool line_start, litryn_vector *out)
 {
-    const bool lines = owner->kind == SCOPE_VERBATIM;
     size_t payload = 0;
     size_t payload_end = 0;
     size_t shown = to;
-    size_t indent = 0;
     size_t line = from;
     payload_of(c, owner, &payload, &payload_end);
     unsigned char x = 0;
-    if (lines)
+    const size_t indent = verbatim_indent(c, payload, payload_end, &shown);
+    while (line > payload && byte_at(c, line - 1, &x) && x != '\n' && x != '\r')
     {
-        indent = verbatim_indent(c, payload, payload_end, &shown);
-        while (line > payload && byte_at(c, line - 1, &x) && x != '\n' && x != '\r')
-        {
-            --line;
-        }
+        --line;
     }
     const size_t end = to < shown ? to : shown;
     litryn_vector text = {0};
@@ -1150,7 +1095,7 @@ static litryn_result literal_to_text(const general_context *c, const scope *owne
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        else if (lines && (x == '\n' || x == '\r'))
+        else if (x == '\n' || x == '\r')
         {
             r = push_byte(&text, '\n');
             if (x == '\r' && byte_at(c, p + 1, &x) && x == '\n')
@@ -1159,15 +1104,9 @@ static litryn_result literal_to_text(const general_context *c, const scope *owne
             }
             line = p + 1;
         }
-        else if (lines && p - line < indent)
+        else if (p - line < indent)
         {
             continue; /* The shared indentation, not shown. */
-        }
-        else if (!lines && (x == ' ' || x == '\t' || x == '\n' || x == '\r'))
-        {
-            r = text.length && ((unsigned char *)text.data)[text.length - 1] == ' '
-                    ? LITRYN_OK
-                    : push_byte(&text, ' ');
         }
         else
         {
@@ -1191,7 +1130,7 @@ static litryn_result literal_to_text(const general_context *c, const scope *owne
         }
         if (i > piece)
         {
-            r = encode_typed(out, t + piece, i - piece, piece == 0 && left, i == n && right, false);
+            r = encode_typed(out, t + piece, i - piece, piece == 0 && left, false, false);
         }
         if (r == LITRYN_OK && i < n)
         {
@@ -1280,14 +1219,14 @@ static litryn_result text_to_literal(const general_context *c, size_t id, size_t
         else if (info.kind == LITRYN_SYNTAX_CONSTRUCT && whole)
         {
             char name[GENERAL_NAME];
-            const size_t n = command_name(c, child, name);
+            const size_t n = litryn_general_command_name(c, child, name);
             scope sc;
             if (n == 3 && !memcmp(name, "tab", 3))
             {
                 r = push_byte(out, '\t');
             }
-            else if (n == 4 && !memcmp(name, "verb", 4) && scope_of(c, child, &info, &sc) &&
-                     sc.literal)
+            else if (n == 4 && !memcmp(name, "verb", 4) &&
+                     litryn_general_scope_of(c, child, &info, &sc) && sc.literal)
             {
                 /* `\\verb` shows each space, tab and line ending as one space. */
                 size_t a = 0;
@@ -1318,12 +1257,27 @@ static litryn_result text_to_literal(const general_context *c, size_t id, size_t
     return r;
 }
 
-/* A scope's header written again before what it keeps from `at`: a `\\verbatim`'s with its
- * opener's line ending and the indentation of `at`'s line, so its lines keep the indentation
- * they share. */
+/* Where the text of `s` starts on the line after its opener, or the opener's end where text stands
+ * on its line. */
+static size_t opener_line(const general_context *c, const scope *s)
+{
+    size_t text = s->open_end;
+    bool line = false;
+    unsigned char x = 0;
+    while (text < s->close_start && byte_at(c, text, &x) && blank(x))
+    {
+        line = line || x == '\n' || x == '\r';
+        ++text;
+    }
+    return s->kind == SCOPE_BLOCK && line ? text : s->open_end;
+}
+
+/* A scope's header written again before what it keeps from `at`: a block's with the line ending
+ * that sets its text on a line of its own, a `\\verbatim`'s with its opener's and the indentation
+ * of `at`'s line, so its lines keep the indentation they share. */
 static litryn_result reopen(const general_context *c, const scope *s, size_t at, litryn_vector *out)
 {
-    litryn_result r = append_source(c, out, s->start, s->open_end);
+    litryn_result r = append_source(c, out, s->start, opener_line(c, s));
     size_t payload = 0;
     size_t unused = 0;
     if (r != LITRYN_OK || s->kind != SCOPE_VERBATIM)
@@ -1350,33 +1304,6 @@ static litryn_result reopen(const general_context *c, const scope *s, size_t at,
     return r == LITRYN_OK ? append_source(c, out, line, ws) : r;
 }
 
-/* Whether [from, to) holds only blank bytes. */
-static bool blank_between(const general_context *c, size_t from, size_t to)
-{
-    unsigned char b;
-    for (size_t i = from; i < to; ++i)
-    {
-        if (!byte_at(c, i, &b) || !blank(b))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-/* `at`, or where the first of the objects standing free right before it starts, only blank bytes
- * between: they take no room, so what stands at `at` starts its paragraph where they do. */
-static size_t before_free(const general_context *c, size_t at)
-{
-    const litryn_authored_origin *const free = c->free ? c->free->data : NULL;
-    for (size_t i = free ? c->free->length : 0; i > 0; --i)
-    {
-        const size_t end = free[i - 1].start + free[i - 1].length;
-        at = end <= at && blank_between(c, end, at) ? free[i - 1].start : at;
-    }
-    return at;
-}
-
 /* `at`, or the end of the last of the objects standing free right after it, only blank bytes
  * between. */
 static size_t after_free(const general_context *c, size_t at)
@@ -1389,19 +1316,6 @@ static size_t after_free(const general_context *c, size_t at)
                  : at;
     }
     return at;
-}
-
-/* Whether [from, to), its line's ending aside, lies in an object standing free. */
-static bool in_free(const general_context *c, size_t from, size_t to)
-{
-    const litryn_authored_origin *const free = c->free ? c->free->data : NULL;
-    bool in = false;
-    for (size_t i = 0; free && !in && i < c->free->length; ++i)
-    {
-        const size_t end = free[i].start + free[i].length;
-        in = free[i].start <= from && from < end && blank_between(c, end, to);
-    }
-    return in;
 }
 
 /* Whether an object standing free lies in [from, to). */
@@ -1439,25 +1353,10 @@ static litryn_result kept_free(const general_context *c, size_t from, size_t to,
     return r;
 }
 
-static size_t skip_blank(const general_context *c, size_t at, size_t limit)
-{
-    unsigned char b;
-    while (at < limit && byte_at(c, at, &b) && blank(b))
-    {
-        ++at;
-    }
-    return at;
-}
-
-/* A deletion [start, end) of a table's clearing. */
-typedef struct span
-{
-    size_t start, end;
-} span;
-
 /* The text the table cells' parts in [a, b) hold, as deletions in order: every row, cell and
- * separator stays, as do the spacing and comments between them; a wrapper or call the range holds
- * whole goes whole, and one it holds part of keeps its header and closer. */
+ * separator stays, as do the spacing and comments between them and a caption the range starts or
+ * ends in; a wrapper or call the range holds whole goes whole, and one it holds part of keeps its
+ * header and closer. */
 static litryn_result clear_cells(const general_context *c, size_t body, size_t a, size_t b,
                                  litryn_vector *out)
 {
@@ -1487,10 +1386,12 @@ static litryn_result clear_cells(const general_context *c, size_t body, size_t a
             continue;
         }
         scope sc;
-        if (scope_of(c, child, &info, &sc))
+        if (litryn_general_scope_of(c, child, &info, &sc))
         {
-            const bool cells =
-                sc.kind == SCOPE_TABLE || sc.kind == SCOPE_ROW || sc.kind == SCOPE_CELL;
+            const bool cells = sc.kind == SCOPE_TABLE || sc.kind == SCOPE_ROW ||
+                               sc.kind == SCOPE_CELL ||
+                               (sc.caption && ((sc.open_end <= a && a <= sc.close_start) ||
+                                               (sc.open_end <= b && b <= sc.close_start)));
             /* Held whole, or its body is: it goes with its header and closer. */
             if (!cells && ((start >= a && end <= b) || (a <= sc.open_end && sc.close_start <= b)))
             {
@@ -1616,10 +1517,24 @@ static int planned_byte(const general_context *c, const litryn_general_edit *g, 
     }
 }
 
+/* Whether `[`, any `=` and `[` stand at offset `at` of edits[i]'s insert or past it
+ * (planned_byte), which a command there would take as its body (LANGUAGE "12. Rules"). */
+static bool literal_opener(const general_context *c, const litryn_general_edit *g, size_t i,
+                           size_t at)
+{
+    int byte = planned_byte(c, g, i, at) == '[' ? '=' : -1;
+    while (byte == '=')
+    {
+        byte = planned_byte(c, g, i, ++at);
+    }
+    return byte == '[';
+}
+
 /* Drops the name end of each atom the plan wrote where what follows it in the document the edits
  * make would not continue its name (litryn_edit_name_needs_end), the last first so each reads
- * what follows it as written; the bytes after it, the comments' and *caret (in that document)
- * move with it. */
+ * what follows it as written; before brackets it would take as its body, the backslash that keeps
+ * them text ends it. The bytes after it, the comments' and *caret (in that document) move with
+ * it. */
 static void end_atoms(const general_context *c, litryn_general_edit *g, size_t *caret)
 {
     size_t *atoms = g->atoms.data;
@@ -1651,154 +1566,33 @@ static void end_atoms(const general_context *c, litryn_general_edit *g, size_t *
             continue; /* Its bytes went (a plan written again), or are no edit's. */
         }
         const int next = planned_byte(c, g, i, q + end);
-        if (litryn_edit_name_needs_end(next, next != '.' ? -1 : planned_byte(c, g, i, q + end + 1)))
+        const bool literal = literal_opener(c, g, i, q + end);
+        if (!literal &&
+            litryn_edit_name_needs_end(next, next != '.' ? -1 : planned_byte(c, g, i, q + end + 1)))
         {
             continue;
         }
+        const size_t cut = end - literal;
+        bytes[q] = '\\';
         size_t at = e[i].start + (q - offsets[i]);
         for (size_t j = 0; j < i; ++j)
         {
             at += e[j].insert_length - e[j].delete_length;
         }
-        memmove(bytes + q, bytes + q + end, g->bytes.length - q - end);
-        g->bytes.length -= end;
-        e[i].insert_length -= end;
+        memmove(bytes + q + literal, bytes + q + end, g->bytes.length - q - end);
+        g->bytes.length -= cut;
+        e[i].insert_length -= cut;
         for (size_t j = 0; j < g->edits.length; ++j)
         {
-            offsets[j] -= offsets[j] > q ? end : 0;
+            offsets[j] -= offsets[j] > q ? cut : 0;
         }
-        g->comment_start -= g->comment_start > q ? end : 0;
-        g->comment_end -= g->comment_end > q ? end : 0;
-        *caret = *caret >= at + end ? *caret - end : *caret > at ? at : *caret;
+        g->comment_start -= g->comment_start > q ? cut : 0;
+        g->comment_end -= g->comment_end > q ? cut : 0;
+        *caret = *caret > at + end || (*caret == at + end && !literal) ? *caret - cut
+                 : *caret > at                                         ? at
+                                                                       : *caret;
     }
 }
-
-/* Delete, Backspace, typing or Enter over a range from one table cell to another of one table
- * (EDITING "Clearing cells"): the cells' text goes and the table stays; what is typed (Enter: a
- * line break) goes into the first cell, where the range starts. */
-static litryn_result plan_clear(const general_context *c, const scope *table, size_t a, size_t b,
-                                const unsigned char *text, size_t length, bool line_break,
-                                bool pipe, litryn_general_edit *g, bool *planned)
-{
-    litryn_vector spans = {0};
-    litryn_result r = litryn_vector_init(&spans, c->allocator, sizeof(span), _Alignof(span));
-    size_t count = 0;
-    r = r == LITRYN_OK ? table_spans(c, table->body, a, b, &spans, &count) : r;
-    if (r != LITRYN_OK)
-    {
-        litryn_vector_destroy(&spans);
-        return r == LITRYN_ERROR_INVALID_ARGUMENT ? LITRYN_OK : r;
-    }
-    span *all = spans.data;
-    litryn_vector *bytes = &g->bytes;
-    /* The text typed goes where the range starts: into the first deletion when it starts there. */
-    const size_t inserted_at = 0;
-    if (length)
-    {
-        r = append_typed(g, text, length, false, false, pipe);
-    }
-    else if (line_break)
-    {
-        r = atom(g, "\\newline");
-    }
-    const size_t inserted = bytes->length - inserted_at;
-    /* Where the range starts, or the start of a wrapper it empties there. */
-    const size_t at = count && all[0].start < a ? all[0].start : a;
-    const bool first_at_a = count && all[0].start == at;
-    for (size_t i = 0; r == LITRYN_OK && i < count + (!first_at_a && inserted ? 1 : 0); ++i)
-    {
-        /* The insertion alone at a, before every deletion, when none starts there. */
-        const bool lone = !first_at_a && inserted && i == 0;
-        const span d = lone ? (span){at, at} : all[first_at_a || !inserted ? i : i - 1];
-        const bool carries = inserted && (lone || (first_at_a && i == 0));
-        const litryn_source_edit edit = {.start = d.start,
-                                         .delete_length = d.end - d.start,
-                                         .insert_length = carries ? inserted : 0};
-        const size_t offset = inserted_at;
-        r = litryn_vector_push(&g->edits, &edit, sizeof(edit));
-        r = r == LITRYN_OK ? litryn_vector_push(&g->offsets, &offset, sizeof(offset)) : r;
-    }
-    litryn_vector_destroy(&spans);
-    if (r != LITRYN_OK || !g->edits.length)
-    {
-        return r;
-    }
-    size_t caret = at + inserted;
-    end_atoms(c, g, &caret);
-    litryn_source_edit *edits = g->edits.data;
-    for (size_t i = 0; i < g->edits.length; ++i)
-    {
-        edits[i].insert = edits[i].insert_length ? bytes->data : NULL;
-    }
-    g->region_start = table->start;
-    g->region_end = table->end;
-    g->post =
-        (litryn_authored_edit_post_selection){.source_id = {11103},
-                                              .revision = c->revision + 1,
-                                              .start = caret,
-                                              .length = 0,
-                                              .start_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
-                                              .end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
-                                              .kind = LITRYN_AUTHORED_EDIT_POST_TEXT};
-    *planned = true;
-    return LITRYN_OK;
-}
-
-/* Whether `at` starts a paragraph of the body opening at `open`: the body's edge or a blank line
- * before it, past spaces. *left is where those spaces start. */
-static bool paragraph_left(const general_context *c, size_t open, size_t at, size_t *left)
-{
-    unsigned char x = 0;
-    while (at > open && byte_at(c, at - 1, &x) && (x == ' ' || x == '\t'))
-    {
-        --at;
-    }
-    *left = at;
-    size_t lines = 0;
-    for (; at > open && lines < 2; --at)
-    {
-        if (!byte_at(c, at - 1, &x) || !blank(x))
-        {
-            return false;
-        }
-        lines += x == '\n' || (x == '\r' && !(byte_at(c, at, &x) && x == '\n'));
-    }
-    return true;
-}
-
-/* Whether `at` ends a paragraph of the body closing at `close`, as paragraph_left. */
-static bool paragraph_right(const general_context *c, size_t close, size_t at, size_t *right)
-{
-    unsigned char x = 0;
-    while (at < close && byte_at(c, at, &x) && (x == ' ' || x == '\t'))
-    {
-        ++at;
-    }
-    *right = at;
-    size_t lines = 0;
-    for (; at < close && lines < 2; ++at)
-    {
-        if (!byte_at(c, at, &x) || !blank(x))
-        {
-            return false;
-        }
-        lines += x == '\n' || (x == '\r' && !(byte_at(c, at + 1, &x) && x == '\n'));
-    }
-    return true;
-}
-
-/* Whether [start, end) is a whole paragraph's text among others of the body [open, close): a
- * blank line or the body's edge on each side, past spaces, and other text in the body. */
-static bool whole_paragraph(const general_context *c, size_t open, size_t close, size_t start,
-                            size_t end)
-{
-    size_t left = start;
-    size_t right = end;
-    return paragraph_left(c, open, start, &left) && paragraph_right(c, close, end, &right) &&
-           !(blank_between(c, open, left) && blank_between(c, right, close));
-}
-
-static const char *const endings[] = {"\n", "\r\n", "\r"};
 
 /* Where the spaces and line endings before `at` start. */
 static size_t blank_start(const general_context *c, size_t at)
@@ -1822,8 +1616,7 @@ static size_t blank_end(const general_context *c, size_t at)
     return at;
 }
 
-/* Whether a comment holds the source at `at`: its start and its end. */
-static bool comment_at(const general_context *c, size_t at, size_t comment[2])
+bool litryn_general_comment_at(const general_context *c, size_t at, size_t comment[2])
 {
     bool held = false;
     litryn_syntax_node_info info;
@@ -1841,15 +1634,257 @@ static bool comment_at(const general_context *c, size_t at, size_t comment[2])
     return held;
 }
 
-/* A caret at `at` with no more text of its paragraph after it: where the text before it ends if
- * nothing but comments stands between, whose lines show nothing. */
+/* Past the spaces, line endings and comments that start at `at`, up to `limit`. */
+static size_t noted_end(const general_context *c, size_t at, size_t limit)
+{
+    size_t comment[2];
+    at = blank_end(c, at);
+    while (at < limit && litryn_general_comment_at(c, at, comment))
+    {
+        at = blank_end(c, comment[1]);
+    }
+    return at < limit ? at : limit;
+}
+
+/* The spaces and tabs that start the line `at` stands on in the body opening at `open`: none where
+ * that line starts before the body. */
+static span line_indent(const general_context *c, size_t open, size_t at)
+{
+    unsigned char x = 0;
+    while (at > open && byte_at(c, at - 1, &x) && x != '\n' && x != '\r')
+    {
+        --at;
+    }
+    span out = {at, at};
+    while (at > open && byte_at(c, out.end, &x) && (x == ' ' || x == '\t'))
+    {
+        ++out.end;
+    }
+    return out;
+}
+
+/* Those of the line the text at `at` goes on, `level` scopes of `p` deep: its own, or that of the
+ * outermost command an edit closes there. A line that starts in a command which ends on it goes on
+ * from the one that command starts on. */
+static span level_indent(const general_context *c, const scope_path *p, size_t level, size_t at)
+{
+    scope_path line;
+    at = level < p->depth ? p->at[level].start : at;
+    for (;;)
+    {
+        const span out = line_indent(c, p->at[level - 1].open_end, at);
+        if (litryn_general_path_of(c, out.start, &line) != LITRYN_OK || line.overflow ||
+            line.depth <= level || line.at[level].start >= out.start || line.at[level].end > at)
+        {
+            return out;
+        }
+        at = line.at[level].start;
+    }
+}
+
+bool litryn_general_notes_alone(const general_context *c, size_t from, size_t to, span *notes)
+{
+    size_t comment[2];
+    *notes = (span){to, to};
+    if (noted_end(c, from, to) != to)
+    {
+        return false;
+    }
+    const size_t last = blank_start(c, to);
+    if (last > from && litryn_general_comment_at(c, last - 1, comment))
+    {
+        notes->start = blank_end(c, from);
+        notes->end = line_end(c, comment[1]);
+    }
+    return true;
+}
+
+size_t litryn_general_noted_line(const general_context *c, const scope *body, size_t start,
+                                 size_t end)
+{
+    span before;
+    span after;
+    if (start < body->open_end || end > body->close_start ||
+        !litryn_general_notes_alone(c, body->open_end, start, &before) ||
+        !litryn_general_notes_alone(c, end, body->close_start, &after))
+    {
+        return SIZE_MAX;
+    }
+    if (after.start < after.end)
+    {
+        return after.end;
+    }
+    /* The line ending after the text stands for the one before it that goes. */
+    return before.start == before.end ? SIZE_MAX
+           : before.end > start       ? line_end(c, end)
+                                      : before.end;
+}
+
+/* Before the spaces, line endings and comments that end at `at`, down to `limit`. */
+static size_t noted_start(const general_context *c, size_t at, size_t limit)
+{
+    size_t comment[2];
+    at = blank_start(c, at);
+    while (at > limit && litryn_general_comment_at(c, at - 1, comment))
+    {
+        at = blank_start(c, comment[0]);
+    }
+    return at > limit ? at : limit;
+}
+
+/* Whether the spans deleted from all[i] on, up to all[*last], take all the text of the cell all[i]
+ * is in, the first of them there: *bare for a cell of a bare row, else that of a `\\cell` or the
+ * table's caption, *cell. */
+static bool cell_emptied(const general_context *c, const span *all, size_t count, size_t i,
+                         bool *bare, size_t *last, scope *cell)
+{
+    scope_path path;
+    if (litryn_general_path_of(c, all[i].start, &path) != LITRYN_OK || path.overflow || !path.depth)
+    {
+        return false;
+    }
+    *cell = path.at[path.depth - 1];
+    *bare = cell->kind == SCOPE_ROW;
+    *last = i;
+    if (!*bare && cell->kind != SCOPE_CELL && !cell->caption)
+    {
+        return false;
+    }
+    const size_t left = noted_start(c, all[i].start, cell->open_end);
+    size_t right = noted_end(c, all[i].end, cell->close_start);
+    while (*last + 1 < count && all[*last + 1].start == right)
+    {
+        right = noted_end(c, all[++*last].end, cell->close_start);
+    }
+    unsigned char x = 0;
+    return (left == cell->open_end || (*bare && byte_at(c, left - 1, &x) && x == '|' &&
+                                       (!byte_at(c, left - 2, &x) || x != '\\'))) &&
+           (right == cell->close_start || (*bare && byte_at(c, right, &x) && x == '|'));
+}
+
+/* Whether `at` starts a paragraph of the body opening at `open`: the body's edge or a blank line
+ * before it, past spaces and comments' lines. *left is where the spaces on its line start. */
+static bool paragraph_left(const general_context *c, size_t open, size_t at, size_t *left)
+{
+    unsigned char x = 0;
+    while (at > open && byte_at(c, at - 1, &x) && (x == ' ' || x == '\t'))
+    {
+        --at;
+    }
+    *left = at;
+    size_t lines = 0;
+    size_t comment[2];
+    while (at > open && lines < 2)
+    {
+        if (!byte_at(c, at - 1, &x))
+        {
+            return false;
+        }
+        if (blank(x))
+        {
+            lines += x == '\n' || (x == '\r' && !(byte_at(c, at, &x) && x == '\n'));
+            --at;
+        }
+        else if (lines && litryn_general_comment_at(c, at - 1, comment))
+        {
+            at = comment[0]; /* With the line ending after it. */
+            lines = 0;
+        }
+        else
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool litryn_general_paragraph_right(const general_context *c, size_t close, size_t at,
+                                    size_t *right)
+{
+    unsigned char x = 0;
+    while (at < close && byte_at(c, at, &x) && (x == ' ' || x == '\t'))
+    {
+        ++at;
+    }
+    *right = at;
+    size_t lines = 0;
+    size_t comment[2];
+    while (at < close && lines < 2)
+    {
+        if (!byte_at(c, at, &x))
+        {
+            return false;
+        }
+        if (blank(x))
+        {
+            lines += x == '\n' || (x == '\r' && !(byte_at(c, at + 1, &x) && x == '\n'));
+            ++at;
+        }
+        else if (litryn_general_comment_at(c, at, comment))
+        {
+            at = comment[1];
+            lines -= lines != 0; /* The line ending after it is its own. */
+        }
+        else
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Whether [start, end) is a whole paragraph's text among others of the body [open, close): a
+ * blank line or the body's edge on each side, past spaces, and other text in the body. */
+static bool whole_paragraph(const general_context *c, size_t open, size_t close, size_t start,
+                            size_t end)
+{
+    size_t left = start;
+    size_t right = end;
+    return paragraph_left(c, open, start, &left) &&
+           litryn_general_paragraph_right(c, close, end, &right) &&
+           !(blank_between(c, open, left) && blank_between(c, right, close));
+}
+
+/* Whether a deletion of [a, b) leaves no text of the paragraph its ends' texts join in, in a body
+ * whose empty paragraph is written `\\blankline`: not a heading's or a caption's. */
+static bool empties_paragraph(const general_context *c, const scope_path *pa, const scope_path *pb,
+                              size_t a, size_t b)
+{
+    size_t i = pa->depth;
+    size_t k = pb->depth;
+    for (; i > 1 && pa->at[i - 1].kind == SCOPE_INLINE && a == pa->at[i - 1].open_end; --i)
+    {
+        a = pa->at[i - 1].start;
+    }
+    for (; k > 1 && pb->at[k - 1].kind == SCOPE_INLINE && b == pb->at[k - 1].close_start; --k)
+    {
+        b = pb->at[k - 1].end;
+    }
+    size_t unused = 0;
+    return i && k && !pa->at[i - 1].single && !pa->at[i - 1].caption &&
+           paragraph_left(c, pa->at[i - 1].open_end, a, &unused) &&
+           litryn_general_paragraph_right(c, pb->at[k - 1].close_start, b, &unused);
+}
+
+static const char *const endings[] = {"\n", "\r\n", "\r"};
+
+/* A caret at `at` with no more text of its paragraph after it: where the text before it ends, in
+ * the inline commands that end there, if nothing but comments stands between, whose lines show
+ * nothing. */
 static size_t text_end(const general_context *c, size_t at)
 {
     size_t comment[2];
     size_t end = blank_start(c, at);
-    while (end && comment_at(c, end - 1, comment))
+    while (end && litryn_general_comment_at(c, end - 1, comment))
     {
         at = end = blank_start(c, comment[0]);
+    }
+    scope_path path;
+    while (at == end && at && litryn_general_path_of(c, at - 1, &path) == LITRYN_OK &&
+           !path.overflow && path.depth && path.at[path.depth - 1].kind == SCOPE_INLINE &&
+           path.at[path.depth - 1].end == at && path.at[path.depth - 1].close_start < at)
+    {
+        at = end = path.at[path.depth - 1].close_start;
     }
     return at;
 }
@@ -1859,7 +1894,7 @@ static size_t text_start(const general_context *c, size_t at)
 {
     size_t comment[2];
     size_t start = blank_end(c, at);
-    while (comment_at(c, start, comment))
+    while (litryn_general_comment_at(c, start, comment))
     {
         at = start = blank_end(c, comment[1]);
     }
@@ -1868,8 +1903,9 @@ static size_t text_start(const general_context *c, size_t at)
 
 /* A deletion [*a, *b) of all that its line holds takes the line too: with the line ending after it
  * where text or a comment goes on there, or with the one before it at the end of its body, which
- * closes at `close`, and where only a comment stands before it. */
-static void blank_line(const general_context *c, size_t close, size_t *a, size_t *b)
+ * closes at `close`, and where only a comment stands before it. Where the edit writes something of
+ * a command there (`written`), no comment's line goes. */
+static void blank_line(const general_context *c, size_t close, bool written, size_t *a, size_t *b)
 {
     unsigned char x = 0;
     size_t left = *a;
@@ -1903,15 +1939,208 @@ static void blank_line(const general_context *c, size_t close, size_t *a, size_t
     }
     size_t comment[2];
     const bool goes_on = byte_at(c, next, &x) && x != '\n' && x != '\r' && next != close;
-    if (goes_on && (follows || comment_at(c, next, comment)))
+    const bool note = goes_on ? litryn_general_comment_at(c, next, comment)
+                              : follows && litryn_general_comment_at(c, left - 1, comment);
+    if (note && written)
+    {
+        return;
+    }
+    if (goes_on && (follows || note))
     {
         *b = right;
     }
-    else if (!goes_on && follows && (next == close || comment_at(c, left - 1, comment)))
+    else if (!goes_on && follows && (next == close || note))
     {
         *a = above;
         *b = line;
     }
+}
+
+/* Whether the edit of a range from `at` leaves one of the inline commands round it, those below
+ * `common`, with text of its own, whose brace it writes there. */
+static bool brace_written(const scope_path *path, size_t common, size_t at, bool after)
+{
+    size_t depth = path->depth;
+    while (depth > common &&
+           at == (after ? path->at[depth - 1].close_start : path->at[depth - 1].open_end))
+    {
+        --depth;
+        at = after ? path->at[depth].end : path->at[depth].start;
+    }
+    return depth > common;
+}
+
+/* Whether the source at `at` is prose: no comment's, nor of a literal body. */
+static bool prose_at(const general_context *c, size_t at)
+{
+    bool prose = true;
+    litryn_syntax_node_info info;
+    for (size_t id = child_reaching(c, 0, at + 1);
+         id != LITRYN_SYNTAX_NONE && node(c, id, &info) == LITRYN_OK && info.start <= at;
+         id = child_reaching(c, id, at + 1))
+    {
+        prose = prose && info.kind != LITRYN_SYNTAX_COMMENT &&
+                info.kind != LITRYN_SYNTAX_LITERAL_PAYLOAD;
+    }
+    return prose;
+}
+
+/* The edits of `g` as the planners' checks read them. */
+static litryn_result plan_read(const litryn_general_edit *g, litryn_vector *plan)
+{
+    litryn_result r = LITRYN_OK;
+    litryn_vector_clear(plan);
+    for (size_t i = 0; r == LITRYN_OK && i < g->edits.length; ++i)
+    {
+        const litryn_source_edit *const e = (const litryn_source_edit *)g->edits.data + i;
+        const litryn_authored_plan_edit same = {.start = e->start,
+                                                .delete_length = e->delete_length,
+                                                .insert = (const unsigned char *)g->bytes.data +
+                                                          ((const size_t *)g->offsets.data)[i],
+                                                .insert_length = e->insert_length};
+        r = litryn_vector_append(plan, &same, 1);
+    }
+    return r;
+}
+
+/* Where two hyphens of the text that g->edits[i] brings to the start of a line begin
+ * (litryn_edit_comment_opener), of its insert or, *within SIZE_MAX, of the source: SIZE_MAX both
+ * for none. Those of a comment stood at one. */
+static litryn_result opener_made(const general_context *c, const litryn_general_edit *g,
+                                 const litryn_vector *plan, size_t i, size_t *within, size_t *at)
+{
+    const litryn_authored_plan_edit *const e = (const litryn_authored_plan_edit *)plan->data + i;
+    const size_t offset = ((const size_t *)g->offsets.data)[i];
+    litryn_authored_edit_measurement work = {0};
+    bool found = false;
+    bool shieldable = false;
+    size_t before = 0;
+    size_t after = 0;
+    *within = *at = SIZE_MAX;
+    const litryn_result r =
+        litryn_edit_comment_opener(c->source, c->syntax, plan->data, plan->length, i, &found,
+                                   &shieldable, &before, &after, &work);
+    if (r != LITRYN_OK || !found || !shieldable)
+    {
+        return r;
+    }
+    if (before)
+    {
+        const size_t start = e->start - before;
+        const bool kept = !i || e[-1].start + e[-1].delete_length <= start;
+        *at = kept && prose_at(c, start) ? start : *at;
+    }
+    else if (after < e->insert_length)
+    {
+        const bool comment = offset + after >= g->comment_start && offset + after < g->comment_end;
+        *within = !g->pasted && !comment && prose_at(c, e->start) ? after : *within;
+    }
+    else
+    {
+        const size_t start = e->start + e->delete_length + (after - e->insert_length);
+        const bool kept = i + 1 == plan->length || start < e[1].start;
+        *at = kept && prose_at(c, start) ? start : *at;
+    }
+    return r;
+}
+
+/* A backslash of the plan's own at the place `at` of the source, as an edit there. *place is where
+ * it stands in the document the edits make. */
+static litryn_result escape_there(litryn_general_edit *g, size_t at, size_t *place)
+{
+    const size_t offset = g->bytes.length;
+    const litryn_source_edit own = {.start = at, .insert_length = 1};
+    litryn_result r = append(&g->bytes, "\\", 1);
+    r = r == LITRYN_OK ? litryn_vector_append(&g->edits, &own, 1) : r;
+    r = r == LITRYN_OK ? litryn_vector_append(&g->offsets, &offset, 1) : r;
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    litryn_source_edit *const e = g->edits.data;
+    size_t *const offsets = g->offsets.data;
+    size_t k = g->edits.length - 1;
+    for (; k && e[k - 1].start + e[k - 1].delete_length > at; --k)
+    {
+        e[k] = e[k - 1];
+        offsets[k] = offsets[k - 1];
+    }
+    e[k] = own;
+    offsets[k] = offset;
+    *place = at;
+    for (size_t j = 0; j < k; ++j)
+    {
+        *place += e[j].insert_length - e[j].delete_length;
+    }
+    return r;
+}
+
+/* One at `within` in what g->edits[i] inserts. */
+static litryn_result escape_within(litryn_general_edit *g, size_t i, size_t within, size_t *place)
+{
+    const litryn_result r = append(&g->bytes, "\\", 1);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    litryn_source_edit *const e = g->edits.data;
+    size_t *const offsets = g->offsets.data;
+    unsigned char *const bytes = g->bytes.data;
+    const size_t q = offsets[i] + within;
+    memmove(bytes + q + 1, bytes + q, g->bytes.length - 1 - q);
+    bytes[q] = '\\';
+    *place = e[i].start + within;
+    for (size_t j = 0; j < g->edits.length; ++j)
+    {
+        *place += j < i ? e[j].insert_length - e[j].delete_length : 0;
+        offsets[j] += offsets[j] > q;
+    }
+    ++e[i].insert_length;
+    g->comment_start += g->comment_start > q;
+    g->comment_end += g->comment_end > q;
+    return r;
+}
+
+/* Two hyphens that come to stand first on their line would open a comment, and brackets that come
+ * to follow a command be its body (FRONTEND "Comments and Lua", LANGUAGE "12. Rules"): a backslash
+ * before them keeps them text. *caret, in the document the edits make, stays before it. */
+static litryn_result shield_openers(const general_context *c, litryn_general_edit *g, size_t *caret)
+{
+    litryn_vector plan;
+    litryn_result r = litryn_vector_init(&plan, c->allocator, sizeof(litryn_authored_plan_edit),
+                                         _Alignof(litryn_authored_plan_edit));
+    r = r == LITRYN_OK ? plan_read(g, &plan) : r;
+    for (size_t i = plan.length; r == LITRYN_OK && i-- > 0;)
+    {
+        size_t within;
+        size_t at;
+        size_t place = SIZE_MAX;
+        r = opener_made(c, g, &plan, i, &within, &at);
+        if (r == LITRYN_OK && at == SIZE_MAX && within == SIZE_MAX)
+        {
+            const litryn_source_edit *const e = (const litryn_source_edit *)g->edits.data + i;
+            litryn_authored_edit_measurement work = {0};
+            r = litryn_edit_literal_join(c->source, c->syntax, plan.data, plan.length, i, &at,
+                                         &work);
+            within = at == e->start && e->insert_length ? 0 : SIZE_MAX;
+            at = within ? at : SIZE_MAX;
+        }
+        if (r == LITRYN_OK && at != SIZE_MAX)
+        {
+            r = escape_there(g, at, &place);
+        }
+        else if (r == LITRYN_OK && within != SIZE_MAX)
+        {
+            r = escape_within(g, i, within, &place);
+        }
+        if (r == LITRYN_OK && place != SIZE_MAX)
+        {
+            *caret += *caret > place;
+            r = plan_read(g, &plan);
+        }
+    }
+    litryn_vector_destroy(&plan);
+    return r;
 }
 
 /* The plan's edits, in order, with the check's region: the children of the body of the scope
@@ -1922,22 +2151,48 @@ static litryn_result commit_plan(const general_context *c, const scope_path *pa,
                                  litryn_authored_edit_post_kind post_kind, litryn_general_edit *g,
                                  bool *planned)
 {
+    litryn_result r = LITRYN_OK;
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (i && edits[i].start < edits[i - 1].end)
+        {
+            return LITRYN_OK; /* Not disjoint: not planned. */
+        }
+        const litryn_source_edit edit = {.start = edits[i].start,
+                                         .delete_length = edits[i].end - edits[i].start,
+                                         .insert_length = edits[i].length};
+        r = litryn_vector_push(&g->edits, &edit, sizeof(edit));
+        r = r == LITRYN_OK ? litryn_vector_push(&g->offsets, &edits[i].offset, sizeof(size_t)) : r;
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+    }
+    end_atoms(c, g, &caret);
+    r = shield_openers(c, g, &caret);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
     /* The check's region: the children of the common scope's body the edits reach. */
     const scope *holder = &pa->at[level - 1];
-    size_t region_start = 0;
-    size_t region_end = 0;
+    litryn_source_edit *const all = g->edits.data;
+    const size_t first = all[0].start;
+    const size_t last = all[g->edits.length - 1].start + all[g->edits.length - 1].delete_length;
+    size_t region_start = first;
+    size_t region_end = first;
     size_t unused = 0;
-    litryn_result r = region_child(c, holder->body, edits[0].start, false, &region_start, &unused);
+    const bool vacant = first == holder->open_end && last == holder->close_start && first == last;
+    r = vacant ? LITRYN_OK : region_child(c, holder->body, first, false, &region_start, &unused);
     if (r == LITRYN_ERROR_INVALID_ARGUMENT)
     {
         /* An edit at the body's end: from the child it follows. */
-        r = region_child(c, holder->body, edits[0].start, true, &region_start, &unused);
+        r = region_child(c, holder->body, first, true, &region_start, &unused);
     }
-    if (r == LITRYN_OK)
+    if (r == LITRYN_OK && !vacant)
     {
-        const size_t last = edits[count - 1].end;
         r = region_child(c, holder->body, last, true, &unused, &region_end);
-        if (r == LITRYN_ERROR_INVALID_ARGUMENT && last == edits[count - 1].start)
+        if (r == LITRYN_ERROR_INVALID_ARGUMENT && !all[g->edits.length - 1].delete_length)
         {
             r = region_child(c, holder->body, last, false, &unused, &region_end);
         }
@@ -1946,10 +2201,7 @@ static litryn_result commit_plan(const general_context *c, const scope_path *pa,
     {
         return r == LITRYN_ERROR_INVALID_ARGUMENT ? LITRYN_OK : r;
     }
-    if (region_end < edits[count - 1].end)
-    {
-        region_end = edits[count - 1].end;
-    }
+    region_end = region_end < last ? last : region_end;
     r = widen(c, holder->body, &region_start, &region_end);
     if (r != LITRYN_OK)
     {
@@ -1964,30 +2216,12 @@ static litryn_result commit_plan(const general_context *c, const scope_path *pa,
         g->headers[i][0] = pa->at[i].start;
         g->headers[i][1] = pa->at[i].open_end;
     }
-    for (size_t i = 0; i < count; ++i)
-    {
-        const litryn_source_edit edit = {.start = edits[i].start,
-                                         .delete_length = edits[i].end - edits[i].start,
-                                         .insert_length = edits[i].length};
-        r = litryn_vector_push(&g->edits, &edit, sizeof(edit));
-        r = r == LITRYN_OK ? litryn_vector_push(&g->offsets, &edits[i].offset, sizeof(size_t)) : r;
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-    }
-    end_atoms(c, g, &caret);
     const litryn_vector *bytes = &g->bytes;
-    litryn_source_edit *all = g->edits.data;
     const size_t *offsets = g->offsets.data;
-    for (size_t i = 0; i < count; ++i)
+    for (size_t i = 0; i < g->edits.length; ++i)
     {
         all[i].insert =
             all[i].insert_length ? (const unsigned char *)bytes->data + offsets[i] : NULL;
-        if (i && all[i].start < all[i - 1].start + all[i - 1].delete_length)
-        {
-            return LITRYN_OK; /* Not disjoint: not planned. */
-        }
     }
     g->post = (litryn_authored_edit_post_selection){.source_id = {11103},
                                                     .revision = c->revision + 1,
@@ -2000,15 +2234,135 @@ static litryn_result commit_plan(const general_context *c, const scope_path *pa,
     return LITRYN_OK;
 }
 
-/* Delete, Backspace, typing or Enter over a range from a table's cell to text outside that table
- * (EDITING "The general edit"): the cells' text in the range is cleared as between two cells, the
- * table stays, and the text and blocks between it and the other end go without joining a
- * paragraph to the table; what is typed (Enter: a line break in a cell, a paragraph break
- * outside) goes where the range starts. */
+/* The deletions `all` of the text of a table's cells (table_spans) as planned edits, what is typed,
+ * `typed` bytes from `text`, where the range starts at `a`, in the first of them or alone. A cell
+ * left with no text keeps a caret: a bare one, which has none, is written `\\cell{}`. *caret is
+ * after the text typed, or in the cell the range starts in, `own`, where that is empty then,
+ * *vacant. */
+static litryn_result cleared_cells(const general_context *c, const scope *own, const span *all,
+                                   size_t count, size_t a, size_t text, size_t typed,
+                                   litryn_vector *bytes, litryn_vector *plan, size_t *caret,
+                                   bool *vacant)
+{
+    static const char empty[] = "\\cell{}";
+    /* Where the range starts, or the start of a wrapper it empties there. */
+    const size_t at = count && all[0].start < a ? all[0].start : a;
+    const bool carried = count && all[0].start == at;
+    *caret = at + typed;
+    *vacant = !typed && blank_between(c, own->open_end, own->close_start);
+    litryn_result r = LITRYN_OK;
+    if (typed && !carried)
+    {
+        const planned_edit lone = {at, at, text, typed};
+        r = litryn_vector_push(plan, &lone, sizeof(lone));
+    }
+    for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
+    {
+        const bool holds = typed && carried && i == 0;
+        const bool starts = carried && i == 0;
+        bool bare = false;
+        size_t last = i;
+        scope cell;
+        const bool emptied = cell_emptied(c, all, count, i, &bare, &last, &cell);
+        planned_edit e = {all[i].start, all[i].end, holds ? text : bytes->length,
+                          holds ? typed : 0};
+        /* Its paragraphs go as one, and with nothing typed the lines round them. */
+        for (; emptied && i < last && blank_between(c, all[i].end, all[i + 1].start); ++i)
+        {
+            e.end = all[i + 1].end;
+        }
+        if (emptied && !holds && !bare)
+        {
+            e.start = blank_between(c, cell.open_end, e.start) ? cell.open_end : e.start;
+            e.end = blank_between(c, e.end, cell.close_start) ? cell.close_start : e.end;
+        }
+        else if (emptied && !holds)
+        {
+            r = append(bytes, empty, sizeof(empty) - 1);
+            e.length = bytes->length - e.offset;
+        }
+        r = r == LITRYN_OK ? litryn_vector_push(plan, &e, sizeof(e)) : r;
+        if (emptied && !holds && starts)
+        {
+            *vacant = true;
+            *caret = e.start + (bare ? sizeof(empty) - 2 : 0);
+        }
+    }
+    return r;
+}
+
+/* Delete, Backspace, typing or Enter over a range from one table cell to another of one table,
+ * pa->at[table - 1] (EDITING "Clearing cells"): the cells' text goes and the table stays; what is
+ * typed (Enter: a line break) goes into the first cell, where the range starts. */
+static litryn_result plan_clear(const general_context *c, const scope_path *pa, size_t table,
+                                size_t a, size_t b, const unsigned char *text, size_t length,
+                                bool line_break, litryn_general_edit *g, bool *planned)
+{
+    litryn_vector spans = {0};
+    litryn_vector plan = {0};
+    litryn_result r = litryn_vector_init(&spans, c->allocator, sizeof(span), _Alignof(span));
+    r = r == LITRYN_OK
+            ? litryn_vector_init(&plan, c->allocator, sizeof(planned_edit), _Alignof(planned_edit))
+            : r;
+    size_t count = 0;
+    r = r == LITRYN_OK ? table_spans(c, pa->at[table - 1].body, a, b, &spans, &count) : r;
+    if (r == LITRYN_OK && length)
+    {
+        r = append_typed(g, text, length, false, false, pa->at[pa->depth - 1].kind == SCOPE_ROW);
+    }
+    else if (r == LITRYN_OK && line_break)
+    {
+        r = atom(g, "\\newline");
+    }
+    size_t caret = 0;
+    bool vacant = false;
+    r = r == LITRYN_OK ? cleared_cells(c, &pa->at[pa->depth - 1], spans.data, count, a, 0,
+                                       g->bytes.length, &g->bytes, &plan, &caret, &vacant)
+                       : r;
+    *planned = r == LITRYN_OK && !plan.length; /* The range holds no text: nothing to delete. */
+    if (r == LITRYN_OK && plan.length)
+    {
+        r = commit_plan(
+            c, pa, table - 1, plan.data, plan.length, caret,
+            vacant ? LITRYN_AUTHORED_EDIT_BEFORE_NEXT : LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
+            vacant ? LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START : LITRYN_AUTHORED_EDIT_POST_TEXT, g,
+            planned);
+    }
+    litryn_vector_destroy(&plan);
+    litryn_vector_destroy(&spans);
+    return r == LITRYN_ERROR_INVALID_ARGUMENT ? LITRYN_OK : r;
+}
+
+/* Moves the cut `at` on one side of an Enter out of the inline commands it leaves no text in there,
+ * which stay whole on the other side or go: how many scopes are still round it, `least` or more. */
+static size_t cut_past(const scope_path *p, size_t least, bool after, size_t *at)
+{
+    size_t depth = p->depth;
+    for (; depth > least && p->at[depth - 1].kind == SCOPE_INLINE && !p->at[depth - 1].note &&
+           *at == (after ? p->at[depth - 1].close_start : p->at[depth - 1].open_end);
+         --depth)
+    {
+        *at = after ? p->at[depth - 1].end : p->at[depth - 1].start;
+    }
+    return depth;
+}
+
+static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
+                                const unsigned char *text, size_t length,
+                                litryn_general_edit_kind kind,
+                                litryn_authored_edit_line_ending ending, bool apart,
+                                litryn_general_edit *g, bool *planned);
+
+/* Delete, Backspace, typing or Enter over a range with an end in a table's cell and the other
+ * outside that table (EDITING "The general edit"): the cells' text in the range is cleared as
+ * between two cells, and the text outside the tables is edited as a range of its own, no paragraph
+ * joined to a table's. What is typed (Enter: a line break in a cell) goes where the range starts.
+ */
 static litryn_result plan_across(const general_context *c, const scope_path *pa,
                                  const scope_path *pb, size_t common, size_t a, size_t b,
-                                 const unsigned char *text, size_t length, bool split,
-                                 const unsigned char *le, size_t le_length, litryn_general_edit *g,
+                                 const unsigned char *text, size_t length,
+                                 litryn_general_edit_kind kind,
+                                 litryn_authored_edit_line_ending ending, litryn_general_edit *g,
                                  bool *planned)
 {
     size_t ta = pa->depth;
@@ -2027,152 +2381,102 @@ static litryn_result plan_across(const general_context *c, const scope_path *pa,
     {
         return LITRYN_OK;
     }
-    /* Every scope closed or opened again outside the tables has its closer written, and none is
-     * literal text, which could not take what it would hold. */
-    for (size_t i = common; i < ta; ++i)
+    /* The text outside: past the table the range starts in, and past the blocks that end after
+     * it, to the end of what stands before the one it ends in. */
+    size_t from = a;
+    size_t to = b;
+    size_t past = a;
+    size_t next = b;
+    size_t limit = a;
+    for (size_t k = ta; in_a && k >= common && (k == ta || from == limit); --k)
     {
-        if (pa->at[i].close_start == pa->at[i].end || pa->at[i].kind == SCOPE_VERBATIM ||
-            pa->at[i].kind == SCOPE_ROW || pa->at[i].kind == SCOPE_CELL)
-        {
-            return LITRYN_OK;
-        }
+        limit = k == common ? b : pa->at[k - 1].close_start;
+        past = pa->at[k].end;
+        from = noted_end(c, past, limit);
     }
-    for (size_t i = common; i < tb; ++i)
+    for (size_t k = tb; in_b && k >= common && (k == tb || to == limit); --k)
     {
-        if (pb->at[i].close_start == pb->at[i].end || pb->at[i].kind == SCOPE_VERBATIM ||
-            pb->at[i].kind == SCOPE_ROW || pb->at[i].kind == SCOPE_CELL)
-        {
-            return LITRYN_OK;
-        }
+        limit = k == common ? from : pb->at[k - 1].open_end;
+        next = pb->at[k].start;
+        to = noted_start(c, next, limit);
     }
-    const scope *table_a = in_a ? &pa->at[ta] : NULL;
-    const scope *table_b = in_b ? &pb->at[tb] : NULL;
-    litryn_vector spans_a = {0};
-    litryn_vector spans_b = {0};
+    const bool split = kind == LITRYN_GENERAL_EDIT_SPLIT;
+    size_t level = common;
+    size_t caret = a;
+    litryn_authored_edit_affinity affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
+    litryn_authored_edit_post_kind post_kind = LITRYN_AUTHORED_EDIT_POST_TEXT;
+    litryn_result r = LITRYN_OK;
+    if (from < to || (!in_a && (length || split)))
+    {
+        /* What stands after a table has no paragraph to join: it keeps its own blocks. */
+        r = in_a ? plan_edits(c, past, next, NULL, 0, LITRYN_GENERAL_EDIT_REPLACE, ending, true, g,
+                              planned)
+                 : plan_edits(c, from, to, text, length, kind, ending, false, g, planned);
+        if (r != LITRYN_OK || !*planned || !g->edits.length)
+        {
+            return r;
+        }
+        *planned = false;
+        level = g->header_count < level ? g->header_count : level;
+        caret = g->post.start;
+        affinity = g->post.start_affinity;
+        post_kind = g->post.kind;
+        litryn_vector_clear(&g->atoms);
+    }
+    /* The edits in order: the first table's cells, the text between, the last table's cells. */
+    litryn_vector spans = {0};
     litryn_vector plan = {0};
-    litryn_result r = litryn_vector_init(&spans_a, c->allocator, sizeof(span), _Alignof(span));
-    r = r == LITRYN_OK ? litryn_vector_init(&spans_b, c->allocator, sizeof(span), _Alignof(span))
-                       : r;
+    r = litryn_vector_init(&spans, c->allocator, sizeof(span), _Alignof(span));
     r = r == LITRYN_OK
             ? litryn_vector_init(&plan, c->allocator, sizeof(planned_edit), _Alignof(planned_edit))
             : r;
-    size_t count_a = 0;
-    size_t count_b = 0;
+    bool vacant = false;
+    size_t count = 0;
     if (r == LITRYN_OK && in_a)
     {
-        r = table_spans(c, table_a->body, a, table_a->close_start, &spans_a, &count_a);
+        const size_t typed = g->bytes.length;
+        r = length  ? append_typed(g, text, length, c->hides && c->hides[0], true,
+                                   pa->at[pa->depth - 1].kind == SCOPE_ROW)
+            : split ? atom(g, "\\newline")
+                    : r;
+        r = r == LITRYN_OK
+                ? table_spans(c, pa->at[ta].body, a, pa->at[ta].close_start, &spans, &count)
+                : r;
+        r = r == LITRYN_OK
+                ? cleared_cells(c, &pa->at[pa->depth - 1], spans.data, count, a, typed,
+                                g->bytes.length - typed, &g->bytes, &plan, &caret, &vacant)
+                : r;
+        affinity = vacant ? LITRYN_AUTHORED_EDIT_BEFORE_NEXT : LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
+        post_kind =
+            vacant ? LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START : LITRYN_AUTHORED_EDIT_POST_TEXT;
+    }
+    const litryn_source_edit *const outer = g->edits.data;
+    for (size_t i = 0; r == LITRYN_OK && i < g->edits.length; ++i)
+    {
+        const planned_edit e = {outer[i].start, outer[i].start + outer[i].delete_length,
+                                ((const size_t *)g->offsets.data)[i], outer[i].insert_length};
+        r = litryn_vector_push(&plan, &e, sizeof(e));
     }
     if (r == LITRYN_OK && in_b)
     {
-        r = table_spans(c, table_b->body, table_b->open_end, b, &spans_b, &count_b);
+        size_t unused = 0;
+        litryn_vector_clear(&spans);
+        r = table_spans(c, pb->at[tb].body, pb->at[tb].open_end, b, &spans, &count);
+        r = r == LITRYN_OK
+                ? cleared_cells(c, &pb->at[pb->depth - 1], spans.data, count, pb->at[tb].open_end,
+                                0, 0, &g->bytes, &plan, &unused, &vacant)
+                : r;
     }
-    litryn_vector *bytes = &g->bytes;
-    const bool pipe = in_a && pa->at[pa->depth - 1].kind == SCOPE_ROW;
-    /* What is typed into a cell where the range starts: [0, typed). */
-    if (r == LITRYN_OK && in_a && length)
-    {
-        r = append_typed(g, text, length, false, false, pipe);
-    }
-    else if (r == LITRYN_OK && in_a && split)
-    {
-        r = atom(g, "\\newline");
-    }
-    const size_t typed = bytes->length;
-    /* The bytes outside the tables: what is typed there, the start's scopes closed, the kept
-     * comments, a paragraph break, the end's scopes opened again. */
-    const bool closers = ta > common;
-    const bool headers = tb > common;
-    const size_t outer_start = in_a ? table_a->end : a;
-    const size_t outer_end = in_b ? table_b->start : b;
-    size_t x = in_a && !closers ? skip_blank(c, outer_start, outer_end) : outer_start;
-    size_t y = outer_end;
-    unsigned char byte = 0;
-    while (in_b && !headers && y > x && byte_at(c, y - 1, &byte) && blank(byte))
-    {
-        --y;
-    }
-    const size_t outer = bytes->length;
-    size_t caret = 0;
-    litryn_authored_edit_affinity affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
-    litryn_authored_edit_post_kind post_kind = LITRYN_AUTHORED_EDIT_POST_TEXT;
-    if (r == LITRYN_OK && !in_a && length)
-    {
-        const bool left = a && byte_at(c, a - 1, &byte) && (byte == ' ' || byte == '\t');
-        r = append_typed(g, text, length, left, false, false);
-    }
-    caret = x + (bytes->length - outer);
-    for (size_t i = ta; r == LITRYN_OK && i > common; --i)
-    {
-        r = append_source(c, bytes, pa->at[i - 1].close_start, pa->at[i - 1].end);
-    }
-    if (r == LITRYN_OK && !in_a && split)
-    {
-        /* Enter: a paragraph break where the range starts, its rest an empty paragraph. */
-        for (int k = 0; r == LITRYN_OK && k < 2; ++k)
-        {
-            r = append(bytes, le, le_length);
-        }
-        caret = x + (bytes->length - outer);
-        r = r == LITRYN_OK ? atom(g, "\\blankline") : r;
-        affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
-        post_kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
-    }
-    g->comment_start = bytes->length;
-    r = r == LITRYN_OK && x < y
-            ? kept_comments(c, pa->at[common - 1].body, x, y, bytes, le, le_length)
-            : r;
-    g->comment_end = bytes->length;
-    const bool comments = g->comment_end != g->comment_start;
-    const bool content_left = closers || !in_a || comments || (!in_a && split);
-    const bool content_right = headers || !in_b;
-    for (int k = 0; r == LITRYN_OK && content_left && content_right && k < 2; ++k)
-    {
-        r = append(bytes, le, le_length);
-    }
-    for (size_t i = common; r == LITRYN_OK && i < tb; ++i)
-    {
-        r = append_source(c, bytes, pb->at[i].start, pb->at[i].open_end);
-    }
-    /* The edits in order: the first table's cells (the typed text where the range starts), the
-     * text between, the last table's cells. */
-    const span *first = spans_a.data;
-    const size_t at = in_a && count_a && first[0].start < a ? first[0].start : a;
-    const bool carried = in_a && count_a && first[0].start == at;
-    if (r == LITRYN_OK && in_a && typed && !carried)
-    {
-        const planned_edit lone = {at, at, 0, typed};
-        r = litryn_vector_push(&plan, &lone, sizeof(lone));
-    }
-    for (size_t i = 0; r == LITRYN_OK && i < count_a; ++i)
-    {
-        const planned_edit e = {first[i].start, first[i].end, 0, i == 0 && carried ? typed : 0};
-        r = litryn_vector_push(&plan, &e, sizeof(e));
-    }
-    if (r == LITRYN_OK && (x < y || bytes->length > outer))
-    {
-        const planned_edit e = {x, y, outer, bytes->length - outer};
-        r = litryn_vector_push(&plan, &e, sizeof(e));
-    }
-    const span *last = spans_b.data;
-    for (size_t i = 0; r == LITRYN_OK && i < count_b; ++i)
-    {
-        const planned_edit e = {last[i].start, last[i].end, 0, 0};
-        r = litryn_vector_push(&plan, &e, sizeof(e));
-    }
-    if (in_a)
-    {
-        caret = at + typed;
-        affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
-        post_kind = LITRYN_AUTHORED_EDIT_POST_TEXT;
-    }
+    *planned = r == LITRYN_OK && !plan.length; /* The range holds no text: nothing to delete. */
     if (r == LITRYN_OK && plan.length)
     {
-        r = commit_plan(c, pa, common, plan.data, plan.length, caret, affinity, post_kind, g,
+        litryn_vector_clear(&g->edits);
+        litryn_vector_clear(&g->offsets);
+        r = commit_plan(c, pa, level, plan.data, plan.length, caret, affinity, post_kind, g,
                         planned);
     }
     litryn_vector_destroy(&plan);
-    litryn_vector_destroy(&spans_b);
-    litryn_vector_destroy(&spans_a);
+    litryn_vector_destroy(&spans);
     return r == LITRYN_ERROR_INVALID_ARGUMENT ? LITRYN_OK : r;
 }
 
@@ -2186,8 +2490,8 @@ static size_t closer_line(const general_context *c, const scope *s)
     {
         --line;
     }
-    if (s->kind != SCOPE_BLOCK || s->literal || line == s->open_end || !byte_at(c, line - 1, &x) ||
-        !blank(x))
+    if ((s->kind != SCOPE_BLOCK && s->kind != SCOPE_VERBATIM) || line == s->open_end ||
+        !byte_at(c, line - 1, &x) || !blank(x))
     {
         return s->close_start;
     }
@@ -2196,19 +2500,84 @@ static size_t closer_line(const general_context *c, const scope *s)
     return line - (feed && line > s->open_end && byte_at(c, line - 1, &x) && x == '\r');
 }
 
-/* Where the text of `s` starts on the line after its opener, or the opener's end where text stands
- * on its line. */
-static size_t opener_line(const general_context *c, const scope *s)
+/* Whether the scopes of `path` from `level` in hold nothing but blanks before `at`, or, `after`,
+ * past it. */
+static bool blank_past(const general_context *c, const scope_path *path, size_t level, size_t at,
+                       bool after)
 {
-    size_t text = s->open_end;
-    bool line = false;
-    unsigned char x = 0;
-    while (text < s->close_start && byte_at(c, text, &x) && blank(x))
+    size_t i = path->depth;
+    for (; i > level; --i)
     {
-        line = line || x == '\n' || x == '\r';
-        ++text;
+        const scope *const s = &path->at[i - 1];
+        if (!(after ? blank_between(c, at, s->close_start) : blank_between(c, s->open_end, at)))
+        {
+            break;
+        }
+        at = after ? s->end : s->start;
     }
-    return s->kind == SCOPE_BLOCK && !s->literal && line ? text : s->open_end;
+    return i == level;
+}
+
+/* What Enter leaves of the text on one side of it. */
+typedef enum side_kind
+{
+    SIDE_TEXT, /* Text. */
+    SIDE_NONE, /* Nothing, in an item of a list that keeps others: an empty item. */
+    SIDE_LINE, /* Nothing: an empty paragraph, in the block that keeps more. */
+    SIDE_ENDS  /* Nothing, beside the comments that are all the body holds; before the break also in
+                  an item, which ends with the paragraph before, its next one being the empty one. */
+} side_kind;
+
+/* That of one side, whose text ends (starts) at `at`, `depth` scopes deep. */
+typedef struct enter_side
+{
+    side_kind kind;
+    size_t depth;
+    size_t at;
+} enter_side;
+
+/* Finds what is left of the side `out`, after the break or, not `after`, before it: the scopes of
+ * `path` from `level` in that hold nothing more go with the text; `stays`, one of its own kind
+ * stays, empty. */
+static void side_left(const general_context *c, const scope_path *path, size_t level, bool after,
+                      bool stays, enter_side *out)
+{
+    size_t depth = out->depth;
+    size_t at = out->at;
+    size_t unused = 0;
+    for (; depth > level; --depth)
+    {
+        const scope *const s = &path->at[depth - 1];
+        if (!(after ? blank_between(c, at, s->close_start) : blank_between(c, s->open_end, at)))
+        {
+            break;
+        }
+        const scope *const list = s->item && depth - 1 > level ? &path->at[depth - 2] : NULL;
+        if ((stays && (s->flow || s->item)) ||
+            (s->item && (!list || !(after ? blank_between(c, s->end, list->close_start)
+                                          : blank_between(c, list->open_end, s->start)))))
+        {
+            *out = (enter_side){SIDE_NONE, depth, after ? s->close_start : s->open_end};
+            return;
+        }
+        at = after ? s->end : s->start;
+    }
+    const scope *const s = &path->at[depth - 1];
+    if (depth > level && (s->kind != SCOPE_BLOCK || s->literal))
+    {
+        return;
+    }
+    const size_t text = after ? at : before_free(c, at);
+    if (!(after ? litryn_general_paragraph_right(c, s->close_start, at, &unused)
+                : paragraph_left(c, s->open_end, text, &unused)))
+    {
+        return;
+    }
+    const bool ends =
+        after ? noted_end(c, at, s->close_start) == s->close_start
+              : text == at && (s->item || noted_start(c, at, s->open_end) == s->open_end);
+    *out = (enter_side){depth > level && ends ? SIDE_ENDS : SIDE_LINE, depth,
+                        depth > level && ends && !after ? blank_start(c, at) : at};
 }
 
 /* The scope `s` closed after what it keeps, or opened again before it, a respelled `\\verb` with
@@ -2257,7 +2626,8 @@ static litryn_result kept_spelling(const general_context *c, const scope_path *p
 }
 
 /* `apart`: a deletion or typing whose two ends' paragraphs cannot join (literal text taking
- * what it cannot hold) leaves them apart, as Enter does, the typed text at the first's end. */
+ * what it cannot hold, a table) leaves them apart, as Enter does, the typed text at the first's
+ * end. */
 static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
                                 const unsigned char *text, size_t length,
                                 litryn_general_edit_kind kind,
@@ -2278,7 +2648,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
     }
     scope_path pa;
     scope_path pb;
-    litryn_result r = path_of(c, a, &pa);
+    litryn_result r = litryn_general_path_of(c, a, &pa);
     /* The objects standing free at a paragraph's end stay with it: Enter there is the one after
      * them. */
     if (r == LITRYN_OK && !pa.overflow && kind == LITRYN_GENERAL_EDIT_SPLIT && a == b)
@@ -2292,13 +2662,14 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             past = pa.at[depth - 1].end;
         }
         const size_t end = after_free(c, past);
-        if (depth && end > past && paragraph_right(c, pa.at[depth - 1].close_start, end, &past))
+        if (depth && end > past &&
+            litryn_general_paragraph_right(c, pa.at[depth - 1].close_start, end, &past))
         {
             a = b = past;
-            r = path_of(c, a, &pa);
+            r = litryn_general_path_of(c, a, &pa);
         }
     }
-    r = r == LITRYN_OK ? path_of(c, b, &pb) : r;
+    r = r == LITRYN_OK ? litryn_general_path_of(c, b, &pb) : r;
     if (r != LITRYN_OK || pa.overflow || pb.overflow)
     {
         return r;
@@ -2316,7 +2687,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
         if (pa.at[k].note && pa.at[k].open_end <= a && a <= pa.at[k].close_start)
         {
             b = pa.at[k].close_start;
-            r = path_of(c, b, &pb);
+            r = litryn_general_path_of(c, b, &pb);
             clamped = true;
         }
     }
@@ -2325,7 +2696,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
         if (pb.at[k].note && pb.at[k].open_end <= b && b <= pb.at[k].close_start)
         {
             a = pb.at[k].open_end;
-            r = path_of(c, a, &pa);
+            r = litryn_general_path_of(c, a, &pa);
             clamped = true;
         }
     }
@@ -2372,14 +2743,37 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
         --common;
         pa.depth = pb.depth = common;
     }
+    /* So does one at an end of the range that holds none but its text. */
+    for (bool goes = kind == LITRYN_GENERAL_EDIT_REPLACE && !length; goes;)
+    {
+        goes = false;
+        const scope *const first = &pa.at[pa.depth - 1];
+        const scope *const last = &pb.at[pb.depth - 1];
+        if (pa.depth > common && first->kind == SCOPE_INLINE && a == first->open_end)
+        {
+            a = first->start;
+            --pa.depth;
+            goes = true;
+        }
+        if (pb.depth > common && last->kind == SCOPE_INLINE && b == last->close_start)
+        {
+            b = last->end;
+            --pb.depth;
+            goes = true;
+        }
+    }
     /* A deletion leaving its line blank takes the line where the text goes on after it, which a
-     * blank line would part, and beside a comment's line. */
-    if (kind == LITRYN_GENERAL_EDIT_REPLACE && !length && a < b)
+     * blank line would part, and beside a comment's line; the line of a paragraph it empties is
+     * the empty paragraph's. */
+    if (kind == LITRYN_GENERAL_EDIT_REPLACE && !length && !apart && a < b &&
+        !empties_paragraph(c, &pa, &pb, a, b))
     {
         const size_t range[2] = {a, b};
-        blank_line(c, pb.at[pb.depth - 1].close_start, &a, &b);
-        r = a != range[0] ? path_of(c, a, &pa) : r;
-        r = r == LITRYN_OK && b != range[1] ? path_of(c, b, &pb) : r;
+        blank_line(c, pb.at[pb.depth - 1].close_start,
+                   brace_written(&pa, common, a, false) || brace_written(&pb, common, b, true), &a,
+                   &b);
+        r = a != range[0] ? litryn_general_path_of(c, a, &pa) : r;
+        r = r == LITRYN_OK && b != range[1] ? litryn_general_path_of(c, b, &pb) : r;
         if (r != LITRYN_OK || pa.overflow || pb.overflow)
         {
             return r;
@@ -2391,20 +2785,12 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
     {
         --table;
     }
-    if (table && (any_kind(&pa, common, SCOPE_ROW, SCOPE_CELL, SCOPE_TABLE) ||
-                  any_kind(&pb, common, SCOPE_ROW, SCOPE_CELL, SCOPE_TABLE) ||
-                  pa.at[common - 1].kind == SCOPE_ROW || pa.at[common - 1].kind == SCOPE_TABLE))
+    if (table > 1 && (any_kind(&pa, common, SCOPE_ROW, SCOPE_CELL, SCOPE_TABLE) ||
+                      any_kind(&pb, common, SCOPE_ROW, SCOPE_CELL, SCOPE_TABLE) ||
+                      pa.at[common - 1].kind == SCOPE_ROW || pa.at[common - 1].kind == SCOPE_TABLE))
     {
-        g->margin = pa.margin;
-        g->header_count = table - 1;
-        for (size_t i = 0; i + 1 < table; ++i)
-        {
-            g->headers[i][0] = pa.at[i].start;
-            g->headers[i][1] = pa.at[i].open_end;
-        }
-        return plan_clear(c, &pa.at[table - 1], a, b, text, length,
-                          kind == LITRYN_GENERAL_EDIT_SPLIT, pa.at[pa.depth - 1].kind == SCOPE_ROW,
-                          g, planned);
+        return plan_clear(c, &pa, table, a, b, text, length, kind == LITRYN_GENERAL_EDIT_SPLIT, g,
+                          planned);
     }
     if (common > 1 && pa.at[common - 1].kind == SCOPE_VERBATIM && !pa.at[common - 1].maths &&
         !length && kind == LITRYN_GENERAL_EDIT_REPLACE &&
@@ -2428,12 +2814,14 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
     {
         return LITRYN_OK;
     }
+    if (prose_group(&pa, common) || prose_group(&pb, common))
+    {
+        return LITRYN_OK;
+    }
     if (any_kind(&pa, common, SCOPE_TABLE, SCOPE_ROW, SCOPE_CELL) ||
         any_kind(&pb, common, SCOPE_TABLE, SCOPE_ROW, SCOPE_CELL))
     {
-        return plan_across(
-            c, &pa, &pb, common, a, b, text, length, kind == LITRYN_GENERAL_EDIT_SPLIT,
-            (const unsigned char *)endings[ending], strlen(endings[ending]), g, planned);
+        return plan_across(c, &pa, &pb, common, a, b, text, length, kind, ending, g, planned);
     }
     for (size_t i = common; i < pa.depth || i < pb.depth; ++i)
     {
@@ -2495,12 +2883,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
     /* The innermost scope the typed text lands in: a literal body takes it as written, a bare
      * row's body escapes a `|`. */
     const scope_kind landing = pa.depth ? pa.at[pa.depth - 1].kind : SCOPE_BLOCK;
-    /* A literal block the joined text comes into, other than `\\verbatim`'s, is written as an
-     * ordinary body (`\\heading[[…]]` as `\\heading{…}`), as the text joining it may hold
-     * anything; `\\verbatim` takes literal text alone. */
-    const bool promote = !apart && kind == LITRYN_GENERAL_EDIT_REPLACE && a_blocks > common &&
-                         pa.at[a_blocks - 1].literal && pa.at[a_blocks - 1].kind != SCOPE_VERBATIM;
-    const bool literal_landing = pa.depth && pa.at[pa.depth - 1].literal && !promote;
+    const bool literal_landing = pa.depth && pa.at[pa.depth - 1].literal;
     if (literal_landing && length && !literal_fits(c, &pa.at[pa.depth - 1], text, length))
     {
         return LITRYN_OK;
@@ -2521,13 +2904,19 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
     if (kind == LITRYN_GENERAL_EDIT_SPLIT || apart)
     {
         /* What the selection holds goes; each end keeps its scopes: the earlier's closed, the
-         * later's opened again, a paragraph break between. A wrapper, heading or item holding
-         * both ends is split too, an item's rest the next item. */
+         * later's opened again, a paragraph break between. A wrapper, heading or item with both
+         * ends in its own text is split too, an item's rest the next item; so is one that keeps
+         * nothing. A heading's rest stays in the item that holds both. */
+        const bool one_text =
+            (a_blocks == common && b_blocks == common) ||
+            (blank_past(c, &pa, common - 1, a, false) && blank_past(c, &pb, common - 1, b, true));
+        bool headed = false;
         while (!apart && level > 1 &&
                (pa.at[level - 1].kind == SCOPE_INLINE || pa.at[level - 1].single ||
-                pa.at[level - 1].item))
+                (pa.at[level - 1].item && one_text && !headed)))
         {
             --level;
+            headed = headed || pa.at[level].single;
         }
         for (size_t k = 0; !apart && k < pa.depth; ++k)
         {
@@ -2567,18 +2956,22 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
                 empty_end = to == pb.at[i - 1].close_start;
                 to = pb.at[i - 1].end;
             }
-            empty_end = empty_end && paragraph_right(c, caption->close_start, to, &unused);
-            planned_edit e = {a, empty_end ? to : b, bytes->length, 0};
-            for (size_t i = pa.depth; r == LITRYN_OK && i > k + 1; --i)
+            empty_end =
+                empty_end && litryn_general_paragraph_right(c, caption->close_start, to, &unused);
+            size_t cut[2] = {a, b};
+            const size_t closed = cut_past(&pa, k + 1, false, &cut[0]);
+            const size_t opened = cut_past(&pb, k + 1, true, &cut[1]);
+            planned_edit e = {cut[0], empty_end ? to : cut[1], bytes->length, 0};
+            for (size_t i = closed; r == LITRYN_OK && i > k + 1; --i)
             {
                 r = close_scope(c, &pa.at[i - 1], i == pa.depth ? left_spelled : NULL, true, bytes);
             }
             r = r == LITRYN_OK ? append_source(c, bytes, caption->close_start, caption->end) : r;
             r = r == LITRYN_OK ? append_source(c, bytes, figure->close_start, figure->end) : r;
             g->comment_start = bytes->length;
-            r = r == LITRYN_OK
-                    ? kept_comments(c, pa.at[common - 1].body, e.start, e.end, bytes, le, le_length)
-                    : r;
+            r = r == LITRYN_OK ? kept_comments(c, pa.at[common - 1].body, e.start, e.end,
+                                               level_indent(c, &pa, k - 1, a), bytes, le, le_length)
+                               : r;
             g->comment_end = bytes->length;
             for (int line = 0; r == LITRYN_OK && line < 2; ++line)
             {
@@ -2589,7 +2982,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             {
                 r = atom(g, "\\blankline");
             }
-            for (size_t i = k + 1; r == LITRYN_OK && !empty_end && i < pb.depth; ++i)
+            for (size_t i = k + 1; r == LITRYN_OK && !empty_end && i < opened; ++i)
             {
                 r = open_scope(c, &pb.at[i], i + 1 == pb.depth ? right_spelled : NULL, true, bytes);
             }
@@ -2618,53 +3011,86 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
         }
         if (!count)
         {
-            /* A half the split leaves with no text is an empty paragraph, its scopes gone (EDITING
-             * "Enter in a heading or a list item"); an item's stays an empty item. */
+            /* A half the split leaves with no text is an empty paragraph, the scopes that hold
+             * nothing more gone (EDITING "Enter in a heading or a list item"); an item's, or that
+             * of two of one list, stays an empty item. */
             const scope *holder = &pa.at[level - 1];
-            const bool item = level < common && pa.at[level].item;
-            size_t from = a;
-            size_t to = b;
-            size_t unused = 0;
-            bool empty_start = !item && !apart;
-            for (size_t i = pa.depth; empty_start && i > level; --i)
+            const bool item =
+                level < pa.depth && level < pb.depth && pa.at[level].item && pb.at[level].item;
+            enter_side left = {SIDE_TEXT, pa.depth, a};
+            enter_side right = {SIDE_TEXT, pb.depth, b};
+            size_t comment[2];
+            if (!apart)
             {
-                empty_start = blank_between(c, pa.at[i - 1].open_end, from);
-                from = pa.at[i - 1].start;
+                left.depth = cut_past(&pa, level, false, &left.at);
+                side_left(c, &pa, level, false, false, &left);
+                /* Text with nothing more on the line after a comment's ends with that comment. */
+                const size_t noted_text = blank_start(c, left.at);
+                if (left.kind == SIDE_TEXT && noted_text && noted_text < left.at &&
+                    litryn_general_comment_at(c, noted_text - 1, comment))
+                {
+                    left.kind = left.depth > level ? SIDE_ENDS : SIDE_TEXT;
+                    left.at = noted_text;
+                }
             }
-            empty_start =
-                empty_start && paragraph_left(c, holder->open_end, before_free(c, from), &unused);
-            /* An item keeping only objects standing free keeps a line for its text. */
-            const bool line = item && !length && before_free(c, a) < a &&
-                              blank_between(c, pa.at[level].open_end, before_free(c, a));
-            bool empty_end = !item && !apart;
-            for (size_t i = pb.depth; empty_end && i > level; --i)
+            right.depth = cut_past(&pb, level, true, &right.at);
+            side_left(c, &pb, level, true, apart, &right);
+            /* Comments alone after the break stay in the heading or the item it splits, what it
+             * makes standing after that. */
+            const scope *const noted =
+                right.kind == SIDE_ENDS && right.depth == level + 1 && level < common
+                    ? &pb.at[level]
+                    : NULL;
+            if (noted && left.depth == level)
             {
-                empty_end = blank_between(c, to, pb.at[i - 1].close_start);
-                to = pb.at[i - 1].end;
+                left = (enter_side){SIDE_NONE, level + 1, noted->open_end};
             }
-            empty_end = empty_end && paragraph_right(c, holder->close_start, to, &unused);
-            planned_edit e = {empty_start ? from : a, empty_end ? to : b, bytes->length, 0};
-            if (empty_start || line)
+            /* On an empty line below comments the caret is that line's. */
+            span below = {right.at, right.at};
+            if (right.kind == SIDE_ENDS && !noted)
+            {
+                litryn_general_notes_alone(c, right.at, pb.at[right.depth - 1].close_start, &below);
+            }
+            const size_t past = below.start < below.end ? below.end - right.at : 0;
+            size_t before = 0;
+            planned_edit e = {left.at, right.at, bytes->length, 0};
+            if (left.kind == SIDE_LINE)
             {
                 r = atom(g, "\\blankline");
             }
+            else if (left.kind == SIDE_ENDS && litryn_general_comment_at(c, e.start - 1, comment) &&
+                     closer_line(c, &pa.at[left.depth - 1]) == pa.at[left.depth - 1].close_start)
+            {
+                r = append(bytes, le, le_length); /* The comment's own. */
+            }
             if (apart && length)
             {
-                r = literal_landing
-                        ? append(bytes, text, length)
-                        : append_typed(g, text, length, false, false, landing == SCOPE_ROW);
+                r = literal_landing ? append(bytes, text, length)
+                                    : append_typed(g, text, length, c->hides && c->hides[0], true,
+                                                   landing == SCOPE_ROW);
             }
             const size_t typed = bytes->length - e.offset;
-            for (size_t i = pa.depth; r == LITRYN_OK && !empty_start && i > level; --i)
+            for (size_t i = left.depth; r == LITRYN_OK && i > level + (noted != NULL); --i)
             {
-                r = close_scope(c, &pa.at[i - 1], i == pa.depth ? left_spelled : NULL, true, bytes);
+                r = close_scope(c, &pa.at[i - 1], i == pa.depth ? left_spelled : NULL,
+                                i < left.depth || left.kind != SIDE_NONE, bytes);
             }
             /* Comments the selection held stay, at the earlier half's end. */
+            const span indent = level_indent(c, &pa, level, a);
             g->comment_start = bytes->length;
-            r = r == LITRYN_OK
-                    ? kept_comments(c, pa.at[common - 1].body, e.start, e.end, bytes, le, le_length)
-                    : r;
+            r = r == LITRYN_OK ? kept_comments(c, pa.at[common - 1].body, e.start, e.end, indent,
+                                               bytes, le, le_length)
+                               : r;
             g->comment_end = bytes->length;
+            if (noted)
+            {
+                e.length = bytes->length - e.offset;
+                before = e.length - (e.end - e.start); /* May wrap: a sum of places. */
+                edits[count++] = e;
+                e = (planned_edit){noted->end, noted->end, bytes->length, 0};
+                right.kind = noted->item ? SIDE_NONE : SIDE_LINE;
+                right.depth = level + noted->item;
+            }
             /* Items stand apart as this one stands from what is before it, a line where nothing
              * is between, paragraphs a blank line. */
             size_t gap = item ? pa.at[level].start : 0;
@@ -2675,21 +3101,45 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             }
             const bool apart_as = item && gap < pa.at[level].start;
             r = r == LITRYN_OK && apart_as ? append_source(c, bytes, gap, pa.at[level].start) : r;
-            for (int k = apart_as ? 2 : item ? 1 : 0; r == LITRYN_OK && k < 2; ++k)
+            /* The line ending before a comment that a paragraph's rest starts with is the break's
+             * second. */
+            size_t ending_at = e.end;
+            unsigned char next = 0;
+            while (byte_at(c, ending_at, &next) && (next == ' ' || next == '\t'))
+            {
+                ++ending_at;
+            }
+            const bool ended = !item && right.kind == SIDE_TEXT && right.depth == level &&
+                               (next == '\n' || next == '\r') &&
+                               litryn_general_comment_at(c, blank_end(c, ending_at), comment);
+            e.end = ended ? ending_at : e.end;
+            for (int k = apart_as ? 2 : item || ended ? 1 : 0; r == LITRYN_OK && k < 2; ++k)
             {
                 r = append(bytes, le, le_length);
             }
-            const size_t rest = bytes->length - e.offset;
-            if (empty_end && r == LITRYN_OK)
+            if (r == LITRYN_OK && !item && !ended)
             {
-                r = atom(g, "\\blankline");
+                r = append_source(c, bytes, indent.start, indent.end);
             }
-            for (size_t i = level; r == LITRYN_OK && !empty_end && i < pb.depth; ++i)
+            for (size_t i = level; r == LITRYN_OK && i < right.depth; ++i)
             {
+                const bool none =
+                    i + 1 == right.depth && (right.kind == SIDE_NONE || right.kind == SIDE_ENDS);
                 r = i < common && pb.at[i].single ? heading_header(c, pb.at[i].node, bytes)
                     : i + 1 == pb.depth && right_spelled
                         ? open_scope(c, &pb.at[i], right_spelled, true, bytes)
-                        : reopen(c, &pb.at[i], b, bytes);
+                    : none ? open_scope(c, &pb.at[i], NULL, false, bytes)
+                           : reopen(c, &pb.at[i], b, bytes);
+            }
+            const size_t rest = bytes->length - e.offset;
+            if (r == LITRYN_OK && right.kind == SIDE_LINE)
+            {
+                r = atom(g, "\\blankline");
+                post_kind = apart ? post_kind : LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
+            }
+            else if (r == LITRYN_OK && noted)
+            {
+                r = append_source(c, bytes, noted->close_start, noted->end);
             }
             if (r != LITRYN_OK)
             {
@@ -2697,14 +3147,11 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             }
             e.length = bytes->length - e.offset;
             edits[count++] = e;
-            caret = e.start + (empty_end ? rest : e.length);
-            affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
-            post_kind = empty_end ? LITRYN_AUTHORED_EDIT_POST_BLANKLINE : post_kind;
-            if (apart)
-            {
-                caret = e.start + typed; /* Where the first half ends, after what is typed. */
-                affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
-            }
+            /* Where the first half ends, after what is typed, or the second begins. */
+            caret = e.start + before + (apart ? typed : rest + past);
+            post_kind = past && !apart ? LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START : post_kind;
+            affinity =
+                apart ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS : LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
         }
     }
     else
@@ -2748,13 +3195,6 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             (void)byte_at(c, end, &follow);
         }
         next = length ? text[0] : follow;
-        unsigned char previous = 0;
-        if (!literal_landing && length && text[0] == '[' && start &&
-            byte_at(c, start - 1, &previous) &&
-            (previous == '}' || previous == ')' || previous == ']'))
-        {
-            return LITRYN_OK; /* A construct before would take a literal opener as its body. */
-        }
         /* What follows the first byte: the typed text's second, or what follows it. */
         unsigned char second = 0;
         const int beyond = length > 1                     ? text[1]
@@ -2763,13 +3203,15 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
                            : byte_at(c, end + 1, &second) ? second
                                                           : -1;
         unsigned char dot = 0;
-        if (!literal_landing && bare_command_before(c, start) &&
-            litryn_edit_name_needs_end(next, beyond))
+        if (!literal_landing && litryn_general_bare_command_before(c, start) &&
+            litryn_edit_name_needs_end(next, beyond) &&
+            !(next == '[' && (beyond == '[' || beyond == '=')) /* shield_openers ends it. */)
         {
             r = append(bytes, LITRYN_EDIT_NAME_END, sizeof(LITRYN_EDIT_NAME_END) - 1);
         }
         else if (!literal_landing && start > 1 && byte_at(c, start - 1, &dot) && dot == '.' &&
-                 bare_command_before(c, start - 1) && ((next | 32) >= 'a' && (next | 32) <= 'z'))
+                 litryn_general_bare_command_before(c, start - 1) &&
+                 ((next | 32) >= 'a' && (next | 32) <= 'z'))
         {
             /* A letter after a dot after a bare name would make one qualified name of them
              * (`\\tab.x`): the name ends before the dot, which the edit takes in. */
@@ -2780,9 +3222,12 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
         {
             unsigned char before = 0;
             unsigned char after = 0;
-            const bool left =
-                start && byte_at(c, start - 1, &before) && (before == ' ' || before == '\t');
-            const bool right = !more && byte_at(c, end, &after) && (after == ' ' || after == '\t');
+            const bool left = c->hides ? c->hides[0]
+                                       : start && byte_at(c, start - 1, &before) &&
+                                             (before == ' ' || before == '\t');
+            const bool right =
+                c->hides ? c->hides[1]
+                         : !more && byte_at(c, end, &after) && (after == ' ' || after == '\t');
             if (literal_landing)
             {
                 r = append(bytes, text, length); /* As written: literal_fits checked it. */
@@ -2829,9 +3274,23 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             caret = e.start + (bytes->length - e.offset);
             if (bytes->length == e.offset)
             {
-                caret = paragraph_right(c, pb.at[pb.depth - 1].close_start, e.end, &unused_right)
+                /* Straight after a comment's line the text goes on past the commands ending there.
+                 */
+                size_t on = e.end;
+                size_t comment[2];
+                const size_t before = blank_start(c, start);
+                for (size_t i = pb.depth;
+                     before < start && litryn_general_comment_at(c, before - 1, comment) &&
+                     i > b_blocks && pb.at[i - 1].kind == SCOPE_INLINE &&
+                     blank_between(c, on, pb.at[i - 1].close_start);
+                     --i)
+                {
+                    on = pb.at[i - 1].end;
+                }
+                caret = litryn_general_paragraph_right(c, pb.at[pb.depth - 1].close_start, e.end,
+                                                       &unused_right)
                             ? text_end(c, caret)
-                            : caret + (text_start(c, e.end) - e.end);
+                            : caret + (text_start(c, on) - e.end);
             }
         }
         const bool kept_start = length || (start > 0 && byte_at(c, start - 1, &next) &&
@@ -2855,8 +3314,9 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
         /* The kept start's blocks close after the kept end's paragraph; the kept end's blocks
          * open again before what they keep, or go when they keep nothing. Comments the selection
          * held are kept at the joined paragraph's end. */
-        const size_t at_offset = bytes->length;
-        r = kept_comments(c, pa.at[common - 1].body, start, end, bytes, le, le_length);
+        size_t at_offset = bytes->length;
+        r = kept_comments(c, pa.at[common - 1].body, start, end, level_indent(c, &pa, common, a),
+                          bytes, le, le_length);
         const bool comments = bytes->length != at_offset;
         if (r != LITRYN_OK)
         {
@@ -2867,9 +3327,19 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             /* All of a paragraph's text among others leaves its empty paragraph (EDITING
              * "Clearing"); a body's only text leaves its braces empty, as it does a block's. */
             const scope *holder = &pa.at[common - 1];
-            if (!length && e.length == 0 && (common == 1 || holder->line) &&
-                blank_between(c, holder->open_end, start) &&
-                blank_between(c, end, holder->close_start))
+            const size_t noted = !length && !e.length && (holder->single || holder->caption)
+                                     ? litryn_general_noted_line(
+                                           c, holder, start, end) /* It takes no `\\blankline`. */
+                                     : SIZE_MAX;
+            if (noted != SIZE_MAX)
+            {
+                caret = noted - (noted > start ? end - start : 0);
+                affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
+                post_kind = LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START;
+            }
+            else if (!length && e.length == 0 && (common == 1 || holder->line) &&
+                     blank_between(c, holder->open_end, start) &&
+                     blank_between(c, end, holder->close_start))
             {
                 /* All its text deleted, a story's or a block's braces stay empty: the line its
                  * caret stands on (LANGUAGE "Empty blocks"). */
@@ -2906,7 +3376,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             }
             else
             {
-                r = paragraph_end(c, inner->body, b, &joined);
+                r = litryn_general_paragraph_end(c, inner->body, b, &joined);
             }
             if (r != LITRYN_OK)
             {
@@ -2941,17 +3411,52 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             {
                 to = skip_blank(c, to, pb.at[keeping - 1].close_start);
             }
-            /* The text the join moves, [e.end, joined), written for the body it comes into:
-             * literal text as text, text as `\\verbatim`'s literal text when it is text alone. */
+            /* Two items of a list become one, which goes on with what the second one keeps. */
+            const bool one_item =
+                keeping > common && a_blocks > common && pa.at[common].item && pb.at[common].item;
+            const size_t kept = common + (one_item ? 1 : 0);
+            for (; one_item && keeping == kept && to > joined && byte_at(c, to - 1, &trail) &&
+                   (trail == ' ' || trail == '\t');
+                 --to)
+            {
+            }
+            /* The joined paragraph left with no text is an empty one: a block that holds nothing
+             * more keeps its braces empty. */
+            const scope *const holder = &pa.at[a_blocks - 1];
+            const bool vacant = !length && !e.length && !keeps && !inner->literal &&
+                                !holder->literal && blank_between(c, e.end, joined);
+            const bool empty_body =
+                vacant && !comments && (a_blocks == 1 || holder->line) &&
+                blank_between(c, holder->open_end, e.start) &&
+                (a_blocks > kept ||
+                 (keeping == common && blank_between(c, to, holder->close_start)));
+            size_t unused_left = 0;
+            const bool empty_line =
+                vacant && !empty_body && paragraph_left(c, holder->open_end, e.start, &unused_left);
+            if (empty_body)
+            {
+                e.start = holder->open_end;
+                joined = a_blocks > common ? joined : e.end;
+                to = a_blocks > common ? to : holder->close_start;
+            }
+            if (empty_body || empty_line)
+            {
+                caret = e.start;
+                affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
+                post_kind = empty_body ? LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START
+                                       : LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
+            }
+            /* The text the join moves, [e.end, joined), written for the body it comes into: a
+             * `\\verbatim`'s as text, text as a `\\verbatim`'s when it is text alone. */
             const scope *into = a_blocks > common ? &pa.at[a_blocks - 1] : NULL;
-            const bool into_literal = into && into->literal && !promote;
+            const bool into_literal = into && into->literal;
             const size_t moved = e.end < joined ? e.end : joined;
             litryn_vector converted = {0};
             r = litryn_vector_init(&converted, c->allocator, 1, 1);
             bool fits = true;
             if (r == LITRYN_OK && into_literal)
             {
-                fits = inner->literal || pb.depth == b_blocks;
+                fits = inner->literal || b_inline == b_blocks;
                 r = !fits ? LITRYN_OK
                     : inner->literal
                         ? append_source(c, &converted, moved, joined)
@@ -2965,18 +3470,20 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
                 const bool left = e.length ? own[e.length - 1] == ' '
                                            : e.start && byte_at(c, e.start - 1, &x) && x == ' ';
                 size_t line = e.start;
-                while (!e.length && !promote && line && byte_at(c, line - 1, &x) &&
-                       (x == ' ' || x == '\t'))
+                while (!e.length && line && byte_at(c, line - 1, &x) && (x == ' ' || x == '\t'))
                 {
                     --line;
                 }
                 const bool line_start =
-                    !e.length && !promote &&
-                    (!line || (byte_at(c, line - 1, &x) && (x == '\n' || x == '\r')));
-                r = literal_to_text(c, inner, moved, joined, left, false, line_start, &converted);
+                    !e.length && (!line || (byte_at(c, line - 1, &x) && (x == '\n' || x == '\r')));
+                r = listing_to_text(c, inner, moved, joined, left, line_start, &converted);
             }
             fits = fits && !(into_literal && keeps);
-            if (r != LITRYN_OK || !fits)
+            /* A `\\verbatim` left with no text goes, unless it takes what the range leaves. */
+            const scope *const first = &pa.at[pa.depth - 1];
+            const bool goes =
+                !length && first->kind == SCOPE_VERBATIM && blank_between(c, first->open_end, a);
+            if (r != LITRYN_OK || !fits || (goes && blank_between(c, moved, joined)))
             {
                 litryn_vector_destroy(&converted);
                 if (r != LITRYN_OK || keeps)
@@ -2987,7 +3494,8 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
                 bytes->length = 0;
                 g->atoms.length = 0;
                 g->comment_start = g->comment_end = 0;
-                return plan_edits(c, a0, b0, text, length, kind, ending, true, g, planned);
+                return plan_edits(c, goes ? first->start : a0, b0, text, length, kind, ending,
+                                  !goes, g, planned);
             }
             /* The comments go first: move them past this edit's own bytes. */
             litryn_vector tail = {0};
@@ -2996,13 +3504,16 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
                                         bytes->length - at_offset)
                                : r;
             bytes->length = at_offset;
-            for (size_t i = a_blocks; r == LITRYN_OK && i > common; --i)
+            r = r == LITRYN_OK && empty_line ? atom(g, "\\blankline") : r;
+            e.length = bytes->length - e.offset;
+            at_offset = bytes->length;
+            for (size_t i = a_blocks; r == LITRYN_OK && i > kept; --i)
             {
-                r = promote && i == a_blocks
-                        ? append(bytes, "}", 1)
-                        : close_scope(c, &pa.at[i - 1], i == pa.depth ? left_spelled : NULL, true,
-                                      bytes);
+                r = close_scope(c, &pa.at[i - 1], i == pa.depth ? left_spelled : NULL,
+                                i < a_blocks || !empty_body, bytes);
             }
+            /* What follows the joined paragraph in the item it is in stays as it is written. */
+            const bool follows = one_item && !comments && a_blocks == kept && b_blocks == kept;
             g->comment_start = bytes->length;
             move_atoms(g, at_offset, SIZE_MAX, g->comment_start - at_offset);
             r = r == LITRYN_OK ? append(bytes, tail.data, tail.length) : r;
@@ -3014,70 +3525,37 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             {
                 r = append(bytes, le, le_length);
             }
-            for (int k = 0; r == LITRYN_OK && keeping > common && k < 2; ++k)
+            for (int k = 0; r == LITRYN_OK && keeping > common && !follows && k < 2; ++k)
             {
                 r = append(bytes, le, le_length);
             }
-            for (size_t i = common; r == LITRYN_OK && i < keeping; ++i)
+            for (size_t i = kept; r == LITRYN_OK && i < keeping; ++i)
             {
                 r = open_scope(c, &pb.at[i], i + 1 == pb.depth ? right_spelled : NULL, true, bytes);
             }
-            planned_edit closing = {joined, to, at_offset, bytes->length - at_offset};
+            planned_edit closing = {joined, follows ? joined : to, at_offset,
+                                    bytes->length - at_offset};
             const bool convert = into_literal || inner->literal;
-            if ((promote || convert) && (left_spelled || right_spelled))
+            if (convert && (left_spelled || right_spelled))
             {
                 litryn_vector_destroy(&converted);
                 return r; /* Its text moves into another body: not planned. */
             }
-            if (r == LITRYN_OK && (promote || convert))
+            if (r == LITRYN_OK && convert)
             {
-                /* One edit from the promoted body's opener, or the kept start, to the closing:
-                 * its literal text before the kept start as text, the moved text converted. */
-                size_t opener = e.start;
-                litryn_vector whole = {0};
-                r = litryn_vector_init(&whole, c->allocator, 1, 1);
-                if (r == LITRYN_OK && promote)
-                {
-                    litryn_syntax_node_info body;
-                    size_t literal_start = 0;
-                    size_t unused_end = 0;
-                    payload_of(c, &pa.at[a_blocks - 1], &literal_start, &unused_end);
-                    r = node(c, pa.at[a_blocks - 1].body, &body);
-                    opener = body.start;
-                    r = r == LITRYN_OK ? append(&whole, "{", 1) : r;
-                    r = r == LITRYN_OK && literal_start < e.start
-                            ? literal_to_text(c, &pa.at[a_blocks - 1], literal_start, e.start,
-                                              false, false, false, &whole)
-                            : r;
-                }
-                const size_t prefix = whole.length;
-                r = r == LITRYN_OK ? append(&whole, (const unsigned char *)bytes->data + e.offset,
-                                            at_offset - e.offset)
-                                   : r;
-                const size_t middle = whole.length;
-                r = r != LITRYN_OK ? r
-                    : convert      ? append(&whole, converted.data, converted.length)
-                                   : append_source(c, &whole, moved, joined);
-                const size_t middle_end = whole.length;
-                r = r == LITRYN_OK ? append(&whole, (const unsigned char *)bytes->data + at_offset,
-                                            bytes->length - at_offset)
-                                   : r;
-                const size_t shift = whole.length - (bytes->length - e.offset);
-                /* The atoms written before move with their bytes; literal text written as text
+                /* One edit from the kept start to the closing, the moved text converted in it. */
+                const size_t shift = converted.length;
+                r = litryn_vector_append(&converted, (const unsigned char *)bytes->data + at_offset,
+                                         bytes->length - at_offset);
+                bytes->length = at_offset;
+                r = r == LITRYN_OK ? append(bytes, converted.data, converted.length) : r;
+                /* The atoms written before move with their bytes; a listing's text written as text
                  * holds new ones. */
-                move_atoms(g, at_offset, SIZE_MAX, middle_end - middle);
-                move_atoms(g, e.offset, SIZE_MAX, prefix);
-                bytes->length = e.offset;
-                r = r == LITRYN_OK ? append(bytes, whole.data, whole.length) : r;
-                litryn_vector_destroy(&whole);
-                r = r == LITRYN_OK && promote ? written(g, e.offset + 1, e.offset + prefix) : r;
-                r = r == LITRYN_OK && convert && !into_literal
-                        ? written(g, e.offset + middle, e.offset + middle_end)
-                        : r;
+                move_atoms(g, at_offset, SIZE_MAX, shift);
+                r = r == LITRYN_OK && !into_literal ? written(g, at_offset, at_offset + shift) : r;
                 g->comment_start += shift;
                 g->comment_end += shift;
-                caret = caret - e.start + opener + prefix;
-                e = (planned_edit){opener, to, e.offset, bytes->length - e.offset};
+                e = (planned_edit){e.start, to, e.offset, bytes->length - e.offset};
                 closing = (planned_edit){to, to, bytes->length, 0};
             }
             litryn_vector_destroy(&converted);
@@ -3159,7 +3637,7 @@ static litryn_result shown_caret(const general_context *c, size_t start, litryn_
         return LITRYN_OK;
     }
     scope_path path;
-    const litryn_result r = path_of(c, start, &path);
+    const litryn_result r = litryn_general_path_of(c, start, &path);
     if (r != LITRYN_OK || (path.depth && path.at[path.depth - 1].literal))
     {
         return r;
@@ -3212,7 +3690,8 @@ static litryn_result create(litryn_allocator allocator, const litryn_source *sou
 litryn_result litryn_general_edit_plan(litryn_allocator allocator, const litryn_source *source,
                                        litryn_u64 revision, const litryn_syntax_tree *syntax,
                                        size_t start, size_t end, const void *text, size_t length,
-                                       litryn_general_edit_kind kind, const litryn_vector *free,
+                                       litryn_general_edit_kind kind,
+                                       const litryn_general_edit_shown *shown,
                                        litryn_authored_edit_line_ending ending,
                                        litryn_general_edit **out)
 {
@@ -3231,8 +3710,13 @@ litryn_result litryn_general_edit_plan(litryn_allocator allocator, const litryn_
     }
     litryn_general_edit *g = NULL;
     litryn_result r = create(allocator, source, revision, &g);
-    const general_context c = {allocator, source, revision, syntax, litryn_source_length(source),
-                               free};
+    const general_context c = {.allocator = allocator,
+                               .source = source,
+                               .revision = revision,
+                               .syntax = syntax,
+                               .length = litryn_source_length(source),
+                               .free = shown ? shown->free : NULL,
+                               .hides = shown ? shown->hides : NULL};
     bool planned = false;
     if (r == LITRYN_OK)
     {
@@ -3273,7 +3757,7 @@ static void empty_sides(const general_context *c, const scope_path *pa, const sc
         *to = pb->at[i - 1].end;
     }
     *before = *before && paragraph_left(c, holder->open_end, *from, &unused);
-    *after = *after && paragraph_right(c, holder->close_start, *to, &unused);
+    *after = *after && litryn_general_paragraph_right(c, holder->close_start, *to, &unused);
 }
 
 /* Whether a place takes text of one paragraph alone: a heading, a caption or a table's cell. */
@@ -3305,8 +3789,8 @@ static litryn_result place_of(const general_context *c, size_t a, size_t b, bool
                               paste_place *out, bool *found)
 {
     *found = false;
-    litryn_result r = path_of(c, a, &out->pa);
-    r = r == LITRYN_OK ? path_of(c, b, &out->pb) : r;
+    litryn_result r = litryn_general_path_of(c, a, &out->pa);
+    r = r == LITRYN_OK ? litryn_general_path_of(c, b, &out->pb) : r;
     if (r != LITRYN_OK || out->pa.overflow || out->pb.overflow)
     {
         return r;
@@ -3444,7 +3928,7 @@ static litryn_result in_force(const general_context *c, const scope_path *path, 
     for (size_t i = path->depth; r == LITRYN_OK && !sets && i > level; --i)
     {
         const scope *s = &path->at[i - 1];
-        if (s->kind != SCOPE_INLINE || s->note || s->literal || s->caption)
+        if (s->kind != SCOPE_INLINE || s->note || s->caption)
         {
             break;
         }
@@ -3579,7 +4063,8 @@ static litryn_result plan_parts(const general_context *c, const paste_place *pla
         r = r == LITRYN_OK ? close_scope(c, &pa->at[i - 1], NULL, true, bytes) : r;
     }
     g->comment_start = bytes->length;
-    r = r == LITRYN_OK ? kept_comments(c, pa->at[place->common - 1].body, e.start, e.end, bytes,
+    r = r == LITRYN_OK ? kept_comments(c, pa->at[place->common - 1].body, e.start, e.end,
+                                       level_indent(c, pa, level, a), bytes,
                                        (const unsigned char *)g->ending, le_length)
                        : r;
     g->comment_end = bytes->length;
@@ -3673,14 +4158,91 @@ litryn_result litryn_general_edit_in_literal(litryn_allocator allocator,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const general_context c = {allocator, source, revision, syntax, litryn_source_length(source),
-                               NULL};
+    const general_context c = {.allocator = allocator,
+                               .source = source,
+                               .revision = revision,
+                               .syntax = syntax,
+                               .length = litryn_source_length(source)};
     scope_path a;
     scope_path b;
-    litryn_result r = path_of(&c, start, &a);
-    r = r == LITRYN_OK ? path_of(&c, end, &b) : r;
+    litryn_result r = litryn_general_path_of(&c, start, &a);
+    r = r == LITRYN_OK ? litryn_general_path_of(&c, end, &b) : r;
     *literal = r == LITRYN_OK && a.depth && a.depth == b.depth && a.at[a.depth - 1].literal &&
                a.at[a.depth - 1].node == b.at[b.depth - 1].node;
+    return r;
+}
+
+/* Whether the byte at `at` is one of a literal group's, its delimiters' included. */
+static bool in_literal_group(const general_context *c, size_t at)
+{
+    if (at >= c->length)
+    {
+        return false;
+    }
+    const size_t owner =
+        litryn_syntax_parent_entry(c->syntax, litryn_blocks_find(&c->syntax->records, 0, at));
+    return owner != LITRYN_SYNTAX_NONE &&
+           litryn_syntax_record_at(c->syntax, owner)->as.node.kind == LITRYN_SYNTAX_LITERAL;
+}
+
+litryn_result litryn_general_edit_prose_group(const litryn_source *source, litryn_u64 revision,
+                                              const litryn_syntax_tree *syntax, size_t at,
+                                              litryn_prose_group *out, bool *found)
+{
+    if (!source || !syntax || !out || !found || at > litryn_source_length(source) ||
+        litryn_source_revision(source) != revision ||
+        litryn_syntax_tree_source_revision(syntax) != revision)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const general_context c = {.source = source,
+                               .revision = revision,
+                               .syntax = syntax,
+                               .length = litryn_source_length(source)};
+    scope_path path;
+    litryn_syntax_node_info body;
+    char name[GENERAL_NAME];
+    *found = false;
+    if (!in_literal_group(&c, at))
+    {
+        return LITRYN_OK;
+    }
+    litryn_result r = litryn_general_path_of(&c, at, &path);
+    const scope *const s = r == LITRYN_OK && path.depth ? &path.at[path.depth - 1] : NULL;
+    *found = s && s->literal && s->kind != SCOPE_LITERAL && s->kind != SCOPE_VERBATIM &&
+             s->close_start < s->end;
+    if (!*found)
+    {
+        return r;
+    }
+    r = node(&c, s->body, &body);
+    *out = (litryn_prose_group){.start = body.start, .end = s->end};
+    payload_of(&c, s, &out->text, &out->text_end);
+    /* What a document's own command makes of its body may stand in a line. */
+    const size_t length = litryn_general_command_name(&c, s->node, name);
+    out->lines =
+        s->kind != SCOPE_INLINE && litryn_command_reserved((const unsigned char *)name, length);
+    return r;
+}
+
+litryn_result litryn_general_edit_groups_open(const litryn_source *source, litryn_u64 revision,
+                                              const litryn_syntax_tree *syntax,
+                                              const size_t *places, size_t count,
+                                              litryn_vector *edits)
+{
+    size_t opened = 0; /* Where the last of them ends. */
+    litryn_result r = LITRYN_OK;
+    for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
+    {
+        litryn_prose_group group;
+        bool found;
+        r = litryn_general_edit_prose_group(source, revision, syntax, places[i], &group, &found);
+        if (r == LITRYN_OK && found && group.end > opened)
+        {
+            opened = group.end;
+            r = litryn_prose_group_open(source, revision, &group, edits);
+        }
+    }
     return r;
 }
 
@@ -3695,8 +4257,11 @@ litryn_result litryn_general_edit_headers(litryn_allocator allocator, const litr
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const general_context c = {allocator, source, revision, syntax, litryn_source_length(source),
-                               NULL};
+    const general_context c = {.allocator = allocator,
+                               .source = source,
+                               .revision = revision,
+                               .syntax = syntax,
+                               .length = litryn_source_length(source)};
     paste_place place;
     bool found = false;
     *closers = 0;
@@ -3742,8 +4307,11 @@ litryn_general_edit_paste_plan(litryn_allocator allocator, const litryn_source *
         items = litryn_fragment_inner(f) + parts->inner;
         item_count = parts->inner_count;
     }
-    const general_context c = {allocator, source, revision, syntax, litryn_source_length(source),
-                               NULL};
+    const general_context c = {.allocator = allocator,
+                               .source = source,
+                               .revision = revision,
+                               .syntax = syntax,
+                               .length = litryn_source_length(source)};
     paste_place place;
     bool found = false;
     litryn_result r = place_of(&c, start, end, item_count != 0, &place, &found);
@@ -3913,7 +4481,7 @@ static litryn_result empty_cells(const general_context *c, size_t owner, size_t 
         {
             r = append(out, before ? "| " : " |", 2);
         }
-        else if (scope_of(c, child, &info, &s) && s.kind == SCOPE_CELL)
+        else if (litryn_general_scope_of(c, child, &info, &s) && s.kind == SCOPE_CELL)
         {
             r = append_source(c, out, s.start, s.open_end);
             r = r == LITRYN_OK ? append(out, "}", 1) : r;
@@ -3964,7 +4532,7 @@ static size_t copied_level(const general_context *c, const scope_path *path, con
         char name[GENERAL_NAME];
         const bool holder =
             s->kind != SCOPE_INLINE &&
-            name_is(name, command_name(c, s->node, name), holders,
+            name_is(name, litryn_general_command_name(c, s->node, name), holders,
                     sizeof(holders) / sizeof(*holders)) &&
             (s->kind != SCOPE_ROW || level < path->depth || cells_part(c, s->body, a, b));
         whole = whole && blank_between(c, s->open_end, a) && blank_between(c, b, s->close_start);
@@ -4054,7 +4622,7 @@ static litryn_result shed(const general_context *c, size_t *at, bool forward, si
     for (;;)
     {
         scope_path path;
-        const litryn_result r = path_of(c, *at, &path);
+        const litryn_result r = litryn_general_path_of(c, *at, &path);
         const scope *s = path.depth > 1 ? &path.at[path.depth - 1] : NULL;
         if (r != LITRYN_OK || path.overflow || !s ||
             (forward ? limit <= s->end : limit >= s->start))
@@ -4087,8 +4655,8 @@ static litryn_result copy_range(const general_context *c, size_t a, size_t b, li
     r = r == LITRYN_OK ? shed(c, &b, false, a, &broke_after) : r;
     scope_path pa;
     scope_path pb;
-    r = r == LITRYN_OK ? path_of(c, a, &pa) : r;
-    r = r == LITRYN_OK ? path_of(c, b, &pb) : r;
+    r = r == LITRYN_OK ? litryn_general_path_of(c, a, &pa) : r;
+    r = r == LITRYN_OK ? litryn_general_path_of(c, b, &pb) : r;
     if (r != LITRYN_OK || pa.overflow || pb.overflow || a >= b)
     {
         return r;
@@ -4134,7 +4702,7 @@ static litryn_result copy_range(const general_context *c, size_t a, size_t b, li
             *copied = r == LITRYN_OK;
             return r;
         }
-        r = path_of(c, a, &pa);
+        r = litryn_general_path_of(c, a, &pa);
         break;
     }
     const size_t level = copied_level(c, &pa, &pb, common, a, b);
@@ -4166,8 +4734,11 @@ litryn_result litryn_general_edit_copy(litryn_allocator allocator, const litryn_
     {
         return LITRYN_ERROR_REVISION_MISMATCH;
     }
-    const general_context c = {allocator, source, revision, syntax, litryn_source_length(source),
-                               NULL};
+    const general_context c = {.allocator = allocator,
+                               .source = source,
+                               .revision = revision,
+                               .syntax = syntax,
+                               .length = litryn_source_length(source)};
     litryn_vector text = {0};
     litryn_fragment *f = NULL;
     bool copied = false;
@@ -4192,1019 +4763,15 @@ litryn_result litryn_general_edit_copy(litryn_allocator allocator, const litryn_
     return r;
 }
 
-/* The calls lying whole in [from, to) below `id`, the outermost only: *count of them, the last's
- * extent in [*start, *end). */
-static litryn_result calls_within(const general_context *c, size_t id, size_t from, size_t to,
-                                  size_t *count, size_t *start, size_t *end, size_t *call)
+bool litryn_general_inline_call(const general_context *c, size_t id)
 {
-    for (size_t child = child_reaching(c, id, from); child != LITRYN_SYNTAX_NONE;
-         child = next_sibling(c, child))
-    {
-        litryn_syntax_node_info info;
-        litryn_result r = node(c, child, &info);
-        if (r != LITRYN_OK || info.start >= to)
-        {
-            return r;
-        }
-        const size_t e = info.start + info.length;
-        if (e <= from || info.kind == LITRYN_SYNTAX_TOKEN)
-        {
-            continue;
-        }
-        if (from <= info.start && e <= to &&
-            (info.kind == LITRYN_SYNTAX_CONSTRUCT ||
-             info.kind == LITRYN_SYNTAX_STANDALONE_CONSTRUCT))
-        {
-            ++*count;
-            *start = info.start;
-            *end = e;
-            *call = child;
-            continue;
-        }
-        r = calls_within(c, child, from, to, count, start, end, call);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-    }
-    return LITRYN_OK;
-}
-
-/* What stands of [from, to) in `id`'s children: false for more than a space's source
- * (litryn_general_edit_space). `end`: where the innermost inline command holding `id` ends. */
-static bool space_alone(const general_context *c, size_t id, size_t from, size_t to, size_t end,
-                        size_t depth, litryn_general_edit_space *out)
-{
-    for (size_t child = child_reaching(c, id, from + 1); child != LITRYN_SYNTAX_NONE;
-         child = next_sibling(c, child))
-    {
-        litryn_syntax_node_info part;
-        if (node(c, child, &part) != LITRYN_OK)
-        {
-            return false;
-        }
-        if (part.start >= to)
-        {
-            break;
-        }
-        if (part.kind == LITRYN_SYNTAX_TOKEN || part.kind == LITRYN_SYNTAX_TRIVIA)
-        {
-            continue; /* An inline command's brace: what else has one is not gone into for part. */
-        }
-        const size_t last = part.start + part.length;
-        if (part.kind == LITRYN_SYNTAX_SPACE || part.kind == LITRYN_SYNTAX_RAW_CONTENT ||
-            part.kind == LITRYN_SYNTAX_SOFT_NEWLINE || part.kind == LITRYN_SYNTAX_LITERAL_PAYLOAD)
-        {
-            out->end = out->alone ? out->end : end;
-            out->from = out->alone ? out->from : part.start > from ? part.start : from;
-            out->to = last < to ? last : to;
-            out->alone = true;
-            for (size_t at = part.start > from ? part.start : from;
-                 part.kind != LITRYN_SYNTAX_SPACE && at < last && at < to; ++at)
-            {
-                unsigned char b = 0;
-                if (!byte_at(c, at, &b) || !blank(b))
-                {
-                    return false;
-                }
-                out->line = out->line || b == '\n' || b == '\r';
-            }
-            continue;
-        }
-        scope held;
-        const bool command = scope_of(c, child, &part, &held) &&
-                             (held.kind == SCOPE_INLINE || held.kind == SCOPE_LITERAL);
-        if (depth == GENERAL_DEPTH ||
-            (!command && part.kind != LITRYN_SYNTAX_LITERAL && (part.start > from || last < to)) ||
-            !space_alone(c, command ? held.body : child, from, to, command ? held.end : end,
-                         depth + 1, out))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-litryn_result litryn_general_edit_space_of(const litryn_source *source, litryn_u64 revision,
-                                           const litryn_syntax_tree *syntax, size_t from, size_t to,
-                                           litryn_general_edit_space *out)
-{
-    if (!source || !syntax || !out || from >= to || to > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source)};
-    *out = (litryn_general_edit_space){.end = SIZE_MAX};
-    out->alone = space_alone(&c, 0, from, to, SIZE_MAX, 0, out) && out->alone;
-    return LITRYN_OK;
-}
-
-/* Whether a `\\-` of prose ends at `at`. */
-static bool hyphen_escaped(const general_context *c, size_t at)
-{
-    unsigned char pair[2];
-    if (at < 2 || !byte_at(c, at - 1, &pair[1]) || pair[1] != '-' || !byte_at(c, at - 2, pair) ||
-        pair[0] != '\\')
-    {
-        return false;
-    }
-    litryn_syntax_node_info leaf = {0};
-    for (size_t id = litryn_syntax_tree_root(c->syntax);
-         id != LITRYN_SYNTAX_NONE && node(c, id, &leaf) == LITRYN_OK;
-         id = child_reaching(c, id, at - 1))
-    {
-    }
-    return leaf.kind == LITRYN_SYNTAX_PROSE_ESCAPE && leaf.start == at - 2;
-}
-
-/* The first bytes, at most `count`, of the edited text from where edit `k` begins; how many. */
-static size_t edited_bytes(const general_context *c, const litryn_vector *edits, size_t k,
-                           unsigned char *out, size_t count)
-{
-    const litryn_source_edit *const e = edits->data;
-    size_t at = e[k].start;
-    size_t length = 0;
-    while (length < count)
-    {
-        if (k < edits->length && e[k].start == at)
-        {
-            for (size_t i = 0; i < e[k].insert_length && length < count; ++i)
-            {
-                out[length++] = ((const unsigned char *)e[k].insert)[i];
-            }
-            at += e[k++].delete_length;
-        }
-        else if (byte_at(c, at++, out + length))
-        {
-            ++length;
-        }
-        else
-        {
-            break;
-        }
-    }
-    return length;
-}
-
-/* Whether only blanks stand before `at` on its line, or an edit that ends at `kept` among them. */
-static bool line_opens(const general_context *c, size_t kept, size_t at)
-{
-    unsigned char b = ' ';
-    while (at > kept && byte_at(c, at - 1, &b) && (b == ' ' || b == '\t'))
-    {
-        --at;
-    }
-    return at == kept || b == '\n' || b == '\r';
-}
-
-litryn_result litryn_general_edit_hyphens(const litryn_source *source, litryn_u64 revision,
-                                          const litryn_syntax_tree *syntax, litryn_vector *edits,
-                                          size_t *caret)
-{
-    if (!source || !syntax || !edits || !caret)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source)};
-    size_t kept = 0; /* Where the source after the edits before this one begins, and its place in
-                      * the edited text. */
-    size_t made = 0;
-    for (size_t k = 0; k < edits->length; ++k)
-    {
-        litryn_source_edit *const e = (litryn_source_edit *)edits->data + k;
-        const size_t at = e->start;
-        const size_t place = made + (at - kept);
-        const bool escaped = at >= kept + 2 && hyphen_escaped(&c, at);
-        const bool opens = escaped && line_opens(&c, kept, at - 2);
-        kept = at + e->delete_length;
-        made = place + e->insert_length;
-        if (!escaped)
-        {
-            continue;
-        }
-        unsigned char was = 0;
-        unsigned char now[2] = {0, 0};
-        (void)byte_at(&c, at, &was);
-        (void)edited_bytes(&c, edits, k, now, 2);
-        if ((was == '-') == (now[0] == '-'))
-        {
-            continue;
-        }
-        /* Of a parted `\\--` its backslash; the soft hyphen, or of one that opens its line before
-         * two hyphens the hyphen alone, since `--` there would open a comment. */
-        const bool half = opens && now[0] == '-' && now[1] == '-';
-        litryn_source_edit taken = {.start = at - (half ? 1 : 2),
-                                    .delete_length = was == '-' || half ? 1 : 2};
-        if (!half && bare_command_before(&c, at - 2))
-        {
-            taken.insert = LITRYN_EDIT_NAME_END;
-            taken.insert_length = sizeof(LITRYN_EDIT_NAME_END) - 1;
-        }
-        if (*caret >= place)
-        {
-            /* Before the two hyphens of a `\\--` is before its backslash. */
-            *caret = half && *caret == place ? place - 2
-                                             : *caret - taken.delete_length + taken.insert_length;
-        }
-        made = made - taken.delete_length + taken.insert_length;
-        if (!taken.insert_length && taken.start + taken.delete_length == at)
-        {
-            /* One edit with what follows it, as what is typed is one. */
-            e->start = taken.start;
-            e->delete_length += taken.delete_length;
-            continue;
-        }
-        const litryn_result r = litryn_vector_append(edits, &taken, 1);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-        litryn_source_edit *const list = edits->data;
-        memmove(list + k + 1, list + k, (edits->length - 1 - k) * sizeof(*list));
-        list[k++] = taken;
-    }
-    return LITRYN_OK;
-}
-
-litryn_result litryn_general_edit_same_paragraph(const litryn_source *source, litryn_u64 revision,
-                                                 const litryn_syntax_tree *syntax, size_t a,
-                                                 size_t b, bool *same)
-{
-    if (!source || !syntax || !same || a > litryn_source_length(source) ||
-        b > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *same = false;
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source)};
-    scope_path pa;
-    scope_path pb;
-    litryn_result r = path_of(&c, a, &pa);
-    r = r == LITRYN_OK ? path_of(&c, b, &pb) : r;
-    if (r != LITRYN_OK || pa.overflow || pb.overflow)
-    {
-        return r;
-    }
-    size_t i = 0;
-    size_t j = 0;
-    for (;;)
-    {
-        while (i < pa.depth && (pa.at[i].kind == SCOPE_INLINE || pa.at[i].kind == SCOPE_LITERAL))
-        {
-            ++i;
-        }
-        while (j < pb.depth && (pb.at[j].kind == SCOPE_INLINE || pb.at[j].kind == SCOPE_LITERAL))
-        {
-            ++j;
-        }
-        if (i == pa.depth || j == pb.depth)
-        {
-            if (i != pa.depth || j != pb.depth)
-            {
-                return LITRYN_OK;
-            }
-            /* No blank line between: one paragraph. */
-            unsigned char x = 0;
-            size_t lines = 0;
-            for (size_t at = a < b ? a : b; at < (a < b ? b : a) && lines < 2; ++at)
-            {
-                if (!byte_at(&c, at, &x))
-                {
-                    return LITRYN_OK;
-                }
-                lines = x == '\n' ? lines + 1 : x == ' ' || x == '\t' || x == '\r' ? lines : 0;
-            }
-            *same = lines < 2;
-            return LITRYN_OK;
-        }
-        if (pa.at[i].node != pb.at[j].node)
-        {
-            return LITRYN_OK;
-        }
-        ++i;
-        ++j;
-    }
-}
-
-/* Whether node `id` holds prose text of its own: a text run, not blank, at any depth outside
- * arguments, also in a body a missing brace leaves open. */
-static litryn_result holds_prose(const general_context *c, size_t id, bool *out)
-{
-    for (size_t child = first_child(c, id); child != LITRYN_SYNTAX_NONE && !*out;
-         child = next_sibling(c, child))
-    {
-        litryn_syntax_node_info info;
-        litryn_result r = node(c, child, &info);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-        if (info.kind == LITRYN_SYNTAX_RAW_CONTENT)
-        {
-            unsigned char b;
-            for (size_t i = info.start; !*out && i < info.start + info.length; ++i)
-            {
-                *out = byte_at(c, i, &b) && !blank(b);
-            }
-            continue;
-        }
-        r = info.kind == LITRYN_SYNTAX_ARGUMENTS ? LITRYN_OK : holds_prose(c, child, out);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-    }
-    return LITRYN_OK;
-}
-
-litryn_result litryn_general_edit_lone_call(const litryn_source *source, litryn_u64 revision,
-                                            const litryn_syntax_tree *syntax, size_t from,
-                                            size_t to, size_t *start, size_t *end, bool *found)
-{
-    if (!source || !syntax || !start || !end || !found || from > to ||
-        to > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *found = false;
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source)};
-    size_t count = 0;
-    size_t call = LITRYN_SYNTAX_NONE;
-    litryn_result r =
-        calls_within(&c, litryn_syntax_tree_root(syntax), from, to, &count, start, end, &call);
-    bool prose = false;
-    if (r == LITRYN_OK && count == 1)
-    {
-        r = holds_prose(&c, call, &prose);
-    }
-    *found = r == LITRYN_OK && count == 1 && !prose && blank_between(&c, from, *start) &&
-             blank_between(&c, *end, to);
-    return r;
-}
-
-/* The outermost call starting (`forward`) or ending at `at` within `id`; *alone, whether it stands
- * on lines of its own, *info then its extent with its line's ending. */
-static litryn_result call_at(const general_context *c, size_t id, size_t at, bool forward,
-                             size_t *call, litryn_syntax_node_info *info, bool *alone)
-{
-    for (size_t child = child_reaching(c, id, at); child != LITRYN_SYNTAX_NONE;
-         child = next_sibling(c, child))
-    {
-        litryn_syntax_node_info held;
-        litryn_result r = node(c, child, &held);
-        if (r != LITRYN_OK || held.start > at)
-        {
-            return r;
-        }
-        const size_t e = held.start + held.length;
-        if (held.kind == LITRYN_SYNTAX_CONSTRUCT && (forward ? held.start == at : e == at))
-        {
-            *call = child;
-            *info = held;
-            *alone = false;
-            return LITRYN_OK;
-        }
-        if (held.kind != LITRYN_SYNTAX_TOKEN)
-        {
-            r = call_at(c, child, at, forward, call, info, alone);
-            if (r != LITRYN_OK || *call != LITRYN_SYNTAX_NONE)
-            {
-                if (r == LITRYN_OK && held.kind == LITRYN_SYNTAX_STANDALONE_CONSTRUCT &&
-                    info->start == held.start)
-                {
-                    info->length = held.length;
-                    *alone = true;
-                }
-                return r;
-            }
-        }
-    }
-    return LITRYN_OK;
-}
-
-/* Calls a key beside selects before it takes them: displayed maths, an object and a figure
- * without a caption, which holds no text a key could reach. */
-static const char *const apart_names[] = {
-    "equation", "image",     "group",    "rectangle", "ellipse",  "line",    "path",
-    "union",    "intersect", "subtract", "figure",    "contents", "endnotes"};
-
-/* The call standing apart starting (`forward`) or ending at `at`: *found, its extent with its
- * line's ending in [*start, *end), the call's own ending at *call_end. */
-static litryn_result apart_at(const general_context *c, size_t at, bool forward, size_t *start,
-                              size_t *end, size_t *call_end, bool *found)
-{
-    size_t call = LITRYN_SYNTAX_NONE;
-    litryn_syntax_node_info info = {0};
-    bool alone = false;
-    const litryn_result r =
-        call_at(c, litryn_syntax_tree_root(c->syntax), at, forward, &call, &info, &alone);
-    if (r != LITRYN_OK || call == LITRYN_SYNTAX_NONE || !alone || info.flags)
-    {
-        return r;
-    }
+    static const char *const calls[] = {"blankline",  "break",    "space",   "newline",
+                                        "tab",        "verb",     "ref",     "page-number",
+                                        "page-count", "footnote", "endnote", "today"};
     char name[GENERAL_NAME];
-    const size_t n = command_name(c, call, name);
-    litryn_syntax_node_info own;
-    litryn_result named = node(c, call, &own);
-    bool prose = false;
-    if (named == LITRYN_OK && n == 6 && !memcmp(name, "figure", 6))
-    {
-        named = holds_prose(c, call, &prose);
-    }
-    if (named == LITRYN_OK && !prose &&
-        name_is(name, n, apart_names, sizeof(apart_names) / sizeof(*apart_names)))
-    {
-        *start = info.start;
-        *end = info.start + info.length;
-        *call_end = own.start + own.length;
-        *found = true;
-    }
-    return named;
-}
-
-static litryn_result apart_context(const litryn_source *source, litryn_u64 revision,
-                                   const litryn_syntax_tree *syntax, general_context *c)
-{
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    *c = (general_context){.source = source,
-                           .revision = revision,
-                           .syntax = syntax,
-                           .length = litryn_source_length(source)};
-    return LITRYN_OK;
-}
-
-litryn_result litryn_general_edit_call_apart(const litryn_source *source, litryn_u64 revision,
-                                             const litryn_syntax_tree *syntax, size_t at,
-                                             bool forward, size_t *start, size_t *end,
-                                             size_t *call_end, bool *found)
-{
-    if (!source || !syntax || !start || !end || !call_end || !found ||
-        at > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *found = false;
-    general_context c;
-    litryn_result r = apart_context(source, revision, syntax, &c);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    size_t edge = at;
-    bool line = false;
-    unsigned char b;
-    while (forward ? edge < c.length && byte_at(&c, edge, &b) && blank(b)
-                   : edge && byte_at(&c, edge - 1, &b) && blank(b))
-    {
-        line = line || b == '\n' || b == '\r';
-        edge = forward ? edge + 1 : edge - 1;
-    }
-    if (!line)
-    {
-        return LITRYN_OK;
-    }
-    /* An empty paragraph's marker after the caret goes by itself (EDITING "Empty blocks"). */
-    if (!forward)
-    {
-        static const char *const marker[] = {"blankline"};
-        size_t call = LITRYN_SYNTAX_NONE;
-        litryn_syntax_node_info info = {0};
-        bool alone = false;
-        char name[GENERAL_NAME];
-        r = call_at(&c, litryn_syntax_tree_root(syntax), at, true, &call, &info, &alone);
-        if (r != LITRYN_OK ||
-            (call != LITRYN_SYNTAX_NONE && name_is(name, command_name(&c, call, name), marker, 1)))
-        {
-            return r;
-        }
-    }
-    return apart_at(&c, edge, forward, start, end, call_end, found);
-}
-
-/* Whether [from, to) holds a blank line, which separates two paragraphs. */
-static bool blank_line_within(const general_context *c, size_t from, size_t to)
-{
-    size_t lines = 0;
-    unsigned char b;
-    unsigned char last = 0;
-    for (size_t i = from; i < to && lines < 2 && byte_at(c, i, &b); ++i)
-    {
-        lines = blank(b) ? lines + (b == '\r' || (b == '\n' && last != '\r')) : 0;
-        last = b;
-    }
-    return lines > 1;
-}
-
-litryn_result litryn_general_edit_empty_line(const litryn_source *source, litryn_u64 revision,
-                                             const litryn_syntax_tree *syntax, size_t start,
-                                             size_t end, size_t *at)
-{
-    if (!source || !syntax || !at || start > end || end > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *at = SIZE_MAX;
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source)};
-    scope_path path;
-    litryn_result r = path_of(&c, start, &path);
-    if (r != LITRYN_OK || path.overflow)
-    {
-        return r;
-    }
-    size_t k = path.depth;
-    while (k && path.at[k - 1].start >= start)
-    {
-        --k; /* Deleted with it. */
-    }
-    const size_t held = k;
-    while (k && path.at[k - 1].kind == SCOPE_INLINE)
-    {
-        --k;
-    }
-    const bool wrapped = k < held;
-    const scope *const own = k ? &path.at[k - 1] : NULL;
-    if (!own || own->kind == SCOPE_LITERAL || end > own->close_start ||
-        (!wrapped && blank_between(&c, own->open_end, start) &&
-         blank_between(&c, end, own->close_start)))
-    {
-        return LITRYN_OK;
-    }
-    bool object = false;
-    r = own->single || own->caption
-            ? litryn_general_edit_held_call(source, revision, syntax, own->open_end,
-                                            own->close_start, NULL, &object)
-            : LITRYN_OK;
-    *at = r != LITRYN_OK || object ? SIZE_MAX : wrapped ? path.at[k].start : start;
-    return r;
-}
-
-litryn_result litryn_general_edit_enter_over(const litryn_source *source, litryn_u64 revision,
-                                             const litryn_syntax_tree *syntax, size_t start,
-                                             size_t end, litryn_general_enter_over *out)
-{
-    if (!source || !syntax || !out || start > end || end > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out = (litryn_general_enter_over){0};
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source)};
-    scope_path a;
-    scope_path b;
-    litryn_result r = path_of(&c, start, &a);
-    r = r == LITRYN_OK ? path_of(&c, end, &b) : r;
-    if (r != LITRYN_OK || a.overflow || b.overflow)
-    {
-        return r;
-    }
-    size_t k = a.depth;
-    while (k && a.at[k - 1].kind == SCOPE_INLINE)
-    {
-        --k;
-    }
-    if (!k || k > b.depth || a.at[k - 1].node != b.at[k - 1].node)
-    {
-        return LITRYN_OK;
-    }
-    const scope *own = &a.at[k - 1];
-    out->caption = own->caption;
-    if (own->literal || own->close_start == own->end || start == end ||
-        !(own->single || own->caption || own->item))
-    {
-        return LITRYN_OK;
-    }
-    /* The wrappers holding the range's text alone go with it. */
-    for (size_t i = a.depth; i > k && blank_between(&c, a.at[i - 1].open_end, start); --i)
-    {
-        start = a.at[i - 1].start;
-    }
-    for (size_t i = b.depth; i > k && blank_between(&c, end, b.at[i - 1].close_start); --i)
-    {
-        end = b.at[i - 1].end;
-    }
-    out->whole =
-        blank_between(&c, own->open_end, start) && blank_between(&c, end, own->close_start);
-    out->start = start;
-    out->end = end;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_general_edit_empty_block(const litryn_source *source, litryn_u64 revision,
-                                              const litryn_syntax_tree *syntax, size_t at,
-                                              litryn_general_empty_block *out)
-{
-    if (!source || !syntax || !out || at > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out = (litryn_general_empty_block){0};
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source)};
-    scope_path path;
-    const litryn_result r = path_of(&c, at, &path);
-    if (r != LITRYN_OK || path.overflow || !path.depth)
-    {
-        return r;
-    }
-    size_t k = path.depth - 1;
-    const scope *own = &path.at[k];
-    if (!blank_between(&c, own->open_end, own->close_start))
-    {
-        return LITRYN_OK;
-    }
-    if (!own->flow)
-    {
-        return LITRYN_OK;
-    }
-    /* With it go the blocks around it that hold nothing else. */
-    while (k && path.at[k - 1].flow &&
-           blank_between(&c, path.at[k - 1].open_end, path.at[k].start) &&
-           blank_between(&c, path.at[k].end, path.at[k - 1].close_start))
-    {
-        --k;
-    }
-    const size_t start = path.at[k].start;
-    const size_t end = path.at[k].end;
-    const size_t floor = k ? path.at[k - 1].open_end : 0;
-    const size_t limit = k ? path.at[k - 1].close_start : c.length;
-    const size_t after = skip_blank(&c, end, limit);
-    size_t before = start;
-    unsigned char b;
-    while (before > floor && byte_at(&c, before - 1, &b) && blank(b))
-    {
-        --before;
-    }
-    /* Between what stands on either side one blank line stays, the one after the block, else the
-     * one before, else one is written; none is needed at the text's start or end. */
-    const bool follows = before == floor || (after != limit && !blank_line_within(&c, end, after));
-    const bool parted = before == floor || blank_line_within(&c, before, start);
-    out->paragraph = true;
-    out->separate = follows && !parted;
-    out->start = follows && parted ? start : before;
-    out->end = follows ? after : end;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_general_edit_vacant(const litryn_source *source, litryn_u64 revision,
-                                         const litryn_syntax_tree *syntax, size_t at, bool shapes,
-                                         size_t *place, bool *own)
-{
-    if (!source || !syntax || !place || !own || at > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *place = at;
-    *own = false;
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source)};
-    scope_path path;
-    litryn_result r = path_of(&c, at, &path);
-    if (r != LITRYN_OK || path.overflow || !path.depth)
-    {
-        return r;
-    }
-    const scope *body = &path.at[path.depth - 1];
-    const bool blank = blank_between(&c, body->open_end, body->close_start);
-    if (body->literal || (!blank && (!shapes || !blank_between(&c, at, body->close_start))))
-    {
-        return LITRYN_OK;
-    }
-    char name[GENERAL_NAME];
-    const size_t n = command_name(&c, body->node, name);
-    static const char *const flows[] = {"paginate"};
-    size_t line;
-    r = litryn_form_vacant_line(source, revision, blank ? body->open_end : at, body->close_start,
-                                &line, own);
-    *own |= name_is(name, n, flows, 1);
-    *place = *own ? line : at;
-    return r;
-}
-
-/* Whether a line of the body opening at `open` starts at `at`, past spaces. */
-static bool starts_line(const general_context *c, size_t open, size_t at)
-{
-    unsigned char x = 0;
-    while (at > open && byte_at(c, at - 1, &x) && (x == ' ' || x == '\t'))
-    {
-        --at;
-    }
-    return at > open && byte_at(c, at - 1, &x) && blank(x);
-}
-
-litryn_result litryn_general_edit_object_place(const litryn_source *source, litryn_u64 revision,
-                                               const litryn_syntax_tree *syntax, size_t at,
-                                               bool first, litryn_form_spot *out, bool *literal)
-{
-    if (!source || !syntax || !out || !literal || at > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out = (litryn_form_spot){.at = at};
-    *literal = false;
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source)};
-    scope_path path;
-    const litryn_result r = path_of(&c, at, &path);
-    if (r != LITRYN_OK || path.overflow)
-    {
-        return r;
-    }
-    /* Out of the commands it opens: a heading holds no object before its words. */
-    size_t depth = path.depth;
-    for (; depth; --depth)
-    {
-        const scope *s = &path.at[depth - 1];
-        const bool opens =
-            s->literal ? out->at == s->open_end : blank_between(&c, s->open_end, out->at);
-        if (!opens || !(s->literal || (first && (s->kind == SCOPE_INLINE || s->flow))))
-        {
-            break;
-        }
-        out->at = s->start;
-    }
-    const scope *body = depth ? &path.at[depth - 1] : NULL;
-    *literal = body && body->literal;
-    if (!first || !body || body->literal || body->kind != SCOPE_BLOCK)
-    {
-        return LITRYN_OK;
-    }
-    char name[GENERAL_NAME];
-    const size_t n = command_name(&c, body->node, name);
-    static const char *const flows[] = {"paginate"};
-    static const char *const bodies[] = {"item", "block", "quote"};
-    out->deeper = name_is(name, n, bodies, sizeof(bodies) / sizeof(*bodies));
-    out->own = out->deeper ? starts_line(&c, body->open_end, out->at) : name_is(name, n, flows, 1);
-    if (!out->own || !blank_between(&c, out->at, body->close_start))
-    {
-        return LITRYN_OK;
-    }
-    /* Last in a text with no words: its first line holding nothing. */
-    bool lines;
-    const size_t from = blank_between(&c, body->open_end, out->at) ? body->open_end : out->at;
-    return litryn_form_vacant_line(source, revision, from, body->close_start, &out->at, &lines);
-}
-
-/* Whether a join over [from, to) below `id` would take what it may not: a call that is a thing of
- * its own, a figure's, a table's or a spread's edge, or text: any when the range is `broken` by a
- * blank line, more than one character when not. */
-static litryn_result held_call_within(const general_context *c, size_t id, size_t from, size_t to,
-                                      bool broken, bool *out)
-{
-    for (size_t child = child_reaching(c, id, from); child != LITRYN_SYNTAX_NONE && !*out;
-         child = next_sibling(c, child))
-    {
-        litryn_syntax_node_info info;
-        litryn_result r = node(c, child, &info);
-        if (r != LITRYN_OK || info.start >= to)
-        {
-            return r;
-        }
-        const size_t e = info.start + info.length;
-        if (e <= from || info.kind == LITRYN_SYNTAX_TOKEN || in_free(c, info.start, e))
-        {
-            continue;
-        }
-        if (info.kind == LITRYN_SYNTAX_RAW_CONTENT)
-        {
-            /* Text a key would take besides the character beside the caret, as where a body a
-             * missing brace left open is read as markup between two paragraphs. Bytes past ASCII
-             * in a row count once: they may be one grapheme, or a malformed run's one stand-in. */
-            size_t shown = 0;
-            unsigned char b;
-            unsigned char last = 0;
-            for (size_t i = info.start > from ? info.start : from; i < e && i < to; ++i)
-            {
-                if (!byte_at(c, i, &b))
-                {
-                    return LITRYN_ERROR_INVALID_ARGUMENT;
-                }
-                shown += !blank(b) && (b < 0x80 || last < 0x80);
-                last = b;
-            }
-            *out = shown > (broken ? 0 : 1);
-            continue;
-        }
-        const bool whole = from <= info.start && e <= to &&
-                           (info.kind == LITRYN_SYNTAX_CONSTRUCT ||
-                            info.kind == LITRYN_SYNTAX_STANDALONE_CONSTRUCT);
-        if (whole && info.start == from && e == to)
-        {
-            /* The range's own call, unless it holds text of its own (a spread, a figure with
-             * its caption): an object or a field goes whole. */
-            r = holds_prose(c, child, out);
-            if (r != LITRYN_OK)
-            {
-                return r;
-            }
-            continue;
-        }
-        if (whole)
-        {
-            /* A text atom (`\blankline`, `\break`, `\space`…), an inline scope, a `\verb`, a
-             * field or a note's mark is part of the text it joins; any other call is a thing of
-             * its own. */
-            static const char *const inline_calls[] = {
-                "blankline", "break",       "space",      "newline",  "tab",     "verb",
-                "ref",       "page-number", "page-count", "footnote", "endnote", "today"};
-            char name[GENERAL_NAME];
-            const size_t n = command_name(c, child, name);
-            *out = !name_is(name, n, inline_calls, sizeof(inline_calls) / sizeof(*inline_calls)) &&
-                   !name_is(name, n, inline_names, sizeof(inline_names) / sizeof(*inline_names));
-            continue;
-        }
-        /* Its first or last byte in the range, the call not whole in it. */
-        const bool crossed = (info.start >= from && info.start < to) || (e > from && e <= to);
-        if (crossed && (info.kind == LITRYN_SYNTAX_CONSTRUCT ||
-                        info.kind == LITRYN_SYNTAX_STANDALONE_CONSTRUCT))
-        {
-            /* A join reaching through a figure's, a table's or a spread's edge would bring text
-             * into it or out of it (a paragraph after a figure into its caption). */
-            static const char *const own[] = {"figure", "table", "spread", "page", "group"};
-            char name[GENERAL_NAME];
-            const size_t n = command_name(c, child, name);
-            if (name_is(name, n, own, sizeof(own) / sizeof(*own)))
-            {
-                *out = true;
-                continue;
-            }
-        }
-        r = held_call_within(c, child, from, to, broken, out);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-    }
-    return LITRYN_OK;
-}
-
-litryn_result litryn_general_edit_held_call(const litryn_source *source, litryn_u64 revision,
-                                            const litryn_syntax_tree *syntax, size_t from,
-                                            size_t to, const litryn_vector *free, bool *found)
-{
-    if (!source || !syntax || !found || from > to || to > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *found = false;
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source),
-                               .free = free};
-    /* The range one call fills alone, spacing aside, is that call's (the object or field beside
-     * the caret, taken whole): it holds no other. */
-    size_t start = from;
-    size_t end = to;
-    unsigned char b;
-    while (start < end && byte_at(&c, start, &b) && blank(b))
-    {
-        ++start;
-    }
-    while (end > start && byte_at(&c, end - 1, &b) && blank(b))
-    {
-        --end;
-    }
-    return held_call_within(&c, litryn_syntax_tree_root(syntax), start, end,
-                            blank_line_within(&c, from, to), found);
-}
-
-litryn_result litryn_general_edit_ends_paragraph(const litryn_source *source, litryn_u64 revision,
-                                                 const litryn_syntax_tree *syntax, size_t at,
-                                                 bool *out)
-{
-    if (!source || !syntax || !out || at > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out = false;
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source)};
-    scope_path path;
-    const litryn_result r = path_of(&c, at, &path);
-    size_t depth = r == LITRYN_OK && !path.overflow ? path.depth : 0;
-    for (; depth > 1 && path.at[depth - 1].kind == SCOPE_INLINE &&
-           blank_between(&c, at, path.at[depth - 1].close_start);
-         --depth)
-    {
-        at = path.at[depth - 1].end;
-    }
-    size_t unused = 0;
-    *out = depth && paragraph_right(&c, path.at[depth - 1].close_start, at, &unused);
-    return r;
-}
-
-litryn_result litryn_general_edit_starts_item(const litryn_source *source, litryn_u64 revision,
-                                              const litryn_syntax_tree *syntax, size_t at,
-                                              const litryn_vector *free, bool *out)
-{
-    if (!source || !syntax || !out || at > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out = false;
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source),
-                               .free = free};
-    scope_path path;
-    const litryn_result r = path_of(&c, at, &path);
-    for (size_t i = r == LITRYN_OK && !path.overflow ? path.depth : 0; i > 0 && !*out; --i)
-    {
-        const scope *s = &path.at[i - 1];
-        at = before_free(&c, at);
-        if ((s->kind != SCOPE_INLINE && !s->item) || !blank_between(&c, s->open_end, at))
-        {
-            break;
-        }
-        *out = s->item;
-        at = s->start;
-    }
-    return r;
+    const size_t n = litryn_general_command_name(c, id, name);
+    return name_is(name, n, calls, sizeof(calls) / sizeof(*calls)) ||
+           name_is(name, n, inline_names, sizeof(inline_names) / sizeof(*inline_names));
 }
 
 size_t litryn_general_edit_count(const litryn_general_edit *g)
@@ -5260,8 +4827,10 @@ static litryn_result problems_of(litryn_allocator allocator, const unsigned char
 /* The region in its scopes' headers, before the edit (`edited` false) or after it. */
 static litryn_result region_document(const litryn_general_edit *g, bool edited, litryn_vector *out)
 {
-    const general_context c = {
-        g->allocator, g->source, g->revision, NULL, litryn_source_length(g->source), NULL};
+    const general_context c = {.allocator = g->allocator,
+                               .source = g->source,
+                               .revision = g->revision,
+                               .length = litryn_source_length(g->source)};
     litryn_result r = g->margin ? append(out, g->margin, strlen(g->margin)) : LITRYN_OK;
     for (size_t i = 0; r == LITRYN_OK && i < g->header_count; ++i)
     {

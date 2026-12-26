@@ -9,6 +9,7 @@
 #include "forward_targets.h"
 #include "library.h"
 #include "live_session_internal.h"
+#include "live_session_opened.h"
 #include "publishing.h"
 #include "semantic_index.h"
 #include "source_trial.h"
@@ -87,12 +88,13 @@ typedef struct proposal
     litryn_live_paste *report;
 } proposal;
 
-/* Leaves the paste to its plain text: `why`, and what of the source sent is the reason. */
+/* Leaves the paste to its plain text: `why`, and what of the fragment sent is the reason. */
 static litryn_result decline(proposal *p, litryn_live_paste_reason why, size_t start, size_t length)
 {
     p->report->reason = why;
-    p->report->start = start;
-    p->report->length = length;
+    p->report->start = length ? litryn_fragment_read_from(p->sent, start) : 0;
+    p->report->length =
+        length ? litryn_fragment_read_from(p->sent, start + length) - p->report->start : 0;
     return LITRYN_OK;
 }
 
@@ -101,7 +103,7 @@ static const litryn_fragment *fragment_of(const proposal *p)
     return p->kept ? p->kept : p->sent;
 }
 
-/* An offset in the kept fragment as one of the source sent. */
+/* An offset in the kept fragment as one in the fragment sent. */
 static size_t sent_offset(const proposal *p, size_t at)
 {
     const litryn_fragment_name *id = p->dropped.data;
@@ -420,16 +422,17 @@ static litryn_result check_names(proposal *p)
     return r;
 }
 
-/* Whether the document takes the fragment as it is, where it goes: it has no problem there. */
-static litryn_result check_meaning(proposal *p)
+/* Whether the document takes the fragment as it is, where it goes, in the place of [from, to): it
+ * has no problem there. */
+static litryn_result check_meaning(proposal *p, size_t from, size_t to)
 {
     litryn_live_session *s = p->s;
     size_t length = 0;
     size_t count = 0;
     const unsigned char *bytes = litryn_fragment_bytes(fragment_of(p), &length);
     const litryn_fragment_part *parts = litryn_fragment_parts(fragment_of(p), &count);
-    const litryn_trial_place place = {.from = p->from,
-                                      .to = p->to,
+    const litryn_trial_place place = {.from = from,
+                                      .to = to,
                                       .text = count == 1 && parts->text && !parts->header,
                                       .before = "",
                                       .after = ""};
@@ -515,68 +518,118 @@ static litryn_result check_shed(proposal *p, const litryn_general_edit *plan)
     return LITRYN_OK;
 }
 
-/* The paste as one edit of the source: planned, its place checked, and made. */
-static litryn_result write_proposal(proposal *p, litryn_live_edit_target id,
-                                    const native_selection *caret, litryn_live_update *out)
+/* The paste planned on the source with the literal groups of prose opened that its ends stand in,
+ * and its place checked: *fits where the document takes it, by `edits` of the source as it stands
+ * that leave the caret *post. */
+static litryn_result plan_proposal(proposal *p, litryn_vector *edits, litryn_vector *bytes,
+                                   litryn_authored_edit_post_selection *post, bool *fits)
 {
     litryn_live_session *s = p->s;
+    litryn_live_opened opened;
     litryn_general_edit *plan = NULL;
     bool clean = false;
-    litryn_result r = litryn_general_edit_paste_plan(s->allocator, s->source, s->state.revision,
-                                                     s->syntax, p->from, p->to, fragment_of(p),
-                                                     p->place, s->policy.line_ending, &plan);
+    litryn_result r = litryn_live_opened_start(s, (const size_t[]){p->from, p->to}, 2, &opened);
+    const litryn_u64 revision = litryn_source_revision(s->source);
+    const size_t from = litryn_live_opened_place(&opened, p->from);
+    const size_t to = litryn_live_opened_place(&opened, p->to);
+    r = r == LITRYN_OK
+            ? litryn_general_edit_paste_plan(s->allocator, s->source, revision, s->syntax, from, to,
+                                             fragment_of(p), p->place, s->policy.line_ending, &plan)
+            : r;
     r = r == LITRYN_OK && plan ? check_shed(p, plan) : r;
     r = r == LITRYN_OK && plan && !p->report->reason ? litryn_general_edit_verify(plan, &clean) : r;
-    r = r == LITRYN_OK && plan && !p->report->reason ? check_meaning(p) : r;
+    r = r == LITRYN_OK && plan && !p->report->reason ? check_meaning(p, from, to) : r;
     size_t count = 0;
     const litryn_fragment_part *parts = litryn_fragment_parts(fragment_of(p), &count);
     /* Code pasted in code is its characters: the plain text says as much. */
     bool literal = false;
     r = r == LITRYN_OK && !plan && count == 1 && parts->code
-            ? litryn_general_edit_in_literal(s->allocator, s->source, s->state.revision, s->syntax,
-                                             p->from, p->to, &literal)
+            ? litryn_general_edit_in_literal(s->allocator, s->source, revision, s->syntax, from, to,
+                                             &literal)
             : r;
     if (r == LITRYN_OK && !clean && !p->report->reason && !literal)
     {
         r = decline(p, LITRYN_LIVE_PASTE_PLACE, 0, 0);
     }
-    if (r == LITRYN_OK && clean && !p->report->reason)
+    *fits = r == LITRYN_OK && clean && !p->report->reason;
+    if (*fits)
     {
-        s->run = (litryn_live_key_run){0};
-        s->selected_length = 0;
-        s->repeats = 0;
-        s->taking = s->keep_style = false;
-        s->refusal = LITRYN_LIVE_EDIT_REFUSAL_NONE;
-        s->limited = false;
-        const size_t edits = litryn_general_edit_count(plan);
-        litryn_source_edit first =
-            edits ? *litryn_general_edit_edits(plan) : (litryn_source_edit){0};
-        litryn_authored_edit_post_selection post = litryn_general_edit_post(plan);
-        unsigned char *held = NULL;
-        size_t size = 0;
-        size_t lead = 0;
-        const bool story = p->story && first.start == p->from;
-        r = edits == 1 ? litryn_live_first_text(s, story, &first, &post, &held, &size, &lead) : r;
-        r = r == LITRYN_OK
-                ? litryn_live_typed_apply(s, id, caret, p->text, p->text_length,
-                                          held ? &first : litryn_general_edit_edits(plan), edits,
-                                          &post, out)
-                : r;
-        if (held)
-        {
-            litryn_deallocate(s->allocator, held, size, 1);
-        }
-        if (r == LITRYN_OK)
-        {
-            ++s->state.edit_operations;
-            p->report->used = true;
-        }
-        if (r == LITRYN_OK && out->committed)
-        {
-            s->post = post;
-        }
+        r = litryn_live_opened_edits(s, &opened, litryn_general_edit_edits(plan),
+                                     litryn_general_edit_count(plan), edits, bytes);
+        *post = litryn_general_edit_post(plan);
+        post->revision = s->state.revision + 1; /* One transaction, with what opens the groups. */
     }
     litryn_general_edit_destroy(plan);
+    litryn_live_opened_end(&opened);
+    return r;
+}
+
+/* The paste made, by the edits planned for it. */
+static litryn_result make_proposal(proposal *p, litryn_live_edit_target id,
+                                   const native_selection *caret, const litryn_vector *edits,
+                                   litryn_authored_edit_post_selection *post,
+                                   litryn_live_update *out)
+{
+    litryn_live_session *s = p->s;
+    s->run = (litryn_live_key_run){0};
+    s->selected_length = 0;
+    s->repeats = 0;
+    s->taking = s->keep_style = false;
+    s->refusal = LITRYN_LIVE_EDIT_REFUSAL_NONE;
+    s->limited = false;
+    const size_t count = edits->length;
+    litryn_source_edit first =
+        count ? *(const litryn_source_edit *)edits->data : (litryn_source_edit){0};
+    unsigned char *held = NULL;
+    size_t size = 0;
+    size_t lead = 0;
+    const bool story = p->story && first.start == p->from;
+    litryn_result r = count == 1
+                          ? litryn_live_first_text(s, story, &first, post, &held, &size, &lead)
+                          : LITRYN_OK;
+    r = r == LITRYN_OK ? litryn_live_typed_apply(s, id, caret, p->text, p->text_length,
+                                                 held ? &first : edits->data, count, post, out)
+                       : r;
+    if (held)
+    {
+        litryn_deallocate(s->allocator, held, size, 1);
+    }
+    if (r == LITRYN_OK)
+    {
+        ++s->state.edit_operations;
+        p->report->used = true;
+    }
+    if (r == LITRYN_OK && out->committed)
+    {
+        s->post = *post;
+    }
+    return r;
+}
+
+/* The paste as one edit of the source: planned, its place checked, and made. */
+static litryn_result write_proposal(proposal *p, litryn_live_edit_target id,
+                                    const native_selection *caret, litryn_live_update *out)
+{
+    litryn_vector edits = {0};
+    litryn_vector bytes = {0};
+    litryn_authored_edit_post_selection post;
+    bool fits = false;
+    litryn_result r = litryn_vector_init(&edits, p->s->allocator, sizeof(litryn_source_edit),
+                                         _Alignof(litryn_source_edit));
+    r = r == LITRYN_OK ? litryn_vector_init(&bytes, p->s->allocator, 1, 1) : r;
+    r = r == LITRYN_OK ? plan_proposal(p, &edits, &bytes, &post, &fits) : r;
+    if (r == LITRYN_OK && fits && !edits.length)
+    {
+        /* It is what stands there. */
+        *out = (litryn_live_update){.revision = id.revision};
+        p->report->used = true;
+    }
+    else if (r == LITRYN_OK && fits)
+    {
+        r = make_proposal(p, id, caret, &edits, &post, out);
+    }
+    litryn_vector_destroy(&bytes);
+    litryn_vector_destroy(&edits);
     return r;
 }
 
@@ -669,7 +722,7 @@ litryn_result litryn_live_copy_source(litryn_live_session *s, litryn_live_edit_t
         to = from + proved.source.length;
         r = litryn_live_edit_range(s, &proved, &from, &to, &own);
     }
-    r = r == LITRYN_OK && own && from < to
+    r = r == LITRYN_OK && own && proved.source.length && from < to
             ? litryn_general_edit_copy(s->allocator, s->source, s->state.revision, s->syntax, from,
                                        to, out)
             : r;

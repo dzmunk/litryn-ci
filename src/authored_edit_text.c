@@ -586,6 +586,53 @@ litryn_result litryn_edit_command_join(const litryn_source *source,
     return LITRYN_OK;
 }
 
+litryn_result litryn_edit_literal_join(const litryn_source *source,
+                                       const litryn_syntax_tree *syntax,
+                                       const litryn_authored_plan_edit *edits, size_t count,
+                                       size_t index, size_t *at,
+                                       litryn_authored_edit_measurement *work)
+{
+    const size_t floor = index ? edits[index - 1].start + edits[index - 1].delete_length : 0;
+    const litryn_u64 revision = litryn_source_revision(source);
+    size_t position = edits[index].start;
+    unsigned char byte = '=';
+    *at = SIZE_MAX;
+    /* What an opener the edit completes has before it. */
+    while (byte == '=' && position > floor)
+    {
+        const litryn_result status =
+            litryn_edit_source_byte(source, revision, position - 1, &byte, work);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        position -= byte == '=' || byte == '[';
+    }
+    position = byte == '[' ? position : edits[index].start;
+    if (position <= floor)
+    {
+        return LITRYN_OK;
+    }
+    size_t atom;
+    size_t comment;
+    litryn_result status = atom_ending(syntax, position, work, &atom, &comment);
+    status = status == LITRYN_OK
+                 ? litryn_edit_source_byte(source, revision, position - 1, &byte, work)
+                 : status;
+    if (status != LITRYN_OK || atom == LITRYN_SYNTAX_NONE || body_ended(byte) ||
+        litryn_edit_record_start(syntax, atom) < floor)
+    {
+        return status;
+    }
+    command_stream stream = {.edits = edits, .count = count, .edit = index, .work = work};
+    status = litryn_source_cursor_seek(source, position, &stream.source);
+    if (status == LITRYN_OK && command_peek(&stream, 0) == '[' && command_input_ahead(&stream))
+    {
+        *at = position;
+    }
+    return status;
+}
+
 static bool blank(int byte)
 {
     return byte == ' ' || byte == '\t';
@@ -717,19 +764,12 @@ static litryn_result code_at(const litryn_syntax_tree *syntax, size_t position, 
     return status;
 }
 
-/* Whether edit `index` of a complete prospective batch leaves `--`, a comment's opener whatever
- * follows it (as the plan's finalizer takes it), as the first non-blank bytes of a line it touches:
- * the line holding its start, or one beginning inside its payload. Text held none there, so any
- * found is new. *before counts the opener's hyphens retained just before the edit (0 to 2);
- * otherwise *after is the opener's offset into the prospective bytes from the edit's start. In text
- * read as code (the root, a code-body owner's body) any hyphen pair the edit makes opens a comment;
- * it is never *shieldable, since not every run of hyphens has a spelling there. */
-static litryn_result litryn_edit_comment_opener(const litryn_source *source,
-                                                const litryn_syntax_tree *syntax,
-                                                const litryn_authored_plan_edit *edits,
-                                                size_t count, size_t index, bool *found,
-                                                bool *shieldable, size_t *before, size_t *after,
-                                                litryn_authored_edit_measurement *work)
+litryn_result litryn_edit_comment_opener(const litryn_source *source,
+                                         const litryn_syntax_tree *syntax,
+                                         const litryn_authored_plan_edit *edits, size_t count,
+                                         size_t index, bool *found, bool *shieldable,
+                                         size_t *before, size_t *after,
+                                         litryn_authored_edit_measurement *work)
 {
     *found = false;
     *shieldable = true;
@@ -925,9 +965,31 @@ litryn_result litryn_edit_comment_join(const litryn_source *source,
     return LITRYN_OK;
 }
 
+/* Whether [start, end) of the source holds none of a comment. */
+static litryn_result comment_free(const litryn_syntax_tree *syntax, size_t start, size_t end,
+                                  bool *none, litryn_authored_edit_measurement *work)
+{
+    *none = true;
+    while (*none && start < end)
+    {
+        size_t leaf;
+        const litryn_result status = litryn_edit_leaf_at(syntax, start, &leaf, work);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        const litryn_syntax_record *const record = litryn_syntax_record_at(syntax, leaf);
+        *none = record->as.node.kind != LITRYN_SYNTAX_COMMENT;
+        start = litryn_edit_record_start(syntax, leaf) + record->as.node.length;
+    }
+    return LITRYN_OK;
+}
+
 litryn_result litryn_authored_plan_keeps_comments(const litryn_authored_text_edit_plan *plan,
                                                   const litryn_source *source,
-                                                  const litryn_syntax_tree *syntax, bool *kept)
+                                                  const litryn_syntax_tree *syntax,
+                                                  litryn_authored_edit_selection selection,
+                                                  bool *kept)
 {
     if (!plan || !source || !syntax || !kept)
     {
@@ -935,12 +997,22 @@ litryn_result litryn_authored_plan_keeps_comments(const litryn_authored_text_edi
     }
     *kept = true;
     litryn_authored_edit_measurement work = {0};
+    const size_t selected = selection.start + selection.length;
     const size_t count = litryn_authored_text_edit_plan_edit_count(plan);
     for (size_t i = 0; i < count; ++i)
     {
         litryn_source_edit edit;
         litryn_result status = litryn_authored_text_edit_plan_edit(plan, i, &edit);
-        if (status != LITRYN_OK)
+        const size_t end = status == LITRYN_OK ? edit.start + edit.delete_length : 0;
+        status = status == LITRYN_OK
+                     ? comment_free(syntax, edit.start,
+                                    end < selection.start ? end : selection.start, kept, &work)
+                     : status;
+        status = status == LITRYN_OK && *kept
+                     ? comment_free(syntax, edit.start > selected ? edit.start : selected, end,
+                                    kept, &work)
+                     : status;
+        if (status != LITRYN_OK || !*kept)
         {
             return status;
         }

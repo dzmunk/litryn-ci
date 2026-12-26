@@ -249,8 +249,9 @@ litryn_result litryn_source_trial_text(litryn_live_session *s, const litryn_tria
     litryn_result r = litryn_vector_init(&text, s->allocator, 1, 1);
     r = r == LITRYN_OK ? text_opens(s, &text, id, sizeof(id)) : r;
     r = r == LITRYN_OK
-            ? litryn_general_edit_headers(s->allocator, s->source, s->state.revision, s->syntax,
-                                          place->from, place->to, place->text, &text, &closers)
+            ? litryn_general_edit_headers(s->allocator, s->source,
+                                          litryn_source_revision(s->source), s->syntax, place->from,
+                                          place->to, place->text, &text, &closers)
             : r;
     r = r == LITRYN_OK ? put(&text, place->before) : r;
     const trial_problems found = {.from = text.length, .to = text.length + length, .out = out};

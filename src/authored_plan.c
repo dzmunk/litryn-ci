@@ -181,21 +181,25 @@ comment_prefix_hazard(const litryn_authored_plan_basis *basis, const void *edits
                       bool *out)
 {
     *out = false;
+    bool known = false;
+    bool prefix = true;
+    bool dash = false;
     for (size_t i = 0; i < count; ++i)
     {
         const litryn_authored_plan_edit e = at_edit(edits, i);
         const litryn_authored_plan_edit previous = i == 0 ? e : at_edit(edits, i - 1);
         const size_t floor = i == 0 ? 0 : previous.start + previous.delete_length;
-        /* New line state at the edit start; unknown is treated as a prefix. */
+        /* New line state at the edit start, that where the edit before ended with only blanks
+         * between; unknown is treated as a prefix. */
+        const bool ended = prefix;
         int before;
         litryn_result status = old_prefix(basis, e.start, floor, &before);
         if (status != LITRYN_OK)
         {
             return status;
         }
-        bool known = before >= 0;
-        bool prefix = before != 0;
-        bool dash = false;
+        known = known || before >= 0;
+        prefix = before >= 0 ? before != 0 : prefix;
         if (e.start > floor || (i == 0 && e.start != 0))
         {
             int c;
@@ -204,6 +208,7 @@ comment_prefix_hazard(const litryn_authored_plan_basis *basis, const void *edits
             {
                 return status;
             }
+            dash = false;
             if (c == '-')
             {
                 int at_prefix;
@@ -212,7 +217,7 @@ comment_prefix_hazard(const litryn_authored_plan_basis *basis, const void *edits
                 {
                     return status;
                 }
-                dash = at_prefix != 0;
+                dash = at_prefix >= 0 ? at_prefix != 0 : ended;
             }
         }
         for (size_t j = 0; j < e.insert_length; ++j)

@@ -175,14 +175,16 @@ if(EMSCRIPTEN AND LITRYN_BUILD_LUAJIT AND LITRYN_BUILD_TESTS)
         target_link_options(litryn_editor_session_formats_tests PRIVATE "--embed-file=${fixture}@${fixture}")
     endif()
     if(TARGET litryn_editor_session_spaces_tests)
-        # What deleted words leave of the spaces beside them.
-        set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/tests/deleted_spaces.txt")
-        target_link_options(litryn_editor_session_spaces_tests PRIVATE "--embed-file=${fixture}@${fixture}")
+        # What deleted words leave of the spaces beside them, and edits of lists, blocks and tables.
+        foreach(texts deleted_spaces edited_texts)
+            set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/tests/${texts}.txt")
+            target_link_options(litryn_editor_session_spaces_tests PRIVATE "--embed-file=${fixture}@${fixture}")
+        endforeach()
     endif()
     foreach(test litryn_editor_session_typography_tests litryn_editor_session_formats_tests
                  litryn_editor_session_spaces_tests litryn_editor_session_keys_tests
-                 litryn_selection_matrix_tests litryn_random_edits_tests
-                 litryn_publication_locality_tests)
+                 litryn_editor_session_groups_tests litryn_selection_matrix_tests
+                 litryn_random_edits_tests litryn_publication_locality_tests)
         if(NOT TARGET ${test})
             continue()
         endif()

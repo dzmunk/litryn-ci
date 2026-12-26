@@ -117,6 +117,26 @@ static inline bool selected(document *d, litryn_live_edit_target *out)
     return found;
 }
 
+/* The marks as the page selects from the caret at the one to the caret at the other, for what no
+ * selection of Source is shown as: a break beside a paragraph, a line that shows nothing. */
+static inline bool ends_selected(document *d, litryn_live_edit_target *out)
+{
+    const size_t places[2] = {d->from, d->to};
+    litryn_live_edit_target ends[2];
+    bool found = true;
+    for (size_t i = 0; found && i < 2; ++i)
+    {
+        d->from = d->to = places[i];
+        found = selected(d, &ends[i]);
+    }
+    d->from = places[0];
+    d->to = places[1];
+    *out = found ? ends[1] : (litryn_live_edit_target){0}; /* Of the pages shown last. */
+    out->target = found ? ends[0].target : 0;
+    out->anchor = found ? ends[0].anchor : 0;
+    return found;
+}
+
 static inline bool step(document *d, litryn_editor_command_kind kind)
 {
     litryn_editor_receipt receipt;

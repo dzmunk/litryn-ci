@@ -64,19 +64,21 @@ typedef struct litryn_format_fact
     bool keeps;    /* A mark whose `for:` style gives its text more than the mark. */
 } litryn_format_fact;
 
-/* A command as it is written: its opening [start, open_end), its closing [close, end). */
+/* A command as it is written: its opening [start, open_end), the last of it from `body` on the
+ * delimiter of its body, and its closing [close, end). */
 typedef struct litryn_format_scope
 {
     litryn_authored_handle node;
     litryn_format_kind kind;
     size_t parent; /* The command round it, or LITRYN_FORMAT_NONE. */
-    size_t start, open_end, close, end;
+    size_t start, body, open_end, close, end;
     size_t first, last; /* The pieces it holds, [first, last). */
     size_t stretch;     /* The run of text it stands in (litryn_format_piece). */
     bool block;         /* It stands between paragraphs, not in a line. */
     bool blocks;        /* Its body may hold a \\block. */
-    bool held; /* It is never taken whole: text goes on beside it in its paragraph, or it holds
-                * Content that is not read. */
+    bool group; /* Its prose is written as a literal group, which takes no command as it stands. */
+    bool held;  /* It is never taken whole: text goes on beside it in its paragraph, or it holds
+                 * Content that is not read. */
     litryn_format_fact fact;
 } litryn_format_scope;
 
@@ -103,7 +105,6 @@ typedef struct litryn_format_piece
     litryn_format_piece_kind kind;
     bool chosen; /* In the selection. */
     bool apart;  /* No command goes round it: a \\page in the text. */
-    bool raw;    /* Its body is a literal group, which nothing is written into. */
     bool space;  /* A line ending, or spaces beside one: one space of the text. */
     bool merges; /* The spaces beside it show nothing: \\newline, \\tab, \\space(en). */
     bool blank;  /* Text of spaces, tabs and line endings alone. */
@@ -154,6 +155,7 @@ typedef struct litryn_format_text
     /* Where text left unread before and after the selection ends and starts, the nearest to it;
      * SIZE_MAX for none. */
     size_t unread[2];
+    size_t window[2];          /* What of the text was asked for, whole paragraphs read of it. */
     litryn_vector gaps;        /* litryn_format_gap: all of the body that is not read, in order. */
     litryn_format_answer base; /* Whether text outside every command shows what is asked. */
     /* The commands as the changes made so far leave them (edit_format_internal.h). */
@@ -169,6 +171,28 @@ typedef struct litryn_format_text
 litryn_result litryn_format_text_read(const litryn_format_text_request *request,
                                       litryn_format_text *out);
 void litryn_format_text_destroy(litryn_format_text *text);
+
+/* The literal groups of prose that `edits` of the text write into or take the delimiters of, which
+ * must be opened for them (src/prose_group.h): a place in the text of each, size_t, ascending. */
+litryn_result litryn_format_groups_written(const litryn_format_text *, const litryn_vector *edits,
+                                           litryn_vector *places);
+
+/* The source of a text once `edits` are made that leave the commands and what they hold as they
+ * are, as writing literal groups in braces does (src/prose_group.h): what it reads as then. */
+typedef struct litryn_format_moved
+{
+    const litryn_source_edit *edits;
+    size_t count;
+    litryn_u64 revision;
+    const litryn_syntax_tree *syntax;
+    const litryn_authored_result *authored;
+} litryn_format_moved;
+
+/* `was` read again where it then stands, its selection on the same words, with what its caller has
+ * set in its pieces, its commands and `base`. INVALID_ARGUMENT where the commands are not those.
+ * Released as what litryn_format_text_read reads. */
+litryn_result litryn_format_text_again(const litryn_format_text *was,
+                                       const litryn_format_moved *now, litryn_format_text *out);
 
 /* The innermost command whose text holds the place `at`, or LITRYN_FORMAT_NONE. */
 size_t litryn_format_scope_holding(const litryn_format_text *text, size_t at);

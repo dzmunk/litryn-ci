@@ -9,9 +9,22 @@
 #include "edit_fragment.h"
 #include "litryn/syntax.h"
 #include "litryn/vector.h"
+#include "prose_group.h"
 #include "source_form.h"
 
 typedef struct litryn_general_edit litryn_general_edit;
+
+/* What the page shows round an edit, which its bytes alone do not tell. */
+typedef struct litryn_general_edit_shown
+{
+    /* The objects standing free there (litryn_authored_origin, in order; NULL for none), which take
+     * no room: a replacement that joins the texts round them keeps them between the two, and a
+     * split at the text after them finds nothing before it. */
+    const litryn_vector *free;
+    /* Whether a space written first in the typed text, or last, would show nothing for what stands
+     * beside it: a paragraph's edge, another space, a `\newline` or a `\tab`. */
+    bool hides[2];
+} litryn_general_edit_shown;
 
 typedef enum litryn_general_edit_kind
 {
@@ -30,15 +43,15 @@ typedef enum litryn_general_edit_kind
  * into. *out is NULL when the source holds no form the general edit rewrites (the selection's ends
  * in different stories, a range into options outside a header's or footer's Content, both ends in
  * one literal body, maths, typed text holding a carriage return or what its literal body cannot
- * hold); a typed line feed is written `\newline`. `free` (litryn_authored_origin, in order; NULL
- * for none) are the objects standing free there, which take no room: a replacement that joins the
- * texts round them keeps them between the two, and a split at the text after them finds nothing
- * before it. The edits are ascending and disjoint, and the plan owns their bytes; there are none
- * when a deletion's range, kept to a note's text, holds nothing. */
+ * hold); a typed line feed is written `\newline`. Without `shown` nothing stands free there, and
+ * the bytes beside the typed text say what hides a space of it. The edits are ascending and
+ * disjoint, and the plan owns their bytes; there are none when a deletion's range, kept to a note's
+ * text, holds nothing. */
 litryn_result litryn_general_edit_plan(litryn_allocator, const litryn_source *source,
                                        litryn_u64 revision, const litryn_syntax_tree *syntax,
                                        size_t start, size_t end, const void *text, size_t length,
-                                       litryn_general_edit_kind kind, const litryn_vector *free,
+                                       litryn_general_edit_kind kind,
+                                       const litryn_general_edit_shown *shown,
                                        litryn_authored_edit_line_ending ending,
                                        litryn_general_edit **out);
 
@@ -75,6 +88,19 @@ litryn_result litryn_general_edit_in_literal(litryn_allocator, const litryn_sour
                                              litryn_u64 revision, const litryn_syntax_tree *syntax,
                                              size_t start, size_t end, bool *literal);
 
+/* The literal group of prose (src/prose_group.h) whose text holds `at`, begins or ends there: *out,
+ * *found false where that is other text. */
+litryn_result litryn_general_edit_prose_group(const litryn_source *source, litryn_u64 revision,
+                                              const litryn_syntax_tree *syntax, size_t at,
+                                              litryn_prose_group *out, bool *found);
+
+/* What opens the literal groups of prose whose text holds one of `places`, or begins or ends
+ * there: ascending edits (litryn_source_edit), appended. The places are ascending. */
+litryn_result litryn_general_edit_groups_open(const litryn_source *source, litryn_u64 revision,
+                                              const litryn_syntax_tree *syntax,
+                                              const size_t *places, size_t count,
+                                              litryn_vector *edits);
+
 /* What stands round [start, end) but its story: the openings of the scopes holding it, outermost
  * first, appended to `out`, and how many `}` close them. `text` stands inside all of them;
  * paragraphs and blocks inside those that hold them, which a heading does not. */
@@ -107,15 +133,34 @@ typedef struct litryn_general_edit_space
     /* It can go with the selection: blank bytes, or a `\\space`, and the braces of inline commands
      * its text begins or ends in; no comment, no other command. */
     bool alone;
-    bool line;       /* A line ending is among them. */
-    size_t from, to; /* Its own bytes, from the first to the last. */
-    size_t end;      /* Where the innermost inline command they are in ends; SIZE_MAX for none. */
+    bool line;  /* A line ending is among them. */
+    size_t end; /* Where the innermost inline command they are in ends; SIZE_MAX for none. */
 } litryn_general_edit_space;
 
 /* That of the space in [from, to), whose ends are places in text. */
 litryn_result litryn_general_edit_space_of(const litryn_source *source, litryn_u64 revision,
                                            const litryn_syntax_tree *syntax, size_t from, size_t to,
                                            litryn_general_edit_space *out);
+
+/* The length of the line ending at `at` that ends the line of a comment, 0 for any other place:
+ * what is written after a comment stands after that. */
+litryn_result litryn_general_edit_note_ending(const litryn_source *source, litryn_u64 revision,
+                                              const litryn_syntax_tree *syntax, size_t at,
+                                              size_t *length);
+
+/* An inline command, its body's text in [open_end, close_start). `blank`: some of that stays. */
+typedef struct litryn_general_edit_round
+{
+    size_t start, open_end, close_start, end;
+    bool blank;
+} litryn_general_edit_round;
+
+/* The inline commands round `at`, a place of text, of whose text the deletion of [from, to) leaves
+ * nothing but blank bytes, comments and the braces of others: litryn_general_edit_round, the
+ * innermost first, appended to `out`. */
+litryn_result litryn_general_edit_left_blank(const litryn_source *source, litryn_u64 revision,
+                                             const litryn_syntax_tree *syntax, size_t from,
+                                             size_t to, size_t at, litryn_vector *out);
 
 /* A soft hyphen (`\\-`) that a hyphen comes to stand right after would read with it as the two of
  * `\\--`, and a `\\--` parted after its first hyphen would leave a soft one. `edits`, a list of
@@ -126,10 +171,11 @@ litryn_result litryn_general_edit_hyphens(const litryn_source *source, litryn_u6
                                           const litryn_syntax_tree *syntax, litryn_vector *edits,
                                           size_t *caret);
 
-/* Whether [from, to) holds one call alone, only blank bytes besides, holding no prose text of its
- * own: *found, its extent in [*start, *end). Backspace or Delete beside such a call (an object
- * standing apart) takes it whole (EDITING "The general edit"); one holding text (a spread, a
- * figure with its caption) is never taken whole. */
+/* Whether [from, to) holds one call alone, only blank bytes besides, which is a thing of its own
+ * holding no prose text: *found, its extent in [*start, *end). Backspace or Delete beside such a
+ * call (an object standing apart) takes it whole (EDITING "The general edit"); one holding text (a
+ * spread, a figure with its caption) is never taken whole, and a field or an atom is part of the
+ * paragraph it stands in, which joins. */
 litryn_result litryn_general_edit_lone_call(const litryn_source *source, litryn_u64 revision,
                                             const litryn_syntax_tree *syntax, size_t from,
                                             size_t to, size_t *start, size_t *end, bool *found);
@@ -144,7 +190,15 @@ litryn_result litryn_general_edit_call_apart(const litryn_source *source, litryn
                                              bool forward, size_t *start, size_t *end,
                                              size_t *call_end, bool *found);
 
-/* The block whose empty body holds `at` (LANGUAGE "Empty blocks"). */
+/* The empty line below the comments that are all a body holds once [start, end), the rest of it,
+ * goes: *at, where it stands in the source as it is, SIZE_MAX where the body holds more or no
+ * comment. */
+litryn_result litryn_general_edit_noted_line(const litryn_source *source, litryn_u64 revision,
+                                             const litryn_syntax_tree *syntax, size_t start,
+                                             size_t end, size_t *at);
+
+/* The block whose empty body holds `at`, or the marker of an empty paragraph that is all it holds
+ * (LANGUAGE "Empty blocks"). */
 typedef struct litryn_general_empty_block
 {
     /* A heading, `\block` or `\quote`, a paragraph of its text: Backspace or Delete takes it away
@@ -152,6 +206,10 @@ typedef struct litryn_general_empty_block
      * side does not need; `separate` when a blank line takes its place. */
     bool paragraph, separate;
     size_t start, end;
+    /* The lines of the comments its body holds, or an item's, which stay in its place: [from, to),
+     * empty without any. `line` when a line ending goes before them, `separate` after them. */
+    size_t from, to;
+    bool line;
 } litryn_general_empty_block;
 
 litryn_result litryn_general_edit_empty_block(const litryn_source *source, litryn_u64 revision,
@@ -176,10 +234,13 @@ litryn_result litryn_general_edit_object_place(const litryn_source *source, litr
                                                const litryn_syntax_tree *syntax, size_t at,
                                                bool first, litryn_form_spot *out, bool *literal);
 
-/* Enter over the selected text [start, end). */
+/* Enter over the selected text [start, end), or at a caret. */
 typedef struct litryn_general_enter_over
 {
     bool caption; /* It stands in a caption, or the caret does. */
+    /* A caret at the end of one of an item's paragraphs, others after it: they are the next item's,
+     * below its empty first one. */
+    bool followed;
     /* It is all the text of a heading, a caption or an item: [start, end), with the wrappers
      * holding it alone, goes, and Enter is the one at that text's end. */
     bool whole;

@@ -5862,6 +5862,18 @@ static bool hyphens_across_follow_edits(void)
                     lines[n - 1].hyphen);
         CHECK(column == steps[k].column && lines[n - 1].hyphen == steps[k].page);
     }
+    /* Typing where no column may end at a hyphen: the search that kept one from it is not gone on
+     * with, whose column ends elsewhere now. */
+    const size_t set = offset_of(t.s, "across:true");
+    CHECK(set != SIZE_MAX && session_edit(&t, set, set + strlen("across:true"), "across:false"));
+    static const char *const words[] = {"intertidal", "recommendations", "vessels", "established",
+                                        "conservative"};
+    for (size_t k = 0; k < 3 * sizeof(words) / sizeof(*words); ++k)
+    {
+        const size_t at = offset_of(t.s, words[k % (sizeof(words) / sizeof(*words))]);
+        CHECK(at != SIZE_MAX && session_edit(&t, at, at, k % 2 ? "ab " : "c"));
+        CHECK(equals_cold(t.s, &t.report));
+    }
     session_close(&t);
     puts("PASS hyphenate-across under edits: true, false and spread at a column's and a page's "
          "end; equal to cold");

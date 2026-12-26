@@ -2,6 +2,7 @@
  * words and the commands round them are read from the source, and one property of them is changed
  * as edit_format.h changes it, in one transaction. */
 #include "live_session_text_formats.h"
+#include "live_session_opened.h"
 
 #include <string.h>
 
@@ -366,18 +367,87 @@ static litryn_live_format_info state_of(const litryn_format_text *t,
                                                          : litryn_live_text_refusal(t)};
 }
 
+/* The change's edits where the groups at `places` are open: the text read again there and the
+ * change made in it. */
+static litryn_result opened_edits(litryn_live_session *s, const litryn_format_text *t,
+                                  const litryn_format_change *change, const litryn_vector *places,
+                                  litryn_vector *edits, litryn_vector *bytes, size_t selection[2],
+                                  litryn_authored_edit_capability *capability)
+{
+    litryn_live_opened opened;
+    litryn_format_text again = {0};
+    litryn_vector planned = {0};
+    litryn_vector written = {0};
+    litryn_result r = litryn_live_opened_start(s, places->data, places->length, &opened);
+    r = r == LITRYN_OK ? litryn_vector_init(&planned, s->allocator, sizeof(litryn_source_edit),
+                                            _Alignof(litryn_source_edit))
+                       : r;
+    r = r == LITRYN_OK ? litryn_vector_init(&written, s->allocator, 1, 1) : r;
+    r = r == LITRYN_OK && !opened.planned ? LITRYN_ERROR_INVALID_ARGUMENT : r;
+    if (r == LITRYN_OK)
+    {
+        const litryn_format_moved now = {.edits = opened.edits.data,
+                                         .count = opened.edits.length,
+                                         .revision = litryn_source_revision(s->source),
+                                         .syntax = s->syntax,
+                                         .authored =
+                                             litryn_planned_revision_authored(opened.planned)};
+        r = litryn_format_text_again(t, &now, &again);
+    }
+    for (size_t side = 0; side < 2; ++side)
+    {
+        selection[side] =
+            selection[side] == NONE ? NONE : litryn_live_opened_place(&opened, selection[side]);
+    }
+    r = r == LITRYN_OK ? litryn_format_text_change(&again, change) : r;
+    r = r == LITRYN_OK ? litryn_format_text_edits(&again, &planned, &written, selection, capability)
+                       : r;
+    r = r == LITRYN_OK && planned.length
+            ? litryn_live_opened_edits(s, &opened, planned.data, planned.length, edits, bytes)
+            : r;
+    litryn_format_text_destroy(&again);
+    litryn_vector_destroy(&written);
+    litryn_vector_destroy(&planned);
+    litryn_live_opened_end(&opened);
+    return r;
+}
+
+/* The edits of a change made in `t`, which leave a literal group of prose as it is written unless
+ * they write into it. */
+static litryn_result change_edits(litryn_live_session *s, const text_place *place,
+                                  litryn_format_text *t, const litryn_format_change *change,
+                                  litryn_vector *edits, litryn_vector *bytes, size_t selection[2],
+                                  litryn_authored_edit_capability *capability)
+{
+    litryn_vector places;
+    selection[0] = place->kept[0];
+    selection[1] = place->kept[1];
+    TRY(litryn_format_text_edits(t, edits, bytes, selection, capability));
+    TRY(litryn_vector_init(&places, s->allocator, sizeof(size_t), _Alignof(size_t)));
+    litryn_result r = litryn_format_groups_written(t, edits, &places);
+    if (r == LITRYN_OK && places.length)
+    {
+        selection[0] = place->kept[0];
+        selection[1] = place->kept[1];
+        edits->length = bytes->length = 0;
+        r = opened_edits(s, t, change, &places, edits, bytes, selection, capability);
+    }
+    litryn_vector_destroy(&places);
+    return r;
+}
+
 /* The changed text's edits committed, and the selection they leave on the same words. A value is
  * checked by its parse and by its field's own check. */
 static litryn_result change_commit(litryn_live_session *s, const text_place *place,
-                                   litryn_format_text *t,
+                                   litryn_format_text *t, const litryn_format_change *change,
                                    const litryn_live_paragraph_fields *fields, litryn_vector *edits,
                                    litryn_vector *bytes, litryn_live_format_info *info,
                                    litryn_live_update *update,
                                    litryn_authored_edit_post_selection *post)
 {
-    size_t selection[2] = {place->kept[0], place->kept[1]};
+    size_t selection[2];
     litryn_authored_edit_capability capability;
-    TRY(litryn_format_text_edits(t, edits, bytes, selection, &capability));
+    TRY(change_edits(s, place, t, change, edits, bytes, selection, &capability));
     bool admitted = capability == LITRYN_AUTHORED_EDIT_CAPABLE;
     if (edits->length > s->policy.edits)
     {
@@ -446,7 +516,9 @@ static litryn_result text_change(litryn_live_session *s, const text_place *place
     TRY(litryn_vector_init(&edits, s->allocator, sizeof(litryn_source_edit),
                            _Alignof(litryn_source_edit)));
     litryn_result r = litryn_vector_init(&bytes, s->allocator, 1, 1);
-    r = r == LITRYN_OK ? change_commit(s, place, t, fields, &edits, &bytes, info, update, post) : r;
+    r = r == LITRYN_OK
+            ? change_commit(s, place, t, change, fields, &edits, &bytes, info, update, post)
+            : r;
     litryn_vector_destroy(&bytes);
     litryn_vector_destroy(&edits);
     return r;

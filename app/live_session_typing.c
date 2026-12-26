@@ -1,3 +1,4 @@
+#include "edit_general.h"
 #include "live_session_internal.h"
 #include <string.h>
 
@@ -24,74 +25,103 @@ void litryn_live_kept_spelling(const litryn_live_session *s, size_t *open, size_
     *close = s ? s->kept_written[1] : 0;
 }
 
-/* A deletion `edit` of all of the text `selection` with the formatting around it, nothing else
- * (EDITING "Inside fixed formatting"): its headers [edit start, selection) and closers (selection,
- * edit end), kept for typing at its caret; a link goes with its target and is not kept, nor a space
- * that went along with a deleted selection. Called before the deletion is applied, while its bytes
- * stand. */
-litryn_result litryn_live_kept_record(litryn_live_session *s,
-                                      litryn_authored_edit_selection selection,
-                                      const litryn_source_edit *edit)
+/* Keeps the headers and closers of `rounds`, the innermost first, unless a \\link's is among them:
+ * it goes with its target. */
+static litryn_result rounds_keep(litryn_live_session *s, const litryn_general_edit_round *rounds,
+                                 size_t count)
 {
-    s->kept_revision = 0;
-    size_t start = edit->start;
-    size_t end = start + edit->delete_length;
-    if (s->along.end)
+    static const char link[] = "\\link";
+    size_t open = 0;
+    size_t close = 0;
+    for (size_t k = 0; k < count; ++k)
     {
-        selection.start = s->along.start;
-        selection.length = s->along.end - s->along.start;
-        start = start > s->along.own[0] ? start : s->along.own[0];
-        end = end < s->along.own[1] ? end : s->along.own[1];
-    }
-    const size_t text_end = selection.start + selection.length;
-    if (edit->insert_length || !selection.length || start >= selection.start || text_end >= end ||
-        selection.start - start < 2)
-    {
-        return LITRYN_OK;
+        open += rounds[k].open_end - rounds[k].start;
+        close += rounds[k].end - rounds[k].close_start;
     }
     if (!s->kept_style.element_size)
     {
-        litryn_result r = litryn_vector_init(&s->kept_style, s->allocator, 1, 1);
+        const litryn_result r = litryn_vector_init(&s->kept_style, s->allocator, 1, 1);
         if (r != LITRYN_OK)
         {
             return r;
         }
     }
-    const size_t open = selection.start - start, close = end - text_end;
     litryn_vector_clear(&s->kept_style);
     litryn_result r = litryn_vector_reserve(&s->kept_style, open + close);
-    if (r != LITRYN_OK)
+    unsigned char *const bytes = s->kept_style.data;
+    size_t before = open;
+    size_t after = open;
+    for (size_t k = 0; r == LITRYN_OK && k < count; ++k)
     {
-        return r;
+        const size_t header = rounds[k].open_end - rounds[k].start;
+        const size_t closer = rounds[k].end - rounds[k].close_start;
+        before -= header;
+        r = litryn_source_copy(s->source, s->state.revision, rounds[k].start, header,
+                               bytes + before);
+        r = r == LITRYN_OK ? litryn_source_copy(s->source, s->state.revision, rounds[k].close_start,
+                                                closer, bytes + after)
+                           : r;
+        after += closer;
+        if (r == LITRYN_OK && header >= sizeof(link) - 1 &&
+            !memcmp(bytes + before, link, sizeof(link) - 1))
+        {
+            return LITRYN_OK;
+        }
     }
-    unsigned char *bytes = s->kept_style.data;
-    r = litryn_source_copy(s->source, s->state.revision, start, open, bytes);
-    r = r == LITRYN_OK
-            ? litryn_source_copy(s->source, s->state.revision, text_end, close, bytes + open)
-            : r;
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    /* Headers each end at their `{` and closers are `}` alone; a \link's does not carry over. */
-    bool kept = bytes[open - 1] == '{';
-    for (size_t i = 0; kept && i < close; ++i)
-    {
-        kept = bytes[open + i] == '}';
-    }
-    static const char link[] = "\\link";
-    for (size_t i = 0; kept && i + sizeof(link) - 1 <= open; ++i)
-    {
-        kept = memcmp(bytes + i, link, sizeof(link) - 1) != 0;
-    }
-    if (kept)
+    if (r == LITRYN_OK)
     {
         s->kept_style.length = open + close;
         s->kept_open = open;
-        s->kept_at = edit->start;
-        s->kept_revision = UINT64_MAX; /* Set to the deletion's revision once it commits. */
+        s->kept_revision = UINT64_MAX; /* Until the deletion is made, litryn_live_kept_made. */
     }
-    return LITRYN_OK;
+    return r;
+}
+
+litryn_result litryn_live_kept_record(litryn_live_session *s,
+                                      litryn_authored_edit_selection selection,
+                                      const litryn_source_edit *edit)
+{
+    s->kept_revision = 0;
+    if (s->along.end)
+    {
+        selection.start = s->along.start;
+        selection.length = s->along.end - s->along.start;
+    }
+    const size_t end = edit->start + edit->delete_length;
+    const size_t text_end = selection.start + selection.length;
+    if (edit->insert_length || !selection.length || selection.start < edit->start || text_end > end)
+    {
+        return LITRYN_OK;
+    }
+    litryn_vector rounds;
+    litryn_result r = litryn_vector_init(&rounds, s->allocator, sizeof(litryn_general_edit_round),
+                                         _Alignof(litryn_general_edit_round));
+    r = r == LITRYN_OK ? litryn_general_edit_left_blank(s->source, s->state.revision, s->syntax,
+                                                        edit->start, end, selection.start, &rounds)
+                       : r;
+    /* Those that go whole, round all of the text. */
+    const litryn_general_edit_round *const round = rounds.data;
+    size_t count = 0;
+    while (r == LITRYN_OK && count < rounds.length && round[count].start >= edit->start &&
+           round[count].end <= end && round[count].close_start >= text_end)
+    {
+        ++count;
+    }
+    if (count)
+    {
+        s->kept_at = edit->start;
+        r = rounds_keep(s, round, count);
+    }
+    litryn_vector_destroy(&rounds);
+    return r;
+}
+
+void litryn_live_kept_made(litryn_live_session *s, bool made)
+{
+    if (s->kept_revision == UINT64_MAX)
+    {
+        s->kept_revision = made ? s->state.revision : 0;
+    }
 }
 
 /* The style a deletion took away still applies at the caret `at` of `revision`. */

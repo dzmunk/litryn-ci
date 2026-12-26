@@ -334,9 +334,10 @@ litryn_result litryn_visual_authority_content(const litryn_forward_targets *,
                                               const litryn_evaluated_snapshot *,
                                               const litryn_authored_result *, size_t index,
                                               litryn_authored_handle *);
-/* Refuses a plan that would change a comment (litryn_authored_plan_keeps_comments): every
- * forward plan passes it. */
+/* Refuses a plan for `selection` that would change a comment (litryn_authored_plan_keeps_comments):
+ * every forward plan passes it. */
 litryn_result litryn_forward_comments_kept(const litryn_source *, const litryn_syntax_tree *,
+                                           litryn_authored_edit_selection selection,
                                            litryn_authored_text_edit_plan **,
                                            litryn_authored_edit_disposition *,
                                            litryn_authored_edit_capability *);

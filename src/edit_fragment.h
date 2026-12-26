@@ -51,7 +51,8 @@ typedef struct litryn_fragment_name
 /* The bytes, at most this many, a copy carries and a paste reads. */
 #define LITRYN_FRAGMENT_BYTES 65536
 
-/* Reads `bytes`: well-formed UTF-8 with no NUL, whose line endings become line feeds. *out is NULL
+/* Reads `bytes`: well-formed UTF-8 with no NUL, whose line endings become line feeds and whose
+ * literal groups of prose are written in braces, so that all its prose reads alike. *out is NULL
  * when they do not stand alone as text: not so written, with a syntax problem, or holding a
  * comment, which no copy carries. */
 litryn_result litryn_fragment_read(litryn_allocator, const void *bytes, size_t length,
@@ -59,6 +60,8 @@ litryn_result litryn_fragment_read(litryn_allocator, const void *bytes, size_t l
 void litryn_fragment_destroy(litryn_fragment *);
 
 const unsigned char *litryn_fragment_bytes(const litryn_fragment *, size_t *length);
+/* A place in its bytes as one in those it was read from, its line endings line feeds. */
+size_t litryn_fragment_read_from(const litryn_fragment *, size_t at);
 const litryn_fragment_part *litryn_fragment_parts(const litryn_fragment *, size_t *count);
 const litryn_fragment_part *litryn_fragment_inner(const litryn_fragment *);
 /* Whether it is one paragraph of plain characters: its plain text says all of it. */

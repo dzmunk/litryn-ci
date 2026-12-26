@@ -3,7 +3,9 @@
  * source has round the caret, the typed words among them. Only those are read, so that typing costs
  * the same in a long document. */
 #include "live_session_typed_formats.h"
+#include "edit_general.h"
 #include "editor_delete.h"
+#include "source_edits.h"
 
 #include <string.h>
 
@@ -63,6 +65,7 @@ typedef struct typed_plan
     litryn_held_text written; /* What the formats write. */
     bool alone;               /* The text holds what one edit inserts, and nothing round it. */
     bool made;                /* A format changed it. */
+    bool opened;              /* A literal group of prose in it was opened for one. */
     bool ended;               /* The typed text ends inside the commands round its last word. */
     /* Why the first format that the typed text does not take is not taken. */
     litryn_authored_edit_capability refused;
@@ -147,12 +150,11 @@ static size_t space_before(const unsigned char *bytes, size_t from, size_t at)
     return at;
 }
 
-/* Where the typed `text` begins in an insert that ends it at `end`. It is read there from its last
- * byte to its first as the plans spell it, so that what they write before it is none of it: a
- * name's end, spaces before the caret spelled anew, the headers of what a deletion kept. `from`
- * where it is spelled otherwise, as what is pasted with its source is. */
-static size_t typed_start(const unsigned char *insert, size_t from, size_t end,
-                          const unsigned char *text, size_t length)
+/* The text is read from its last byte to its first as the plans spell it, so that what they write
+ * before it is none of it: a name's end, spaces before the caret spelled anew, the headers of what
+ * a deletion kept. What is pasted with its source is spelled otherwise. */
+size_t litryn_live_typed_start(const unsigned char *insert, size_t from, size_t end,
+                               const unsigned char *text, size_t length)
 {
     size_t at = end;
     for (size_t t = length; t;)
@@ -468,12 +470,13 @@ static litryn_result text_words(const typed_text *x, size_t start, size_t end,
 }
 
 /* Which command of the source's text command `k` of a private one is: NONE for one it has not, or
- * with `whole` for one whose opening it has not as it is. */
+ * with `whole` for one whose opening it has not as it is, but for its body's delimiter, which a
+ * literal group typed in changes. */
 static size_t scope_held(const typed_text *x, const litryn_format_scope *scope, bool whole)
 {
     const litryn_format_text *const held = &x->plan->held;
     const litryn_format_scope *const scopes = held->scopes.data;
-    const size_t at = source_place(x, scope->start, whole ? scope->open_end : scope->start + 1);
+    const size_t at = source_place(x, scope->start, whole ? scope->body : scope->start + 1);
     size_t low = 0;
     size_t high = held->scopes.length;
     while (at != NONE && low < high)
@@ -668,11 +671,50 @@ static litryn_result style_missing(const typed_plan *p, const litryn_format_chan
     return *out ? LITRYN_OK : r;
 }
 
+/* The literal groups of prose opened that the planned `edits` of the text write into, *opens
+ * whether there are any: what was planned holds no longer then. */
+static litryn_result groups_opened(typed_plan *p, const litryn_format_text *t,
+                                   const litryn_vector *edits, bool *opens)
+{
+    const litryn_allocator allocator = p->s->allocator;
+    litryn_vector places;
+    litryn_vector open = {0};
+    TRY(litryn_vector_init(&places, allocator, sizeof(size_t), _Alignof(size_t)));
+    litryn_result r = litryn_format_groups_written(t, edits, &places);
+    *opens = r == LITRYN_OK && places.length;
+    if (*opens)
+    {
+        r = litryn_vector_init(&open, allocator, sizeof(litryn_source_edit),
+                               _Alignof(litryn_source_edit));
+        r = r == LITRYN_OK
+                ? litryn_general_edit_groups_open(p->text.source,
+                                                  litryn_source_revision(p->text.source),
+                                                  p->text.syntax, places.data, places.length, &open)
+                : r;
+    }
+    if (*opens && r == LITRYN_OK)
+    {
+        const size_t words[2] = {litryn_edits_place(open.data, open.length, p->at[0]),
+                                 litryn_edits_place(open.data, open.length, p->at[1])};
+        const bool changed = p->made;
+        bool made = false;
+        r = text_become(p, &open, words, true, &made);
+        r = r == LITRYN_OK && !made ? LITRYN_ERROR_INVALID_ARGUMENT : r;
+        p->made = changed;
+        p->opened = true;
+    }
+    litryn_vector_destroy(&open);
+    litryn_vector_destroy(&places);
+    return r;
+}
+
 /* One format chosen, changed of the typed words; *why, which says why text there takes none, is
- * capable where they take it. */
+ * capable where they take it. *opens where a literal group was opened for it instead, and the text
+ * is to be read again. */
 static litryn_result format_change(typed_plan *p, const litryn_format_change *change,
                                    litryn_format_text *t, litryn_vector *edits,
-                                   litryn_vector *bytes, litryn_authored_edit_capability *why)
+                                   litryn_vector *bytes, litryn_authored_edit_capability *why,
+                                   bool *opens)
 {
     litryn_live_session *const s = p->s;
     const litryn_format_piece *const pieces = t->pieces.data;
@@ -702,7 +744,8 @@ static litryn_result format_change(typed_plan *p, const litryn_format_change *ch
     size_t words[2] = {NONE, NONE};
     const bool ended = pieces[t->last - 1].end == p->at[1];
     TRY(litryn_format_text_edits(t, edits, bytes, words, why));
-    if (*why == LITRYN_AUTHORED_EDIT_CAPABLE && edits->length)
+    TRY(groups_opened(p, t, edits, opens));
+    if (*why == LITRYN_AUTHORED_EDIT_CAPABLE && edits->length && !*opens)
     {
         bool made = false;
         TRY(edits_keep(p, edits));
@@ -727,17 +770,23 @@ static litryn_result formats_change(typed_plan *p)
     for (size_t c = 0; r == LITRYN_OK && c < s->typing_count; ++c)
     {
         const litryn_format_change change = change_of(&s->typing[c]);
-        litryn_format_text t = {0};
-        litryn_vector_clear(&edits);
-        litryn_vector_clear(&bytes);
-        r = text_words(&p->text, p->at[0], p->at[1], &t);
-        litryn_authored_edit_capability why = litryn_live_text_refusal(&t);
-        r = r == LITRYN_OK && t.first < t.last ? format_change(p, &change, &t, &edits, &bytes, &why)
-                                               : r;
+        litryn_authored_edit_capability why = LITRYN_AUTHORED_EDIT_CAPABLE;
+        for (bool opens = true; r == LITRYN_OK && opens;)
+        {
+            litryn_format_text t = {0};
+            litryn_vector_clear(&edits);
+            litryn_vector_clear(&bytes);
+            opens = false;
+            r = text_words(&p->text, p->at[0], p->at[1], &t);
+            why = litryn_live_text_refusal(&t);
+            r = r == LITRYN_OK && t.first < t.last
+                    ? format_change(p, &change, &t, &edits, &bytes, &why, &opens)
+                    : r;
+            litryn_format_text_destroy(&t);
+        }
         const unsigned char changes = why == LITRYN_AUTHORED_EDIT_CAPABLE && edits.length;
         r = r == LITRYN_OK && s->trying ? litryn_vector_append(&s->trying->changes, &changes, 1)
                                         : r;
-        litryn_format_text_destroy(&t);
         p->refused = p->refused == LITRYN_AUTHORED_EDIT_CAPABLE ? why : p->refused;
     }
     litryn_vector_destroy(&bytes);
@@ -759,7 +808,7 @@ static litryn_result plan_make(typed_plan *p, const native_selection *caret, con
         return LITRYN_OK;
     }
     const size_t kept = p->s->kept_written[0] < end - start ? p->s->kept_written[0] : 0;
-    const size_t from = typed_start(edits[in].insert, kept, end - start, text, length);
+    const size_t from = litryn_live_typed_start(edits[in].insert, kept, end - start, text, length);
     p->named = name_end_before((const unsigned char *)edits[in].insert + kept, from - kept);
     p->at[0] = from;
     p->at[1] = end - start;
@@ -848,6 +897,8 @@ static litryn_result plan_apply(typed_plan *p, litryn_live_edit_target id,
     litryn_live_session *const s = p->s;
     litryn_vector edits;
     litryn_vector bytes;
+    litryn_vector joined = {0};
+    litryn_source_edit whole;
     TRY(litryn_vector_init(&edits, s->allocator, sizeof(litryn_source_edit),
                            _Alignof(litryn_source_edit)));
     litryn_result r = litryn_vector_init(&bytes, s->allocator, 1, 1);
@@ -863,26 +914,36 @@ static litryn_result plan_apply(typed_plan *p, litryn_live_edit_target id,
     }
     const size_t first = start + place_with(&p->text, p->at[0], true, all) - TEXT_START;
     const size_t end = start + place_with(&p->text, p->at[1], false, all) - TEXT_START;
-    const litryn_source_edit *const e = edits.data;
-    if (r == LITRYN_OK && edits.length > s->policy.edits)
+    const litryn_source_edit *e = edits.data;
+    size_t writes = edits.length;
+    if (r == LITRYN_OK && p->opened && writes > 1)
+    {
+        /* One edit, so that what is typed next goes on in its Undo step. */
+        r = litryn_vector_init(&joined, s->allocator, 1, 1);
+        r = r == LITRYN_OK
+                ? litryn_edits_join(s->source, s->state.revision, e, writes, &joined, &whole)
+                : r;
+        e = &whole;
+        writes = 1;
+    }
+    if (r == LITRYN_OK && writes > s->policy.edits)
     {
         r = LITRYN_ERROR_LIMIT;
     }
     s->kept_written[0] = s->kept_written[1] = 0;
-    if (r == LITRYN_OK && edits.length == 1 && first >= e->start &&
-        end <= e->start + e->insert_length)
+    if (r == LITRYN_OK && writes == 1 && first >= e->start && end <= e->start + e->insert_length)
     {
         s->kept_written[0] = first - e->start;
         s->kept_written[1] = e->start + e->insert_length - end;
     }
-    r = r == LITRYN_OK ? litryn_live_apply(s, id.epoch, id.revision, edits.data, edits.length, out)
-                       : r;
+    r = r == LITRYN_OK ? litryn_live_apply(s, id.epoch, id.revision, e, writes, out) : r;
     if (r == LITRYN_OK && out->committed)
     {
         post->start = end;
         post->start_affinity = post->end_affinity =
             p->ended ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS : post->start_affinity;
     }
+    litryn_vector_destroy(&joined);
     litryn_vector_destroy(&bytes);
     litryn_vector_destroy(&edits);
     return r;
@@ -981,9 +1042,7 @@ litryn_result litryn_live_typed_apply(litryn_live_session *s, litryn_live_edit_t
     TRY(litryn_vector_init(&beside, s->allocator, sizeof(litryn_source_edit),
                            _Alignof(litryn_source_edit)));
     litryn_result r = litryn_vector_append(&beside, edits, count);
-    r = r == LITRYN_OK && count
-            ? litryn_live_beside_kept(s, caret, s->keying && !length, &beside, post)
-            : r;
+    r = r == LITRYN_OK && count ? litryn_live_beside_kept(s, caret, &beside, post) : r;
     edits = beside.data;
     count = beside.length;
     const bool planned =

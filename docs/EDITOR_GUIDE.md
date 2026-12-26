@@ -129,6 +129,7 @@ workspace, its rulers, the theme and the declaration format are remembered in th
 | Shift+Enter | Line break (`\newline`) |
 | Ctrl+Enter; Ctrl+Shift+Enter | Page Break; Column Break |
 | Ctrl+Backspace, Ctrl+Delete | Delete to the word's edge |
+| Ctrl+Left, Ctrl+Right; Ctrl+Up, Ctrl+Down | The caret word by word; paragraph by paragraph, empty ones too |
 | Ctrl+Home, Ctrl+End; PageUp, PageDown | The caret to the story's start or end; a view up or down, the view going with it, and from the story's first or last line to its start or end |
 | Ctrl+` | Show or hide Source |
 | F6 | Move the keyboard between Source and the page |
@@ -520,9 +521,12 @@ Open **Code and literal text**.
    round it. Select whole lines and choose **Code** for a listing. The text is never escaped.
 3. In Source select the listing's lines and press Tab: they move right in Source, and the page
    does not change. Undo.
-4. Text inside a listing is edited in Source; text before and after it in its paragraph is typed
-   on the page.
-5. On the page select from the paragraph before the listing to the one after it and press
+4. On the page click at the end of a line of the listing, press Enter and type `if {`: the new line
+   is indented as the listing is, and Source now has its body as a literal group, `[[…]]`, since
+   the brace has no partner. Undo.
+5. Source writes the heading as `\heading[[Literal text]]`. On the page type ` {a}` at its end: the
+   same Undo step writes it in braces, `\heading{Literal text \{a\}}`. Undo.
+6. On the page select from the paragraph before the listing to the one after it and press
    **Ctrl+B**: all of it is bold, the listing by its own option, `\verbatim(font-weight: 700)`.
    Press **Ctrl+B** again: Source is as it was. **Insert → List** makes the listing an item too.
 

@@ -872,7 +872,8 @@ static litryn_result number(litryn_vector *v, litryn_u64 n)
  * resume key (the paragraph's fields, its items and styled ranges without places, which `spans`
  * receives, from the paragraph's start). None of it is a place in the story, so a paragraph moved
  * by an edit before it resumes as one edited in place. False: this search keeps nothing and
- * resumes nothing. */
+ * resumes nothing, as one that bars a hyphen from a column's end (across_barred), which follows
+ * from where its lines stand. */
 static litryn_result inputs(builder *b, size_t pi, const state *summary, bool retire, bool window,
                             litryn_optimizer_resumption *x, bool *eligible)
 {
@@ -881,7 +882,7 @@ static litryn_result inputs(builder *b, size_t pi, const state *summary, bool re
     size_t key_length = 0;
     if (!litryn_optimizer_reuse_context(b, &key, &key_length) || b->options.retirement_oracle ||
         b->options.complete_traversal || b->first_end != SIZE_MAX || b->cap_lines ||
-        b->split_lanes || b->unbroken || b->span_measure ||
+        b->split_lanes || b->unbroken || b->span_measure || b->across_count ||
         (pi < b->hyphens.paragraph_count &&
          b->hyphen_base != litryn_hyphenation_first_candidate(&b->hyphens, pi)))
     {

@@ -152,9 +152,11 @@ let litrynLastPress = null;
 // whose text it still is to a press.
 let litrynBrought = null;
 window.litrynPressBrought = (from, to) => (litrynBrought = { from, to });
+const litrynDocumentId = () => location.pathname.split('/')[3];
 const litrynPressCount = (event, revision) => {
     const last = litrynLastPress;
-    const text = revision === litrynBrought?.to ? litrynBrought.from : revision;
+    const shown = `${litrynDocumentId()}:${revision}`;
+    const text = shown === litrynBrought?.to ? litrynBrought.from : shown;
     const near =
         last &&
         last.text === text &&
@@ -1395,24 +1397,11 @@ const litrynBuildPreview = async (
         }
         return result;
     };
-    // Ctrl+A: the text of the story holding the caret, from its first target holding text to its
-    // last (generated text has no stops, so it is never selected).
-    // The first and last caret positions of the story holding stop `id`, or null.
+    // The first and last caret positions of the story holding stop `id`, which Ctrl+A selects
+    // between (generated text has none, so it is never selected).
     const storyEdges = (id) => {
-        const target = geometry.stop(id).target;
-        const story =
-            data.version === 3
-                ? data.stories?.find(
-                      (s) => target >= s.firstTarget && target < s.firstTarget + s.targetCount,
-                  )
-                : null;
-        if (!story) return null;
-        let start = null,
-            end = null;
-        for (let i = 0; i < story.targetCount && start === null; ++i)
-            start = geometry.targetEdge(story.firstTarget + i, false);
-        for (let i = story.targetCount - 1; i >= 0 && end === null; --i)
-            end = geometry.targetEdge(story.firstTarget + i, true);
+        const start = geometry.textEdge(id, false),
+            end = geometry.textEdge(id, true);
         // A pending page's text holds no stop, so with pages pending past it an edge may stand on
         // one: it is known only once they are exact.
         const pending = litrynPreviewLifetime.pendingPages;
@@ -1516,15 +1505,16 @@ const litrynBuildPreview = async (
         window.scrollBy(0, to.y - from.y);
         litrynView.placed();
     };
-    // Ctrl+Down and Ctrl+Up: the next paragraph's start, or this one's (the one before's at its
-    // start). With Shift, Down extends to this paragraph's end, then to each next one's, so a
-    // selection holds whole paragraphs without the next one's start.
+    // Ctrl+Down and Ctrl+Up: the next paragraph's start (the text's end in the last), or this
+    // one's (the one before's at its start). With Shift, Down extends to this paragraph's end, then
+    // to each next one's, so a selection holds whole paragraphs without the next one's start; an
+    // empty one is its own end.
     const paragraphKey = (focus, down, shift) => {
-        if (!down || !shift) return geometry.unitStep(focus, PARAGRAPH, down);
-        const here = geometry.unitRange(focus, PARAGRAPH);
-        if (here && geometry.stop(here.end).logical > geometry.stop(focus).logical) return here.end;
-        const next = geometry.unitStep(focus, PARAGRAPH, true);
-        return next === null ? null : (geometry.unitRange(next, PARAGRAPH)?.end ?? null);
+        if (!down || !shift) return geometry.paragraphStep(focus, down);
+        const end = (id) => geometry.unitRange(id, PARAGRAPH)?.end ?? id;
+        const here = end(focus);
+        if (geometry.stop(here).logical > geometry.stop(focus).logical) return here;
+        return end(geometry.paragraphStep(focus, true) ?? focus);
     };
     // A caret key's move: an arrow (Ctrl+Left/Right by word, Ctrl+Up/Down by paragraph, Option
     // on a Mac, as Word moves) or Home/End, extending the selection with Shift.
@@ -1775,7 +1765,6 @@ const litrynBuildPreview = async (
                 line('Edit refused', error.message);
             }
         };
-        const documentId = () => location.pathname.split('/')[3];
         const pressKeys = (event) => ({
             shiftKey: event.shiftKey,
             altKey: event.altKey,
@@ -1798,7 +1787,7 @@ const litrynBuildPreview = async (
             );
             if (!Number.isFinite(at.x) || !Number.isFinite(at.y)) return;
             litrynHoldPress({
-                document: documentId(),
+                document: litrynDocumentId(),
                 page,
                 x: at.x,
                 y: at.y,
@@ -1822,7 +1811,9 @@ const litrynBuildPreview = async (
             const held = litrynHeldPress;
             if (!held || geometry.pagePending(held.page)) return;
             litrynHoldPress(null);
-            const svg = held.document === documentId() && litrynCurrentPaint?.pages[held.page]?.svg,
+            const svg =
+                    held.document === litrynDocumentId() &&
+                    litrynCurrentPaint?.pages[held.page]?.svg,
                 matrix = svg?.isConnected && svg.getScreenCTM();
             if (!matrix) {
                 editorHost?.report?.(
@@ -1942,7 +1933,7 @@ const litrynBuildPreview = async (
                 return;
             }
             touch.hide();
-            pressAt(event, litrynPressCount(event, `${data.sourceId}:${data.revision}`));
+            pressAt(event, litrynPressCount(event, data.revision));
         });
         // A finger held on the page selects; the browser's own menu and text selection do not.
         listenPane('contextmenu', (event) => {

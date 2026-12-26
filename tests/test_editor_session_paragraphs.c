@@ -193,6 +193,91 @@ static bool empty_line_caret_alignment(void)
     return true;
 }
 
+/* The caret keys that go to a text's ends and from paragraph to paragraph (EDITOR_APP "Selection
+ * by unit") stop in its empty paragraphs, and its end is the empty line a forced break leaves. */
+static bool empty_paragraph_stops(void)
+{
+    static const struct
+    {
+        const char *body;
+        /* The kinds of the paragraphs from the text's start to its end, and of that end. */
+        const char *paragraphs, end;
+    } rows[] = {{"One.\n\nTwo.", "tt", 't'},
+                {"\\blankline()\n\nOne.\n\n\\blankline()", "btb", 'b'},
+                {"One.\n\n\\blankline()\n\n\\blankline()\n\nTwo.", "tbbt", 't'},
+                {"\\blankline()\n\n\\blankline()", "bb", 'b'},
+                {"One.\n\n\\strong{Two.}\\newline()", "tt", 'l'},
+                {"", "b", 'b'}};
+
+    static const char kinds[] = {[LITRYN_NATIVE_EDIT_TEXT_CLUSTER] = 't',
+                                 [LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH] = 'b',
+                                 [LITRYN_NATIVE_EDIT_HARDLINE] = 'l'};
+    for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
+    {
+        char source[256];
+        const int length =
+            snprintf(source, sizeof(source), "\\paginate(t){\n%s\n}\n", rows[row].body);
+        CHECK(length > 0 && (size_t)length < sizeof(source));
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        litryn_editor_session *session;
+        litryn_live_report report;
+        litryn_live_snapshot snap;
+        litryn_native_edit_view edit;
+        CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 1963, &policy,
+                                                      source, (size_t)length, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK &&
+              litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK &&
+              litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+              litryn_native_edit_get(snap.interaction, &edit) == LITRYN_OK);
+        const litryn_native_edit *index = snap.interaction;
+        litryn_native_edit_hit ends[2];
+        for (size_t side = 0; side < 2; ++side)
+        {
+            /* The same from either end of the text as from its first place. */
+            litryn_native_edit_hit again;
+            CHECK(litryn_native_edit_text_edge(index, edit.identity, 0, side != 0, &ends[side]) ==
+                      LITRYN_OK &&
+                  ends[side].outcome == LITRYN_NATIVE_EDIT_CARET &&
+                  litryn_native_edit_text_edge(index, edit.identity, ends[side].stop.id, side != 0,
+                                               &again) == LITRYN_OK &&
+                  again.stop.id == ends[side].stop.id);
+        }
+        const char *const paragraphs = rows[row].paragraphs;
+        const size_t count = strlen(paragraphs);
+        const char end = kinds[test_cell(index, ends[1].stop.id / 2).kind];
+        /* Down from the start, from the last paragraph to the text's end, then up again from that
+         * paragraph's start. */
+        size_t at = ends[0].stop.id;
+        bool same = end == rows[row].end;
+        for (size_t i = 0; same && i < 2 * count; ++i)
+        {
+            const bool down = i < count;
+            const size_t k = down ? i : 2 * count - 1 - i;
+            same = kinds[test_cell(index, at / 2).kind] == paragraphs[k];
+            litryn_native_edit_hit next;
+            CHECK(litryn_native_edit_paragraph_step(index, edit.identity, at, down, &next) ==
+                  LITRYN_OK);
+            if (i + 1 == count)
+            {
+                same = same && next.stop.id == ends[1].stop.id;
+                continue;
+            }
+            same = same && (next.outcome == LITRYN_NATIVE_EDIT_CARET) == (i + 1 < 2 * count);
+            at = next.stop.id;
+        }
+        if (!same)
+        {
+            fprintf(stderr, "empty paragraph stops, row %zu: the end is '%c'\n", row, end);
+            return false;
+        }
+        litryn_editor_session_destroy(session);
+    }
+    puts("PASS a text's ends and the steps from paragraph to paragraph stop in its empty ones");
+    return true;
+}
+
 /* Hyphenation's word rules and exceptions (LANGUAGE §6) as edits: the Edit style writer sets
  * and resets each count and capitals, Source edits a document's exceptions (which change no
  * paragraph's text, so a kept shaping must not keep its old breaks); each layout, with and without
@@ -6296,6 +6381,7 @@ static bool publication_cases(case_selection *selection)
     bool passed = true;
     SESSION_CASE(empty_story_paragraph_style());
     SESSION_CASE(empty_line_caret_alignment());
+    SESSION_CASE(empty_paragraph_stops());
     SESSION_CASE(tab_leader_editing());
     SESSION_CASE(hyphen_typing());
     SESSION_CASE(discretionary_hyphen_editing());

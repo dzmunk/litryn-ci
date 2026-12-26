@@ -775,18 +775,23 @@ EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_unit(unsigned generation, size_t 
     return result;
 }
 
-/* Ctrl+Down (forward 1) and Ctrl+Up by unit: the start of the next unit, or of this or the one
- * before (litryn_native_edit_unit_step). */
-EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_unit_step(unsigned generation, size_t stop,
-                                                         unsigned unit, unsigned forward)
+/* Ctrl+Down (forward 1) and Ctrl+Up: the start of the next paragraph or the text's end, or the
+ * start of this one or the one before (litryn_native_edit_paragraph_step). */
+EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_paragraph_step(unsigned generation, size_t stop,
+                                                              unsigned forward)
 {
     reader *rd = reader_of(generation);
-    if (!rd || !rd->edit || unit > LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH || forward > 1)
+    if (!rd || !rd->edit || forward > 1)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_result result = litryn_native_edit_unit_step(
-        rd->edit, rd->identity, stop, (litryn_native_edit_unit)unit, forward != 0, &rd->edit_hit);
+    litryn_result result = litryn_native_edit_prepare(rd->edit, false, true);
+    if (result != LITRYN_OK)
+    {
+        return result;
+    }
+    result = litryn_native_edit_paragraph_step(rd->edit, rd->identity, stop, forward != 0,
+                                               &rd->edit_hit);
     if (result == LITRYN_OK)
     {
         rd->visits = rd->edit_hit.visits;
@@ -794,17 +799,21 @@ EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_unit_step(unsigned generation, si
     return result;
 }
 
-/* The first (end 0) or last (end 1) stop of a target's text. */
-EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_target_edge(unsigned generation, size_t target,
-                                                           unsigned end)
+/* Ctrl+Home (end 0) and Ctrl+End (end 1): the first or last caret position of the stop's text. */
+EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_text_edge(unsigned generation, size_t stop,
+                                                         unsigned end)
 {
     reader *rd = reader_of(generation);
     if (!rd || !rd->edit || end > 1)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_result result =
-        litryn_native_edit_target_edge(rd->edit, rd->identity, target, end != 0, &rd->edit_hit);
+    litryn_result result = litryn_native_edit_prepare(rd->edit, false, true);
+    if (result != LITRYN_OK)
+    {
+        return result;
+    }
+    result = litryn_native_edit_text_edge(rd->edit, rd->identity, stop, end != 0, &rd->edit_hit);
     if (result == LITRYN_OK)
     {
         rd->visits = rd->edit_hit.visits;

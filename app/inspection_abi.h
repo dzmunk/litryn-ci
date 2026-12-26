@@ -6,6 +6,6 @@
  * this line), the page's geometry adapter is built with it (EditorHost.cmake), and the editor's
  * build and server read it here and refuse a reader recording another. Raise it with any change
  * to the reader's exported functions or their meaning. */
-#define LITRYN_INSPECTION_ABI 16
+#define LITRYN_INSPECTION_ABI 17
 
 #endif

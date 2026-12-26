@@ -37,9 +37,18 @@ typedef struct litryn_planned_revision litryn_planned_revision;
 litryn_result litryn_planned_revision_make(litryn_allocator, const litryn_revision *now,
                                            const litryn_source_edit *edits, size_t count,
                                            litryn_planned_revision **out);
+/* The same, the revision left standing at what the edits make, its source, its tokens and its
+ * syntax, for a plan that is made there: until litryn_planned_revision_leave, which must follow
+ * with the same `now` before anything else is done with the source. */
+litryn_result litryn_planned_revision_enter(litryn_allocator, const litryn_revision *now,
+                                            const litryn_source_edit *edits, size_t count,
+                                            litryn_planned_revision **out);
+void litryn_planned_revision_leave(litryn_planned_revision *, const litryn_revision *now);
 /* NULL is a no-op. */
 void litryn_planned_revision_destroy(litryn_planned_revision *);
 size_t litryn_planned_revision_problems(const litryn_planned_revision *);
+/* What is lowered of the source they make, its owner's still. */
+const litryn_authored_result *litryn_planned_revision_authored(const litryn_planned_revision *);
 /* Whether these edits of that revision are the ones it was planned for; not of NULL. */
 bool litryn_planned_revision_is(const litryn_planned_revision *, litryn_u64 revision,
                                 const litryn_source_edit *edits, size_t count);

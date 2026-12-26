@@ -83,6 +83,14 @@ typedef struct litryn_authored_edit_measurement
 
 typedef struct litryn_authored_text_edit_plan litryn_authored_text_edit_plan;
 
+/* One edit of a batch in the making, as the checks the planners share read it. */
+typedef struct litryn_authored_plan_edit
+{
+    size_t start, delete_length;
+    const unsigned char *insert;
+    size_t insert_length;
+} litryn_authored_plan_edit;
+
 /* Raw byte batches handed to the finalizer without semantic admission or operation proof. */
 typedef struct litryn_authored_edit_test_batch
 {

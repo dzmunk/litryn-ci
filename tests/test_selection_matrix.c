@@ -68,6 +68,11 @@ static const construct constructs[] = {
     {"list-item", "\\list{\n\\item{kone ktwo kthree}\n\\item{Another item}\n}", true, true, NULL},
     {"table-cell", "\\table{\\row{kone ktwo kthree | Beside}\n\\row{Under | Last}}", true, true,
      NULL},
+    {"list-items", "\\list{\n\\item{kone}\n\\item{ktwo}\n\\item{kthree}\n}", true, true, NULL},
+    {"item-paragraphs", "\\list{\n\\item{\nkone\n\nktwo\n\n\\list{\n\\item{kthree}\n}\n}\n}", true,
+     true, NULL},
+    {"quote-paragraphs", "\\quote{\nkone\n\nktwo\n\nkthree\n}", true, true, NULL},
+    {"table-cells", "\\table{\\row{kone | ktwo}\n\\row{kthree | Last}}", true, true, NULL},
     {"quote", "\\quote{kone ktwo kthree}", true, true, NULL},
     {"block", "\\block(space-after: 6pt){kone ktwo kthree}", true, true, NULL},
     {"block-shared", "\\block(space-after: 6pt){kone ktwo kthree\n\nkfour}", true, true, NULL},
@@ -87,6 +92,23 @@ static const construct constructs[] = {
     {"problem-name", "\\unknown{kone ktwo kthree}", false, false, NULL},
     {"escape", "kone \\{ktwo\\} kthree", false, true, NULL},
     {"literal-group", "[[kone ktwo kthree]]", false, true, NULL},
+    {"strong-literal", "\\strong[[kone ktwo kthree]]", false, true, NULL},
+    {"format-literal", "\\format(font-size: 14pt)[=[kone {ktwo} kthree]=]", false, true, NULL},
+    {"heading-literal", "\\heading[[kone ktwo kthree]]", true, true, NULL},
+    {"item-literal", "\\list{\n\\item[[kone ktwo kthree]]\n\\item{Another item}\n}", true, true,
+     NULL},
+    {"strong-maths", "\\strong{kone ktwo kthree} \\(a + b\\) here", true, true, NULL},
+};
+
+/* The constructs whose body is a literal group, as each is written once its text is changed. */
+static const struct
+{
+    const char *name, *text;
+} braced[] = {
+    {"strong-literal", "\\strong{kone ktwo kthree}"},
+    {"format-literal", "\\format(font-size: 14pt){kone \\{ktwo\\} kthree}"},
+    {"heading-literal", "\\heading{kone ktwo kthree}"},
+    {"item-literal", "\\list{\n\\item{kone ktwo kthree}\n\\item{Another item}\n}"},
 };
 
 enum
@@ -280,6 +302,18 @@ static bool as_listed(const construct *k, const char *listed)
     return same;
 }
 
+/* Writes the words of `text` as they are set: another only with --ligatures, as long. */
+static void join_words(char *text)
+{
+    for (size_t i = 0; ligatures && i < sizeof(joined_words) / sizeof(*joined_words); ++i)
+    {
+        for (char *at = text; (at = strstr(at, joined_words[i][0]));)
+        {
+            memcpy(at, joined_words[i][1], strlen(joined_words[i][1]));
+        }
+    }
+}
+
 /* The construct's document in `words`, and in `out` as it is set: the same but for joined_words. */
 static bool document_of(const construct *k, char *words, char *out, size_t room)
 {
@@ -297,13 +331,7 @@ static bool document_of(const construct *k, char *words, char *out, size_t room)
                  k->block ? "\n\n" : " ", k->text, k->block ? "\n\n" : " ");
     CHECK(n > 0 && (size_t)n < room);
     memcpy(out, words, (size_t)n + 1);
-    for (size_t i = 0; ligatures && i < sizeof(joined_words) / sizeof(*joined_words); ++i)
-    {
-        for (char *at = out; (at = strstr(at, joined_words[i][0]));)
-        {
-            memcpy(at, joined_words[i][1], strlen(joined_words[i][1]));
-        }
-    }
+    join_words(out);
     return true;
 }
 
@@ -790,7 +818,7 @@ static const char *spaces_left(trial *t, command c, const seam *was, litryn_live
     /* The indent of an equation goes with it. */
     const size_t left_length = equation && was->left_length == 1 ? 0 : was->left_length;
     if (equation ? was->right_length == 3
-                 : within[0] != within[1] && !strcmp(t->k->name, "table-cell"))
+                 : within[0] != within[1] && !strncmp(t->k->name, "table-cell", 10))
     {
         /* The two texts stay apart. */
         const bool blank = l == ' ' && (selected || equation);
@@ -855,7 +883,30 @@ static bool unchanged(const trial *t)
     return length == t->length && !memcmp(bytes, t->source, length);
 }
 
-/* One command over the trial's selection; the bytes are as they were after it. */
+/* The source as it was, its body in a literal group in braces or not. */
+static bool as_before(const trial *t)
+{
+    size_t i = 0;
+    while (i < sizeof(braced) / sizeof(*braced) && strcmp(braced[i].name, t->k->name))
+    {
+        ++i;
+    }
+    if (i == sizeof(braced) / sizeof(*braced) || unchanged(t))
+    {
+        return unchanged(t);
+    }
+    size_t length = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(t->session, &length);
+    char text[128];
+    const size_t written = (size_t)snprintf(text, sizeof(text), "%s", braced[i].text);
+    join_words(text);
+    const size_t at = find(t->words, t->k->text);
+    const size_t rest = t->length - at - strlen(t->k->text);
+    return length == at + written + rest && !memcmp(bytes, t->source, at) &&
+           !memcmp(bytes + at, text, written) &&
+           !memcmp(bytes + at + written, t->source + t->length - rest, rest);
+}
+
 /* The problems the document has, as the editor lists them. */
 static size_t problems_of(litryn_editor_session *session)
 {
@@ -939,6 +990,7 @@ static bool try_pasted(trial *t, const char *where, command c, litryn_live_edit_
     return true;
 }
 
+/* One command over the trial's selection; the bytes are as they were after it. */
 static bool try_command(trial *t, const char *where, command c)
 {
     litryn_live_edit_target target;
@@ -1045,7 +1097,7 @@ static bool try_command(trial *t, const char *where, command c)
                 why = kept(t, c, selected, copied == LITRYN_OK ? selected_length : SIZE_MAX, on);
                 /* A mark put on text showing none of it, and taken off, leaves the bytes as
                  * written. */
-                if (!why && step && plain && !unchanged(t))
+                if (!why && step && plain && !as_before(t))
                 {
                     why = "the source is not as before the mark";
                 }
@@ -1145,8 +1197,8 @@ static litryn_result key_move(const litryn_native_edit *edit, litryn_inspection_
                                                 hit);
         case KEY_PARAGRAPH_UP:
         case KEY_PARAGRAPH_DOWN:
-            return litryn_native_edit_unit_step(edit, id, from, LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH,
-                                                key == KEY_PARAGRAPH_DOWN, hit);
+            return litryn_native_edit_paragraph_step(edit, id, from, key == KEY_PARAGRAPH_DOWN,
+                                                     hit);
         default:
             return litryn_native_edit_move(edit, id, from, (litryn_native_edit_direction)key, x,
                                            hit);

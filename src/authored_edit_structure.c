@@ -118,56 +118,6 @@ static litryn_result position_body(const litryn_authored_text_edit_request *requ
     return LITRYN_OK;
 }
 
-/* A body made of free anchors has one writing position immediately after the last. Recheck each
- * direct owner and all intervening bytes independently of the layout. */
-static litryn_result free_anchor_body(const litryn_authored_text_edit_request *r,
-                                      const litryn_authored_paragraph_gap *gap, size_t *start,
-                                      size_t end, bool *out, litryn_authored_edit_measurement *work)
-{
-    size_t cursor = *start;
-    litryn_result status = litryn_authored_free_run(r, gap->body, end, &cursor, work);
-    if (status != LITRYN_OK || cursor == *start)
-    {
-        return status;
-    }
-    status = litryn_edit_blank_to_edge(r, cursor, end, out, work);
-    *start = status == LITRYN_OK && *out ? cursor : *start;
-    return status;
-}
-
-/* A body's one writing position precedes its whitespace, except that direct free
- * anchors stay before the first letter. */
-static litryn_result blank_body(const litryn_authored_text_edit_request *request,
-                                const litryn_authored_paragraph_gap *gap, size_t *start, size_t end,
-                                bool *out, litryn_authored_edit_measurement *measurement)
-{
-    unsigned char byte = ' ';
-    *out = false;
-    if (gap->slot_count < 2)
-    {
-        return LITRYN_OK;
-    }
-    for (size_t at = *start; at < end; ++at)
-    {
-        const litryn_result status = litryn_edit_source_byte(
-            request->source, request->expected_revision, at, &byte, measurement);
-        if (status != LITRYN_OK)
-        {
-            return status;
-        }
-        if (byte != ' ' && byte != '\t' && byte != '\r' && byte != '\n')
-        {
-            if (byte == '\\' && request->target_kind == LITRYN_AUTHORED_EDIT_PARAGRAPH_START)
-            {
-                return free_anchor_body(request, gap, start, end, out, measurement);
-            }
-            return LITRYN_OK;
-        }
-    }
-    *out = true;
-    return LITRYN_OK;
-}
-
 /* The comment holding the byte at `position`, if one does: its bytes [*start, *end). A comment
  * is a whole syntax leaf ending before its line ending, so a scan over trivia steps over it. */
 static litryn_result comment_at(const litryn_authored_text_edit_request *request, size_t position,
@@ -189,6 +139,79 @@ static litryn_result comment_at(const litryn_authored_text_edit_request *request
     *start = litryn_edit_record_start(request->syntax, entry);
     *end = *start + record->as.node.length;
     *found = true;
+    return LITRYN_OK;
+}
+
+/* *at moves past the one line ending that starts there, before `end`. */
+static litryn_result past_line_ending(const litryn_authored_text_edit_request *request, size_t end,
+                                      size_t *at, litryn_authored_edit_measurement *measurement)
+{
+    unsigned char byte = 0;
+    litryn_result status = litryn_edit_source_byte(request->source, request->expected_revision, *at,
+                                                   &byte, measurement);
+    const bool two = status == LITRYN_OK && byte == '\r';
+    *at += status == LITRYN_OK && (two || byte == '\n');
+    if (two && *at < end)
+    {
+        status = litryn_edit_source_byte(request->source, request->expected_revision, *at, &byte,
+                                         measurement);
+        *at += status == LITRYN_OK && byte == '\n';
+    }
+    return status;
+}
+
+/* Whether nothing in a body [*start, end) shows, so that it holds one empty line and one writing
+ * position, which *start becomes: before its spaces and line endings, after the free anchors that
+ * open it, each read again from its owner and its bytes, and below its last comment, whose line
+ * holds nothing else. */
+static litryn_result blank_body(const litryn_authored_text_edit_request *request,
+                                const litryn_authored_paragraph_gap *gap, size_t *start, size_t end,
+                                bool *out, litryn_authored_edit_measurement *measurement)
+{
+    size_t place = *start;
+    bool anchors =
+        gap->slot_count > 1 && request->target_kind == LITRYN_AUTHORED_EDIT_PARAGRAPH_START;
+    *out = false;
+    for (size_t at = place; at < end;)
+    {
+        unsigned char byte = ' ';
+        litryn_result status = litryn_edit_source_byte(request->source, request->expected_revision,
+                                                       at, &byte, measurement);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n')
+        {
+            ++at;
+            continue;
+        }
+        size_t past = at;
+        if (byte == '\\' && anchors)
+        {
+            size_t cursor = place;
+            status = litryn_authored_free_run(request, gap->body, end, &cursor, measurement);
+            past = cursor > at ? cursor : at;
+            anchors = false;
+        }
+        else if (byte == '-')
+        {
+            size_t from = 0;
+            bool found = false;
+            status = comment_at(request, at, &found, &from, &past, measurement);
+            past = found && past < end ? past : at;
+            status = status == LITRYN_OK && past != at
+                         ? past_line_ending(request, end, &past, measurement)
+                         : status;
+        }
+        if (status != LITRYN_OK || past == at)
+        {
+            return status;
+        }
+        at = place = past;
+    }
+    *out = gap->slot_count > 1 || place != *start;
+    *start = *out ? place : *start;
     return LITRYN_OK;
 }
 

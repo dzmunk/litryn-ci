@@ -3,7 +3,8 @@
 // before the first word and on a fresh line; every other setting the toolbar has (font, weight,
 // leading, colour, alignment, spaces, tracking, capitals, hyphenation, heading, quote, lists) is
 // made on a fresh line, typed after and undone; several stand on the one block, with Strong turned
-// on before them. A line left with nothing typed gives its settings back, their Undo steps gone.
+// on before them. A line left with nothing typed gives its settings back, their Undo steps gone, and
+// the press that leaves it is still the first of a double click.
 // The size field takes a decimal comma, gives the paragraph's own size away when cleared, and says
 // why a value is refused, showing the one in force again. A value typed there and left by a press in
 // another paragraph, on the page or in Source, is written on the paragraph it was shown for, before
@@ -16,7 +17,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { chooseFromMenu, withEditorBrowser } from './editor_browser_driver.mjs';
+import { chooseFromMenu, holdReads, withEditorBrowser } from './editor_browser_driver.mjs';
 import { fieldControl, hook, hookKey, jsHook } from './editor_hooks.mjs';
 import { storySource } from './story_fixture.mjs';
 
@@ -257,6 +258,29 @@ try {
         await until(inStory('Ones\n\n\\blankline'));
         await undo(1);
         await until(fresh);
+
+        // The second press comes a hand's time after the first by its own clock, however long the
+        // machine took: on the page pressed first, its next one on its way, and on that next one.
+        stage = 'the double click whose first press gives them back takes the word it is on';
+        await b.evaluate(
+            `(()=>{let first=0;${frame}.contentWindow.addEventListener('pointerdown',(e)=>{if(first)Object.defineProperty(e,'timeStamp',{value:first+150});first=first?0:e.timeStamp},{capture:true})})()`,
+        );
+        for (const early of [true, false]) {
+            await b.key('ArrowDown');
+            await enter(size, '18');
+            await until(line('font-size: 18pt'));
+            const word = (await glyphs())[1],
+                next = early && (await holdReads(b, 'render'));
+            await b.clicks(word.x, word.y, { count: 1 });
+            if (early) await b.wait(next.held);
+            else await until(fresh);
+            await b.clicks(word.x, word.y, { count: 1 });
+            if (early) await next.release();
+            await b.type('Two');
+            await until(inStory('Two\n\n\\blankline'));
+            await undo(1);
+            await until(fresh);
+        }
 
         stage = 'a decimal comma in the size field';
         await b.key('ArrowDown');

@@ -1,4 +1,5 @@
 #include "live_session_internal.h"
+#include "text_object_place.h"
 #include <string.h>
 
 /* Where the command's caret or selection stands (litryn_live_before), by the source places of its
@@ -276,6 +277,18 @@ litryn_result litryn_live_stops_at(litryn_live_session *s, litryn_live_edit_targ
                : r;
 }
 
+bool litryn_live_selection_shows(const native_selection *proved, const void *text, size_t length)
+{
+    const unsigned char *const bytes = text;
+    litryn_text_cursor cursor = {0};
+    bool same = proved->first_target == proved->last_target && proved->logical_length == length;
+    for (size_t i = 0; same && i < length; ++i)
+    {
+        same = litryn_text_byte_at(&proved->view.records, &cursor, proved->logical + i) == bytes[i];
+    }
+    return same;
+}
+
 litryn_result litryn_live_selection_end(litryn_live_session *s, litryn_live_edit_target id,
                                         litryn_live_edit_target *caret)
 {
@@ -438,4 +451,66 @@ litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_targe
         litryn_live_copied_keep(s, &proof, false, out, count);
     }
     return LITRYN_OK;
+}
+
+/* Whether the source range of `proved` holds all that the text `target` is written in. */
+static bool text_held(const litryn_live_session *s, const native_selection *proved,
+                      const litryn_forward_target *target)
+{
+    litryn_authored_origin text;
+    return target->kind == LITRYN_FORWARD_TARGET_TEXT &&
+           litryn_edit_node_whole(document_authored(s), target->owner, &text) == LITRYN_OK &&
+           !text.source_entry && proved->source.start <= text.start &&
+           text.start + text.length <= proved->source.start + proved->source.length;
+}
+
+bool litryn_live_texts_taken(const litryn_live_session *s, const native_selection *proved,
+                             size_t *first, size_t *last)
+{
+    const litryn_forward_targets *const targets = &proved->owner->edits;
+    const size_t end = proved->logical + proved->logical_length;
+    *first = proved->first_target;
+    *last = proved->last_target;
+    litryn_forward_target a = litryn_forward_target_at(targets, NULL, *first);
+    litryn_forward_target b = litryn_forward_target_at(targets, NULL, *last);
+    while (*first < *last && a.logical_start + a.logical_length <= proved->logical)
+    {
+        a = litryn_forward_target_at(targets, NULL, ++*first);
+    }
+    while (*last > *first && b.logical_start >= end)
+    {
+        b = litryn_forward_target_at(targets, NULL, --*last);
+    }
+    return (proved->logical <= a.logical_start || text_held(s, proved, &a)) &&
+           (end >= b.logical_start + b.logical_length || text_held(s, proved, &b));
+}
+
+bool litryn_live_stands_apart(const native_selection *proved, size_t logical)
+{
+    litryn_text_object_stand stand;
+    const litryn_text_object *const object = litryn_text_object_at(&proved->view.records, logical);
+    return object && litryn_text_object_in_line(object, &stand);
+}
+
+bool litryn_live_shows_more(const native_selection *proved, size_t paragraph)
+{
+    if (paragraph == SIZE_MAX)
+    {
+        return true;
+    }
+    const size_t end = proved->logical + proved->logical_length;
+    const litryn_text_paragraph shown = litryn_text_paragraph_get(&proved->view.records, paragraph);
+    litryn_text_cursor chunk = {0};
+    for (size_t i = shown.first_mapping; i < shown.first_mapping + shown.mapping_count; ++i)
+    {
+        const litryn_text_mapping m = litryn_text_mapping_at(&proved->view.records, &chunk, i);
+        if (m.logical_length && m.role != LITRYN_TEXT_ITEM_ORDINARY_SPACE &&
+            (m.logical_start < proved->logical || m.logical_start + m.logical_length > end) &&
+            !(m.role == LITRYN_TEXT_ITEM_OBJECT &&
+              litryn_live_stands_apart(proved, m.logical_start)))
+        {
+            return true;
+        }
+    }
+    return false;
 }

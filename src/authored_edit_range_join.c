@@ -1402,6 +1402,22 @@ paragraph_next_join(litryn_allocator allocator, const litryn_authored_text_edit_
         out_disposition, out_capability, out_measurement);
 }
 
+/* Whether `first`'s text ends or `second`'s starts on a line of its own, whose line ending the two
+ * joined would show between them: the general edit joins those. */
+static litryn_result join_lines(const litryn_authored_text_edit_request *r, const break_step *first,
+                                const break_step *second, bool *lines,
+                                litryn_authored_edit_measurement *work)
+{
+    size_t text = 0;
+    size_t closer = 0;
+    size_t unused = 0;
+    litryn_result status = litryn_edit_range_own_lines(r, first, &unused, &closer, work);
+    status =
+        status == LITRYN_OK ? litryn_edit_range_own_lines(r, second, &text, &unused, work) : status;
+    *lines = closer != first->interior_end || text != second->interior_start;
+    return status;
+}
+
 litryn_result litryn_edit_range_empty_item(
     litryn_allocator allocator, const litryn_authored_text_edit_request *r,
     litryn_authored_content_scope scope, litryn_authored_edit_line_ending ending, bool *out_applies,
@@ -1604,9 +1620,19 @@ litryn_result litryn_authored_container_join_plan(litryn_allocator allocator,
                 status = join_sibling(r, scope, items, SIZE_MAX, edge, LITRYN_AUTHORED_CORE_ITEM,
                                       &sibling, NULL, &found, &work);
             }
+            bool lines = false;
+            status =
+                status == LITRYN_OK && found ? join_lines(r, &sibling, box, &lines, &work) : status;
             if (status != LITRYN_OK || !found)
             {
                 return status;
+            }
+            if (lines)
+            {
+                *out_applies = true;
+                return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY,
+                                               work, out_plan, out_disposition, out_capability,
+                                               out_measurement);
             }
             edits[edit_count++] = (litryn_authored_plan_edit){
                 sibling.interior_end, box->interior_start - sibling.interior_end, NULL, 0};
@@ -1701,9 +1727,19 @@ litryn_result litryn_authored_container_join_plan(litryn_allocator allocator,
         bool found = false;
         status = join_sibling(r, scope, items, edge, edge, LITRYN_AUTHORED_CORE_ITEM, &sibling,
                               NULL, &found, &work);
+        bool lines = false;
+        status = status == LITRYN_OK && found && !gap ? join_lines(r, box, &sibling, &lines, &work)
+                                                      : status;
         if (status != LITRYN_OK || !found)
         {
             return status;
+        }
+        if (lines)
+        {
+            *out_applies = true;
+            return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY,
+                                           work, out_plan, out_disposition, out_capability,
+                                           out_measurement);
         }
         if (gap)
         {

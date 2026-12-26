@@ -127,7 +127,12 @@ const litrynKeyboard = (() => {
             )
                 return;
         }
-        const press = litrynPress(event, 1, window.litrynPreview?.pressed(event));
+        const page = window.litrynPreview,
+            count =
+                event.type === 'pointerdown'
+                    ? litrynPressCount(event, page?.identity?.revision)
+                    : 1;
+        const press = litrynPress(event, count, page?.pressed(event));
         if (!press) return;
         event.preventDefault();
         editor.pointer?.(window);

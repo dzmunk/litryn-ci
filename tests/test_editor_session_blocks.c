@@ -318,6 +318,72 @@ static bool deletion_before_blankline(void)
     return true;
 }
 
+/* An empty line of its own with spaces written before it, alone in a body and among others, takes
+ * the caret Source puts on it (`<>`), with the publication work the editor's worker reuses and
+ * without: what is typed there stands on that line. */
+static bool empty_line_from_source(void)
+{
+    static const char *const places[] = {
+        "\n<>\\blankline\n",
+        "\n  One\n\n  <>\\blankline\n",
+        "\n  <>\\blankline\n\n  One\n",
+        "One\n\n\\quote{\n  <>\\blankline\n}\n\nTwo",
+        "One\n\n\\block(align: end){\n  \\blankline\n\n  <>\\blankline\n}\n\nTwo",
+        "\\list{\n  \\item{One}\n  \\item{\n    <>\\blankline\n  }\n}\n\nTwo",
+        "One\\footnote{ <>\\blankline} two",
+        "\\table{\n  \\row{\\cell{ <>\\blankline} | two}\n}",
+    };
+    static const char marker[] = "<>\\blankline";
+    litryn_live_native_policy worker = worker_policy(true);
+    for (size_t k = 0; k < 2 * sizeof(places) / sizeof(*places); ++k)
+    {
+        const char *const place = places[k / 2];
+        const char *const mark = strstr(place, marker);
+        const char *const rest = mark + sizeof(marker) - 1;
+        const int before = (int)(mark - place);
+        char source[256];
+        char typed[256];
+        snprintf(source, sizeof(source), "\\paginate(s){%.*s%s}\n", before, place, mark + 2);
+        snprintf(typed, sizeof(typed), "\\paginate(s){%.*sx%s}\n", before, place, rest);
+        const size_t at = strlen("\\paginate(s){") + (size_t)before;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        policy.native = k % 2 ? &worker : policy.native;
+        litryn_editor_session *session;
+        litryn_live_report report;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1944, &policy,
+                                                      source, strlen(source), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        litryn_editor_command c = {
+            .revision = litryn_editor_session_state(session).revision, .from = at, .to = at};
+        litryn_editor_receipt receipt = {0};
+        if (litryn_editor_session_reveal(session, &c, &receipt) != LITRYN_OK ||
+            receipt.status != LITRYN_OK || !receipt.has_selection)
+        {
+            fprintf(stderr, "no caret on the page at the empty line of %s\n", place);
+            CHECK(false);
+        }
+        c = (litryn_editor_command){.sequence = 1,
+                                    .revision = c.revision,
+                                    .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                    .target = receipt.reveal,
+                                    .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                                    .text = "x",
+                                    .length = 1};
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(bytes_are(session, typed));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    puts("PASS an empty line written after spaces of its own takes the caret Source puts on it, "
+         "with the worker's publication work reused and without");
+    return true;
+}
+
 /* A \quote's paragraphs are typed into like any block's. */
 static bool quote_typing(void)
 {
@@ -827,7 +893,7 @@ static bool note_editing(bool foot)
     return true;
 }
 
-/* A story of free anchors holds a writing position after them unless a comment intervenes.
+/* A story of free anchors holds a writing position after them and the comments below them.
  * An empty item, endnote and footnote compose with one caret line between their braces, as an
  * empty cell's, as deep as its marker's or label's line (LANGUAGE "Notes", "Lists"), under the
  * default style and with an item at its frame's foot: typed into at
@@ -845,7 +911,8 @@ static bool empty_bodies_typing(void)
         {"\\paginate(text){" ELLIPSE "}", "\\paginate(text){" ELLIPSE "\nX\n}"},
         {"\\paginate(text){  " ELLIPSE "\r\n" ELLIPSE "  }",
          "\\paginate(text){  " ELLIPSE "\r\n" ELLIPSE "  \r\nX\r\n}"},
-        {"\\paginate(text){" ELLIPSE "\n-- keep this comment\n}", NULL},
+        {"\\paginate(text){" ELLIPSE "\n-- keep this comment\n}",
+         "\\paginate(text){" ELLIPSE "\n-- keep this comment\nX\n}"},
 #undef ELLIPSE
         {"\\paginate(s){Lead.\n\n\\list{\\item{a}\n\\item{}}}\n",
          "\\paginate(s){Lead.\n\n\\list{\\item{a}\n\\item{X}}}\n"},
@@ -884,20 +951,6 @@ static bool empty_bodies_typing(void)
             CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                   report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
             CHECK(equals_cold(session, &report));
-            if (!cases[k].typed)
-            {
-                /* No caret in an unowned gap, even if the free shape is the only ink. */
-                litryn_live_snapshot snap;
-                litryn_native_edit_view geometry;
-                CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK);
-                CHECK(!snap.interaction ||
-                      (litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
-                       !geometry.count));
-                CHECK(bytes_are(session, cases[k].source));
-                litryn_editor_session_destroy(session);
-                CHECK(!memory.live_count);
-                continue;
-            }
             size_t last;
             bool committed = false;
             CHECK(note_stop(session, SIZE_MAX, 0, &last));
@@ -1757,6 +1810,7 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(heading_keeps_with_list());
     SESSION_CASE(blankline_in_block_typing());
     SESSION_CASE(deletion_before_blankline());
+    SESSION_CASE(empty_line_from_source());
     SESSION_CASE(space_kind_editing());
     SESSION_CASE(note_editing(false));
     SESSION_CASE(note_editing(true));

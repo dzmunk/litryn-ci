@@ -2,6 +2,7 @@
 #include "edit_general.h"
 #include "live_session_internal.h"
 #include "live_session_text_formats.h"
+#include "source_edits.h"
 #include "text_object_place.h"
 #include "utf8.h"
 
@@ -29,9 +30,12 @@ typedef struct deleted_side
     size_t edit_count;               /* or none. */
     size_t item;                     /* The item read last, SIZE_MAX for none, */
     litryn_text_cursor items;        /* the cursor that read it, */
-    size_t mapping, mappings;        /* its mappings, */
+    size_t mapping, mappings;        /* those of its mappings the edits leave, */
     litryn_deleted_beside beside;    /* and what it is there: */
     bool plain;                      /* an ordinary space, which may no longer show. */
+    /* What opens the literal groups of prose that space stands in (src/prose_group.h): those the
+     * edits planned open, and those they leave. */
+    litryn_vector opened, closed;
     bool hidden; /* A space of the source that does not show stands before what is read first. */
     bool after;  /* The side past its end, else before its start. */
 } deleted_side;
@@ -162,25 +166,167 @@ static litryn_result passed_over(const litryn_live_session *s, const native_sele
     return LITRYN_OK;
 }
 
-/* Whether the edits planned write something in the place of the space of `side`, or past it. */
-static bool space_written(const native_selection *p, const deleted_side *side)
+/* Of a space written in several places, those of which the edits delete some, what they leave. */
+static void parts_left(const native_selection *p, deleted_side *side)
 {
     litryn_text_cursor mappings = {0};
-    const litryn_authored_origin first =
-        litryn_text_mapping_at(&p->view.records, &mappings, side->mapping).origin;
-    const litryn_authored_origin last =
-        litryn_text_mapping_at(&p->view.records, &mappings, side->mapping + side->mappings - 1)
-            .origin;
-    const size_t end = last.start + last.length;
-    bool written = false;
-    for (size_t i = 0; !written && i < side->edit_count; ++i)
+    size_t first = side->mapping;
+    size_t last = first + side->mappings;
+    while (first < last &&
+           deleted(side, litryn_text_mapping_at(&p->view.records, &mappings, first).origin))
+    {
+        ++first;
+    }
+    while (first < last &&
+           deleted(side, litryn_text_mapping_at(&p->view.records, &mappings, last - 1).origin))
+    {
+        --last;
+    }
+    if (first < last)
+    {
+        side->mapping = first;
+        side->mappings = last - first;
+    }
+}
+
+/* What opens the literal groups of prose the space of `side` stands in. */
+static litryn_result groups_read(const litryn_live_session *s, const native_selection *p,
+                                 deleted_side *side)
+{
+    litryn_text_cursor mappings = {0};
+    size_t end = 0; /* Where the last of them ends. */
+    TRY(litryn_vector_init(&side->opened, s->allocator, sizeof(litryn_source_edit),
+                           _Alignof(litryn_source_edit)));
+    TRY(litryn_vector_init(&side->closed, s->allocator, sizeof(litryn_source_edit),
+                           _Alignof(litryn_source_edit)));
+    for (size_t k = 0; k < side->mappings; ++k)
+    {
+        const litryn_authored_origin part =
+            litryn_text_mapping_at(&p->view.records, &mappings, side->mapping + k).origin;
+        litryn_prose_group group;
+        bool found = false;
+        TRY(part.source_entry
+                ? LITRYN_OK
+                : litryn_general_edit_prose_group(s->source, s->state.revision, s->syntax,
+                                                  part.start, &group, &found));
+        if (!found || group.start < end)
+        {
+            continue;
+        }
+        end = group.end;
+        bool opened = false;
+        for (size_t i = 0; !opened && i < side->edit_count; ++i)
+        {
+            const litryn_source_edit *const e = &side->edits[i];
+            opened = e->start <= group.start && group.start < e->start + e->delete_length;
+        }
+        TRY(litryn_prose_group_open(s->source, s->state.revision, &group,
+                                    opened ? &side->opened : &side->closed));
+    }
+    return LITRYN_OK;
+}
+
+/* Whether `e` is one of those that open the groups the space of `side` stands in. */
+static bool opens_group(const deleted_side *side, const litryn_source_edit *e)
+{
+    const litryn_source_edit *const opens = side->opened.data;
+    bool one = false;
+    for (size_t i = 0; !one && i < side->opened.length; ++i)
+    {
+        one = opens[i].start == e->start && opens[i].delete_length == e->delete_length &&
+              opens[i].insert_length == e->insert_length &&
+              (!e->insert_length || !memcmp(opens[i].insert, e->insert, e->insert_length));
+    }
+    return one;
+}
+
+/* The source from the first of `count` mappings to the end of the last: no length where some of
+ * them have none of this file's. */
+static litryn_authored_origin mappings_whole(const native_selection *p, size_t first, size_t count)
+{
+    litryn_text_cursor mappings = {0};
+    litryn_authored_origin whole = {0};
+    for (size_t i = 0; i < count; ++i)
+    {
+        const litryn_authored_origin part =
+            litryn_text_mapping_at(&p->view.records, &mappings, first + i).origin;
+        if (part.source_entry || !part.length)
+        {
+            return (litryn_authored_origin){0};
+        }
+        whole.start = i ? whole.start : part.start;
+        whole.length = part.start + part.length - whole.start;
+    }
+    return whole;
+}
+
+/* That of all the space of `side` is written in, with what the edits delete of it and any comment
+ * between. */
+static litryn_authored_origin space_whole(const native_selection *p, const deleted_side *side)
+{
+    litryn_text_cursor items = side->items;
+    const litryn_text_item item = litryn_evaluated_item_at(&p->view, &items, side->item);
+    return mappings_whole(p, item.first_mapping, item.mapping_count);
+}
+
+/* Whether `e` changes something of `whole`, or at its edge towards the deletion. */
+static bool edit_meets(const litryn_source_edit *e, litryn_authored_origin whole, bool after)
+{
+    const size_t end = whole.start + whole.length;
+    const size_t past = e->start + e->delete_length;
+    return after ? e->start <= end && past > whole.start : e->start < end && past >= whole.start;
+}
+
+/* How long the `\\space` is that what `e` writes starts with, or with `last` ends with: 0 for
+ * none. */
+static size_t space_atom(const litryn_source_edit *e, bool last)
+{
+    static const char atom[] = "\\space" LITRYN_EDIT_NAME_END;
+    const unsigned char *const insert = e->insert;
+    size_t length = sizeof(atom) - 1;
+    for (; length >= sizeof("\\space") - 1; length -= sizeof(LITRYN_EDIT_NAME_END) - 1)
+    {
+        if (e->insert_length >= length &&
+            !memcmp(last ? insert + e->insert_length - length : insert, atom, length))
+        {
+            return length;
+        }
+    }
+    return 0;
+}
+
+/* Whether `e` writes the backslash that keeps two hyphens text where they come first on their
+ * line. */
+static litryn_result shields(const litryn_live_session *s, const litryn_source_edit *e, bool *out)
+{
+    unsigned char text[2] = {0};
+    if (e->insert_length == 1 && !e->delete_length && *(const unsigned char *)e->insert == '\\' &&
+        s->state.source_length - e->start >= sizeof(text))
+    {
+        TRY(litryn_source_copy(s->source, s->state.revision, e->start, sizeof(text), text));
+    }
+    *out = text[0] == '-' && text[1] == '-';
+    return LITRYN_OK;
+}
+
+/* Whether the edits planned write something in the place of the space of `side`, or past it, or a
+ * space for what they delete of it. */
+static litryn_result space_written(const litryn_live_session *s, const native_selection *p,
+                                   const deleted_side *side, bool *out)
+{
+    const litryn_authored_origin left = mappings_whole(p, side->mapping, side->mappings);
+    const litryn_authored_origin whole = space_whole(p, side);
+    *out = false;
+    for (size_t i = 0; !*out && i < side->edit_count; ++i)
     {
         const litryn_source_edit *const e = &side->edits[i];
-        const size_t past = e->start + e->delete_length;
-        written = e->insert_length && (side->after ? e->start <= end && past > first.start
-                                                   : e->start < end && past >= first.start);
+        bool shield = false;
+        TRY(shields(s, e, &shield));
+        *out = e->insert_length && !opens_group(side, e) && !shield &&
+               (edit_meets(e, left, side->after) ||
+                (edit_meets(e, whole, side->after) && space_atom(e, side->after)));
     }
-    return written;
+    return LITRYN_OK;
 }
 
 /* What stands next on `side`, past what is read of it, for a deletion that ends at the source place
@@ -206,6 +352,7 @@ static litryn_result beside_next(const litryn_live_session *s, const native_sele
     side->items = walk.items;
     side->mapping = item.first_mapping;
     side->mappings = item.mapping_count;
+    parts_left(p, side);
     *out = LITRYN_DELETED_BESIDE_WORD;
     if (litryn_evaluated_context(&p->view, m.context)->literal != LITRYN_TYPOGRAPHY_LITERAL_NONE)
     {
@@ -234,9 +381,7 @@ static litryn_result beside_next(const litryn_live_session *s, const native_sele
     TRY(litryn_authored_result_text_fragment(document_authored(s), m.text, m.fragment_index, &f));
     if (m.role != LITRYN_TEXT_ITEM_TEXT)
     {
-        /* Not one the plan writes otherwise, nor one in a literal group, which holds no command. */
-        side->plain = m.role == LITRYN_TEXT_ITEM_ORDINARY_SPACE &&
-                      f.kind != LITRYN_AUTHORED_TEXT_VERBATIM && !space_written(p, side);
+        side->plain = m.role == LITRYN_TEXT_ITEM_ORDINARY_SPACE;
         *out = LITRYN_DELETED_BESIDE_SPACE;
     }
     else
@@ -446,8 +591,8 @@ litryn_result litryn_live_space_along(litryn_live_session *s, litryn_live_edit_t
     litryn_live_stops stops;
     litryn_native_edit_stop focus;
     TRY(litryn_live_selection_get(s, *id, &p));
-    s->along = (litryn_live_space_taken){
-        .start = p.source.start, .end = p.source.start + p.source.length, .own = {0, SIZE_MAX}};
+    s->along =
+        (litryn_live_space_taken){.start = p.source.start, .end = p.source.start + p.source.length};
     if (!p.source.length || blank_selection(s, &p))
     {
         return LITRYN_OK;
@@ -500,7 +645,6 @@ litryn_result litryn_live_space_along(litryn_live_session *s, litryn_live_edit_t
     }
     for (size_t i = 0; i < 2; ++i)
     {
-        s->along.own[i] = !taken[i] ? s->along.own[i] : i ? ends[1].source.from : ends[0].source.to;
         if (taken[i] && (i == 0) == forward)
         {
             id->target = ends[i].past.target;
@@ -510,6 +654,103 @@ litryn_result litryn_live_space_along(litryn_live_session *s, litryn_live_edit_t
         {
             id->focus = ends[i].past.id;
         }
+    }
+    return LITRYN_OK;
+}
+
+/* A format's ------------------------------------------------------------------------------- */
+
+/* Whether the blank bytes a deletion of `p` leaves in the text of `round` show on a side of it:
+ * the space next to it there is of them alone. They show nothing by one that stands outside too,
+ * nor beside a break or a paragraph's edge, where the text has none. */
+static bool blank_shows(const native_selection *p, const litryn_general_edit_round *round,
+                        bool after)
+{
+    const size_t end = p->logical + p->logical_length;
+    litryn_live_text_walk walk = litryn_live_text_walk_start(&p->view, after ? end : 0,
+                                                             after ? SIZE_MAX : p->logical, !after);
+    litryn_text_mapping m;
+    if (!litryn_live_text_walk_any(&walk, &m))
+    {
+        return false;
+    }
+    const litryn_text_item item =
+        litryn_evaluated_item_at(&p->view, &walk.items, after ? walk.item - 1 : walk.item);
+    /* A space is one, whatever it is written in; other text is that of each. */
+    const bool one = m.role == LITRYN_TEXT_ITEM_ORDINARY_SPACE;
+    const size_t first = one ? item.first_mapping : walk.mapping;
+    const size_t count = one ? item.mapping_count : 1;
+    litryn_text_cursor mappings = {0};
+    bool within = true;
+    for (size_t k = 0; within && k < count; ++k)
+    {
+        const litryn_authored_origin part =
+            litryn_text_mapping_at(&p->view.records, &mappings, first + k).origin;
+        within = !part.source_entry && part.start >= round->open_end &&
+                 part.start + part.length <= round->close_start;
+    }
+    return within;
+}
+
+litryn_result litryn_live_blank_along(litryn_live_session *s, bool parts, native_selection *p,
+                                      bool *widened)
+{
+    const size_t start = p->source.start;
+    const size_t end = start + p->source.length;
+    size_t from = start;
+    size_t to = end;
+    *widened = false;
+    litryn_vector rounds;
+    TRY(litryn_vector_init(&rounds, s->allocator, sizeof(litryn_general_edit_round),
+                           _Alignof(litryn_general_edit_round)));
+    litryn_result r = LITRYN_OK;
+    for (size_t side = 0; r == LITRYN_OK && side < 2; ++side)
+    {
+        litryn_vector_clear(&rounds);
+        const bool before = !parts || !side;
+        const bool after = !parts || side;
+        r = litryn_general_edit_left_blank(s->source, s->state.revision, s->syntax,
+                                           before ? start : 0, after ? end : s->state.source_length,
+                                           side ? end : start, &rounds);
+        const litryn_general_edit_round *const round = rounds.data;
+        for (size_t k = 0;
+             r == LITRYN_OK && k < rounds.length && !(before && blank_shows(p, &round[k], false)) &&
+             !(after && blank_shows(p, &round[k], true));
+             ++k)
+        {
+            from = before && round[k].open_end < from ? round[k].open_end : from;
+            to = after && round[k].close_start > to ? round[k].close_start : to;
+            *widened = *widened || round[k].blank;
+        }
+    }
+    litryn_vector_destroy(&rounds);
+    if (r == LITRYN_OK && *widened)
+    {
+        s->along.start = s->along.end ? s->along.start : start;
+        s->along.end = s->along.end ? s->along.end : end;
+        p->source.start = from;
+        p->source.length = to - from;
+    }
+    return r;
+}
+
+litryn_result litryn_live_space_passed(const litryn_live_session *s, const native_selection *p,
+                                       const litryn_source_edit *edits, size_t count,
+                                       litryn_authored_edit_post_selection *post)
+{
+    deleted_side side = side_of(p, p->first_target, p->logical, false);
+    side.edits = edits;
+    side.edit_count = count;
+    TRY(beside_next(s, p, p->source.start, &side, &side.beside));
+    if (side.plain &&
+        side.mappings < litryn_evaluated_item_at(&p->view, &side.items, side.item).mapping_count)
+    {
+        litryn_text_cursor mappings = {0};
+        const litryn_authored_origin last =
+            litryn_text_mapping_at(&p->view.records, &mappings, side.mapping + side.mappings - 1)
+                .origin;
+        post->start = litryn_edits_place(edits, count, last.start) + last.length;
+        post->start_affinity = post->end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
     }
     return LITRYN_OK;
 }
@@ -556,35 +797,76 @@ static litryn_result bytes_next(const litryn_live_session *s, const litryn_vecto
     return LITRYN_OK;
 }
 
-/* Deletes the source `part`, or no bytes at a place, among `edits`: with the one it meets, else on
- * its own. *by is which one does, SIZE_MAX where that one writes something. */
+/* Puts `more` among `edits`, which keep off its places. */
+static litryn_result edits_put(litryn_vector *edits, const litryn_vector *more)
+{
+    size_t i = edits->length;
+    size_t j = more->length;
+    TRY(litryn_vector_append(edits, more->data, more->length));
+    litryn_source_edit *const all = edits->data;
+    const litryn_source_edit *const own = more->data;
+    while (j)
+    {
+        const bool later = i && all[i - 1].start > own[j - 1].start;
+        all[i + j - 1] = later ? all[i - 1] : own[j - 1];
+        i -= later;
+        j -= !later;
+    }
+    return LITRYN_OK;
+}
+
+/* Deletes the source `part`, or no bytes at a place, among `edits`: with those it meets, else on
+ * its own. *by is which one does, SIZE_MAX where one of those writes something. */
 static litryn_result part_delete(litryn_vector *edits, litryn_authored_origin part, size_t *by)
 {
     litryn_source_edit *all = edits->data;
-    const size_t end = part.start + part.length;
+    size_t start = part.start;
+    size_t end = part.start + part.length;
     size_t i = 0;
-    while (i < edits->length && all[i].start + all[i].delete_length <= part.start)
+    while (i < edits->length && all[i].start + all[i].delete_length <= start)
     {
         ++i;
     }
-    if (i == edits->length || end <= all[i].start)
+    size_t next = i;
+    bool writes = false;
+    for (; next < edits->length && all[next].start < end; ++next)
     {
-        const litryn_source_edit own = {.start = part.start, .delete_length = part.length};
-        TRY(litryn_vector_append(edits, &own, 1));
-        all = edits->data;
-        memmove(all + i + 1, all + i, (edits->length - 1 - i) * sizeof(*all));
-        all[i] = own;
-        *by = i;
+        const size_t last = all[next].start + all[next].delete_length;
+        writes = writes || all[next].insert_length;
+        start = all[next].start < start ? all[next].start : start;
+        end = last > end ? last : end;
+    }
+    *by = writes ? SIZE_MAX : i;
+    if (writes)
+    {
         return LITRYN_OK;
     }
-    const size_t last = all[i].start + all[i].delete_length;
-    const size_t to = end > last ? end : last;
-    *by = SIZE_MAX;
-    if (!all[i].insert_length && (i + 1 == edits->length || to <= all[i + 1].start))
+    const size_t count = edits->length;
+    const litryn_source_edit whole = {.start = start, .delete_length = end - start};
+    TRY(next == i ? litryn_vector_append(edits, &whole, 1) : LITRYN_OK);
+    all = edits->data;
+    memmove(all + i + 1, all + next, (count - next) * sizeof(*all));
+    all[i] = whole;
+    edits->length = count + 1 - (next - i);
+    return LITRYN_OK;
+}
+
+/* What the edit `by` is to write comes after a comment: the line ending of that stays. */
+static litryn_result note_kept(const litryn_live_session *s, litryn_vector *edits, size_t by)
+{
+    litryn_source_edit *const all = edits->data;
+    while (by && all[by - 1].start + all[by - 1].delete_length == all[by].start &&
+           !all[by - 1].insert_length)
     {
-        all[i].start = part.start < all[i].start ? part.start : all[i].start;
-        all[i].delete_length = to - all[i].start;
-        *by = i;
+        --by;
+    }
+    size_t ending;
+    TRY(litryn_general_edit_note_ending(s->source, s->state.revision, s->syntax, all[by].start,
+                                        &ending));
+    if (ending <= all[by].delete_length)
+    {
+        all[by].start += ending;
+        all[by].delete_length -= ending;
     }
     return LITRYN_OK;
 }
@@ -600,19 +882,12 @@ static litryn_result space_kept(litryn_live_session *s, const native_selection *
     static const char atom[] = "\\space" LITRYN_EDIT_NAME_END;
     static const char escaping[] = "\\space\\";
     litryn_text_cursor mappings = {0};
-    litryn_authored_origin whole = {0};
-    for (size_t i = 0; i < side->mappings; ++i)
-    {
-        const litryn_authored_origin part =
-            litryn_text_mapping_at(&p->view.records, &mappings, side->mapping + i).origin;
-        if (part.source_entry || !part.length)
-        {
-            return LITRYN_OK;
-        }
-        whole.start = i ? whole.start : part.start;
-        whole.length = part.start + part.length - whole.start;
-    }
+    const litryn_authored_origin whole = space_whole(p, side);
     litryn_general_edit_space source;
+    if (!whole.length)
+    {
+        return LITRYN_OK;
+    }
     TRY(litryn_general_edit_space_of(s->source, s->state.revision, s->syntax, whole.start,
                                      whole.start + whole.length, &source));
     if (!source.alone && !anyhow)
@@ -623,7 +898,18 @@ static litryn_result space_kept(litryn_live_session *s, const native_selection *
     TRY(litryn_vector_init(&edits, s->allocator, sizeof(litryn_source_edit),
                            _Alignof(litryn_source_edit)));
     litryn_result r = litryn_vector_append(&edits, k->edits.data, k->edits.length);
-    const litryn_authored_origin past = {.start = whole.start + (side->after ? whole.length : 0)};
+    r = r == LITRYN_OK && side->closed.length ? edits_put(&edits, &side->closed) : r;
+    /* Past a comment, or in the place of the blanks its line before that ends in. */
+    litryn_authored_origin past = {.start = whole.start + (side->after ? whole.length : 0)};
+    for (unsigned char blank = ' '; r == LITRYN_OK && !side->after; past.length += blank == ' ')
+    {
+        r = litryn_source_copy(s->source, s->state.revision, past.start + past.length, 1, &blank);
+        blank = blank == '\t' ? ' ' : blank;
+        if (blank != ' ')
+        {
+            break;
+        }
+    }
     size_t by = 0;
     const size_t parts = source.alone ? side->mappings : 1;
     for (size_t i = 0; r == LITRYN_OK && by != SIZE_MAX && i < parts; ++i)
@@ -637,7 +923,27 @@ static litryn_result space_kept(litryn_live_session *s, const native_selection *
             &one);
         by = i && side->after && one != SIZE_MAX ? by : one;
     }
+    /* Two hyphens after it come first on their line no more. */
+    size_t last = by;
+    for (const litryn_source_edit *all = edits.data; r == LITRYN_OK && by != SIZE_MAX; ++last)
+    {
+        const bool next = last + 1 < edits.length &&
+                          all[last + 1].start == all[last].start + all[last].delete_length;
+        bool shield = false;
+        r = next && side->after ? shields(s, &all[last + 1], &shield) : r;
+        if (shield)
+        {
+            memmove(&((litryn_source_edit *)edits.data)[last + 1], &all[last + 2],
+                    (edits.length - last - 2) * sizeof(*all));
+            --edits.length;
+        }
+        else if (!next || all[last + 1].insert_length)
+        {
+            break;
+        }
+    }
     int next[2] = {-1, -1};
+    r = r == LITRYN_OK && by != SIZE_MAX ? note_kept(s, &edits, by) : r;
     r = r == LITRYN_OK && by != SIZE_MAX ? bytes_next(s, &edits, by, next) : r;
     const bool body = next[0] == '[' && (next[1] == '[' || next[1] == '=');
     if (r == LITRYN_OK && by != SIZE_MAX && next[0] != '{' && (!body || anyhow))
@@ -683,7 +989,7 @@ static void caret_kept(const native_selection *p, const deleted_side sides[2], s
             litryn_text_mapping_at(&p->view.records, &mappings,
                                    sides[0].mapping + sides[0].mappings - 1)
                 .origin;
-        if (post->start == last.start)
+        if (post->start == litryn_edits_place(k->edits.data, k->edits.length, last.start))
         {
             post->start += last.length;
             post->start_affinity = post->end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
@@ -691,23 +997,30 @@ static void caret_kept(const native_selection *p, const deleted_side sides[2], s
     }
 }
 
-/* Each space beside a key's deletion that would no longer show is written `\\space`. */
-static litryn_result spaces_kept(litryn_live_session *s, const native_selection *p,
-                                 litryn_vector *edits, litryn_authored_edit_post_selection *post)
+/* What stands on `side` of a key's deletion of the edits planned. */
+static litryn_result side_read(const litryn_live_session *s, const native_selection *p,
+                               const litryn_vector *edits, deleted_side *side)
 {
-    deleted_side sides[2] = {side_of(p, p->first_target, p->logical, false),
-                             side_of(p, p->last_target, p->logical + p->logical_length, true)};
-    if (post->kind == LITRYN_AUTHORED_EDIT_POST_BLANKLINE)
+    side->edits = edits->data;
+    side->edit_count = edits->length;
+    TRY(beside_next(s, p, p->source.start + (side->after ? p->source.length : 0), side,
+                    &side->beside));
+    if (side->plain)
     {
-        return LITRYN_OK; /* An empty line stands between them. */
+        TRY(groups_read(s, p, side));
+        bool written = false;
+        TRY(space_written(s, p, side, &written));
+        side->plain = !written; /* Not one the plan writes otherwise. */
     }
-    for (size_t i = 0; i < 2; ++i)
-    {
-        sides[i].edits = edits->data;
-        sides[i].edit_count = edits->length;
-        TRY(beside_next(s, p, p->source.start + (i ? p->source.length : 0), &sides[i],
-                        &sides[i].beside));
-    }
+    return LITRYN_OK;
+}
+
+/* Each space beside a key's deletion that would no longer show is written `\\space`: that of the
+ * two sides as they are read. */
+static litryn_result sides_kept(litryn_live_session *s, const native_selection *p,
+                                const deleted_side sides[2], litryn_vector *edits,
+                                litryn_authored_edit_post_selection *post)
+{
     if (!sides[0].plain && !sides[1].plain)
     {
         return LITRYN_OK;
@@ -748,13 +1061,164 @@ static litryn_result spaces_kept(litryn_live_session *s, const native_selection 
     return r;
 }
 
-litryn_result litryn_live_beside_kept(litryn_live_session *s, const native_selection *p, bool key,
+static litryn_result spaces_kept(litryn_live_session *s, const native_selection *p,
+                                 litryn_vector *edits, litryn_authored_edit_post_selection *post)
+{
+    deleted_side sides[2] = {side_of(p, p->first_target, p->logical, false),
+                             side_of(p, p->last_target, p->logical + p->logical_length, true)};
+    if (post->kind == LITRYN_AUTHORED_EDIT_POST_BLANKLINE)
+    {
+        return LITRYN_OK; /* An empty line stands between them. */
+    }
+    litryn_result r = side_read(s, p, edits, &sides[0]);
+    r = r == LITRYN_OK ? side_read(s, p, edits, &sides[1]) : r;
+    r = r == LITRYN_OK ? sides_kept(s, p, sides, edits, post) : r;
+    for (size_t i = 0; i < 2; ++i)
+    {
+        litryn_vector_destroy(&sides[i].opened);
+        litryn_vector_destroy(&sides[i].closed);
+    }
+    return r;
+}
+
+/* An edit's --------------------------------------------------------------------------------- */
+
+litryn_result litryn_live_spaces_hidden(const litryn_live_session *s, const native_selection *p,
+                                        bool hides[2])
+{
+    for (size_t i = 0; i < 2; ++i)
+    {
+        deleted_side side = side_of(p, i ? p->last_target : p->first_target,
+                                    p->logical + (i ? p->logical_length : 0), i != 0);
+        TRY(beside_next(s, p, p->source.start + (i ? p->source.length : 0), &side, &side.beside));
+        hides[i] = blank_beside(&side) || side.beside == LITRYN_DELETED_BESIDE_EDGE;
+    }
+    return LITRYN_OK;
+}
+
+/* By how much `edits` lengthen the source, modulo. */
+static size_t longer(const litryn_vector *edits)
+{
+    const litryn_source_edit *const all = edits->data;
+    size_t length = 0;
+    for (size_t i = 0; i < edits->length; ++i)
+    {
+        length += all[i].insert_length - all[i].delete_length;
+    }
+    return length;
+}
+
+/* A space beside `side` that is written in several places, of which the edits write `\\space` for
+ * some and leave the others, would show as two: they write none, and the caret `post` stays in the
+ * text. */
+static litryn_result one_space(const litryn_live_session *s, const native_selection *p,
+                               deleted_side *side, litryn_vector *edits,
+                               litryn_authored_edit_post_selection *post)
+{
+    litryn_source_edit *const all = edits->data;
+    litryn_text_cursor items = side->items;
+    if (side->beside != LITRYN_DELETED_BESIDE_SPACE || side->plain ||
+        side->mappings == litryn_evaluated_item_at(&p->view, &items, side->item).mapping_count)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_authored_origin whole = space_whole(p, side);
+    size_t place = 0; /* By how much the edits before one move it. */
+    size_t left = 0;
+    for (size_t i = 0; i < edits->length; ++i)
+    {
+        const size_t atom =
+            edit_meets(&all[i], whole, side->after) ? space_atom(&all[i], side->after) : 0;
+        if (atom)
+        {
+            const size_t at =
+                all[i].start + place + (side->after ? all[i].insert_length - atom : 0);
+            all[i].insert = (const unsigned char *)all[i].insert + (side->after ? 0 : atom);
+            all[i].insert_length -= atom;
+            post->start -= post->start >= at + atom ? atom
+                           : post->start > at       ? post->start - at
+                                                    : 0;
+        }
+        place += all[i].insert_length - all[i].delete_length;
+        all[left] = all[i];
+        left += all[i].insert_length || all[i].delete_length;
+    }
+    edits->length = side->edit_count = left;
+    bool written = false;
+    TRY(space_written(s, p, side, &written));
+    side->plain = !written;
+    return LITRYN_OK;
+}
+
+/* Whether the caret `at` of an Enter over `p` stands at the later paragraph's start, where the last
+ * of its edits is made, and not in a table's cell the selection starts in. */
+static bool breaks_there(const native_selection *p, const litryn_vector *edits, size_t at)
+{
+    const litryn_source_edit *const all = edits->data;
+    size_t from = 0;
+    for (size_t i = 0; i < edits->length && all[i].start <= p->source.start + p->source.length; ++i)
+    {
+        from = litryn_edits_place(all, i, all[i].start);
+    }
+    return at >= from;
+}
+
+/* The spaces that show beside a selection Enter breaks at keep showing, at the paragraphs' new
+ * edges. */
+static litryn_result break_kept(litryn_live_session *s, const native_selection *p,
+                                litryn_vector *edits, litryn_authored_edit_post_selection *post)
+{
+    deleted_side sides[2] = {side_of(p, p->first_target, p->logical, false),
+                             side_of(p, p->last_target, p->logical + p->logical_length, true)};
+    litryn_result r = side_read(s, p, edits, &sides[0]);
+    r = r == LITRYN_OK ? side_read(s, p, edits, &sides[1]) : r;
+    for (size_t i = 2; r == LITRYN_OK && i-- > 0;)
+    {
+        kept_space k = {.length = 0};
+        r = one_space(s, p, &sides[i], edits, post);
+        r = r == LITRYN_OK ? litryn_vector_init(&k.edits, s->allocator, sizeof(litryn_source_edit),
+                                                _Alignof(litryn_source_edit))
+                           : r;
+        r = r == LITRYN_OK ? litryn_vector_append(&k.edits, edits->data, edits->length) : r;
+        for (size_t turn = 0; r == LITRYN_OK && sides[i].plain && !k.length && turn < 2; ++turn)
+        {
+            r = space_kept(s, p, &sides[i], turn != 0, &k);
+        }
+        if (r == LITRYN_OK && k.length)
+        {
+            /* The caret is at the later paragraph's start, before a space there, or on a line of
+             * its own before that. */
+            const bool there = breaks_there(p, edits, post->start);
+            post->start += i ? 0 : longer(&k.edits) - longer(edits);
+            if (i && there && post->kind == LITRYN_AUTHORED_EDIT_POST_TEXT)
+            {
+                post->start = k.at;
+                post->start_affinity = post->end_affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
+            }
+            litryn_vector_clear(edits);
+            r = litryn_vector_append(edits, k.edits.data, k.edits.length);
+        }
+        litryn_vector_destroy(&k.edits);
+    }
+    for (size_t i = 0; i < 2; ++i)
+    {
+        litryn_vector_destroy(&sides[i].opened);
+        litryn_vector_destroy(&sides[i].closed);
+    }
+    return r;
+}
+
+litryn_result litryn_live_beside_kept(litryn_live_session *s, const native_selection *p,
                                       litryn_vector *edits,
                                       litryn_authored_edit_post_selection *post)
 {
-    if (key)
+    if (s->keying)
     {
         TRY(spaces_kept(s, p, edits, post));
+    }
+    else if (s->breaking && p->source.length)
+    {
+        TRY(break_kept(s, p, edits, post));
     }
     const size_t start = post->start;
     TRY(litryn_general_edit_hyphens(s->source, s->state.revision, s->syntax, edits, &post->start));

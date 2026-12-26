@@ -5,6 +5,7 @@
 
 #include "authored_children.h"
 #include "command_names.h"
+#include "source_edits.h"
 
 #define TRY(call) \
     do \
@@ -303,6 +304,59 @@ static litryn_result spaces_find(const litryn_format_text *t, size_t start, size
     return LITRYN_OK;
 }
 
+/* The text of a literal group as it is read: what is not put yet, words from `words` on and the
+ * blanks after them from `blanks` on, `line` with a line ending among those. */
+typedef struct group_text
+{
+    format_reader *reader;
+    const format_frame *in;
+    size_t at, words, blanks;
+    bool line;
+} group_text;
+
+/* Puts them: the blanks with a line ending are a space, as in braces. */
+static litryn_result group_put(group_text *g)
+{
+    const size_t cuts[3] = {g->words, g->line ? g->blanks : g->at, g->at};
+    for (size_t k = 0; k < 2; ++k)
+    {
+        const litryn_format_piece piece = {.start = cuts[k],
+                                           .end = cuts[k + 1],
+                                           .node = litryn_authored_handle_null(),
+                                           .space = k != 0,
+                                           .kind = k ? LITRYN_FORMAT_CARRIED : LITRYN_FORMAT_WORDS};
+        TRY(piece.start < piece.end ? piece_put(g->reader, g->in, piece, false) : LITRYN_OK);
+    }
+    g->words = g->blanks = g->at;
+    g->line = false;
+    return LITRYN_OK;
+}
+
+static litryn_result group_bytes(void *user, const unsigned char *bytes, size_t length)
+{
+    group_text *const g = user;
+    for (size_t i = 0; i < length; ++i, ++g->at)
+    {
+        const bool ending = bytes[i] == '\n' || bytes[i] == '\r';
+        if (ending || bytes[i] == ' ' || bytes[i] == '\t')
+        {
+            g->line |= ending;
+            continue;
+        }
+        TRY(g->line ? group_put(g) : LITRYN_OK);
+        g->blanks = g->at + 1;
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result group_read(format_reader *r, const format_frame *in, size_t start, size_t end)
+{
+    const litryn_format_text_request *const q = &r->text->request;
+    group_text g = {.reader = r, .in = in, .at = start, .words = start, .blanks = start};
+    TRY(litryn_source_visit(q->source, q->revision, start, end - start, group_bytes, &g));
+    return group_put(&g);
+}
+
 /* A Text's fragments. */
 static litryn_result text_read(format_reader *r, const format_frame *in,
                                litryn_authored_handle node)
@@ -344,6 +398,11 @@ static litryn_result text_read(format_reader *r, const format_frame *in,
             {
                 continue;
             }
+            if (f.kind == LITRYN_AUTHORED_TEXT_VERBATIM)
+            {
+                TRY(group_read(r, in, start, end));
+                continue;
+            }
             /* The words of a fragment, and the spaces before and after them. */
             size_t cuts[4] = {start, space ? end : start, end, end};
             if (!space && (f.kind == LITRYN_AUTHORED_TEXT_LITERAL_BYTES ||
@@ -374,7 +433,7 @@ static litryn_result text_read(format_reader *r, const format_frame *in,
 
 /* A command that is one piece of its line, or, `block`, of its flow. */
 static litryn_result atom_put(format_reader *r, const format_frame *in, litryn_authored_handle node,
-                              litryn_format_piece_kind kind, bool block, bool apart, bool raw)
+                              litryn_format_piece_kind kind, bool block, bool apart)
 {
     litryn_authored_origin whole;
     TRY(litryn_edit_node_whole(r->text->request.authored, node, &whole));
@@ -387,35 +446,52 @@ static litryn_result atom_put(format_reader *r, const format_frame *in, litryn_a
                                        .end = whole.start + whole.length,
                                        .node = node,
                                        .kind = kind,
-                                       .apart = apart,
-                                       .raw = raw};
+                                       .apart = apart};
     TRY(piece_put(r, in, piece, false));
     r->paragraph += block;
     return LITRYN_OK;
 }
 
-/* A command whose text is read: from its braces, `open` and `close`. */
+/* The delimiters of a command's body and what stands between them, each of length zero for none. */
+typedef struct format_body
+{
+    litryn_authored_origin open, close, text;
+} format_body;
+
+static litryn_result body_of(const litryn_format_text *t, litryn_authored_handle node,
+                             const litryn_authored_node_info *info, format_body *out)
+{
+    TRY(origin_of(t, node, info, LITRYN_AUTHORED_ORIGIN_OPEN_DELIMITER, &out->open));
+    TRY(origin_of(t, node, info, LITRYN_AUTHORED_ORIGIN_CLOSE_DELIMITER, &out->close));
+    return origin_of(t, node, info, LITRYN_AUTHORED_ORIGIN_BODY, &out->text);
+}
+
+/* A command whose text is read, from its body. A line ending beside the delimiters of a literal
+ * group goes with them. */
 static litryn_result scope_put(format_reader *r, const format_frame *in, litryn_format_scope scope,
-                               litryn_authored_origin open, litryn_authored_origin close,
-                               size_t *out)
+                               const format_body *body, size_t *out)
 {
     litryn_authored_origin whole;
+    const litryn_authored_origin open = body->open;
+    const litryn_authored_origin close = body->close;
     TRY(litryn_edit_node_whole(r->text->request.authored, scope.node, &whole));
+    const bool group = scope.group && body->text.length;
     scope.parent = in->scope;
     scope.stretch = in->stretch;
     scope.start = whole.start;
-    scope.open_end = open.start + open.length;
-    scope.close = close.start;
+    scope.body = open.start > whole.start ? open.start : open.start + open.length - 1;
+    scope.open_end = group ? body->text.start : open.start + open.length;
+    scope.close = group ? body->text.start + body->text.length : close.start;
     scope.end = close.start + close.length;
     *out = r->text->scopes.length;
     return whole.source_entry || open.source_entry || close.source_entry ||
                    scope.start >= scope.open_end || scope.open_end > scope.close ||
-                   scope.end != whole.start + whole.length
+                   scope.close > close.start || scope.end != whole.start + whole.length
                ? LITRYN_ERROR_INVALID_ARGUMENT
                : litryn_vector_append(&r->text->scopes, &scope, 1);
 }
 
-/* \\strong{…} and the rest a wrapper is written as; one with a literal group is one piece. */
+/* \\strong{…} and the rest a wrapper is written as; a literal group is a Content of its own. */
 static litryn_result wrapper_read(format_reader *r, const format_frame *in,
                                   litryn_authored_handle node,
                                   const litryn_authored_node_info *info)
@@ -431,22 +507,29 @@ static litryn_result wrapper_read(format_reader *r, const format_frame *in,
                  {LITRYN_AUTHORED_SUPERSCRIPT, LITRYN_FORMAT_SUPERSCRIPT},
                  {LITRYN_AUTHORED_SUBSCRIPT, LITRYN_FORMAT_SUBSCRIPT}};
 
-    litryn_authored_origin open;
-    litryn_authored_origin close;
-    TRY(origin_of(r->text, node, info, LITRYN_AUTHORED_ORIGIN_OPEN_DELIMITER, &open));
-    TRY(origin_of(r->text, node, info, LITRYN_AUTHORED_ORIGIN_CLOSE_DELIMITER, &close));
-    if (!open.length || !close.length)
-    {
-        return atom_put(r, in, node, LITRYN_FORMAT_WORDS, false, false, true);
-    }
+    format_body body;
     litryn_format_scope scope = {.node = node};
+    litryn_authored_handle text = node;
+    TRY(body_of(r->text, node, info, &body));
+    if (!body.open.length && info->child_count == 1)
+    {
+        litryn_authored_node_info content;
+        TRY(litryn_authored_result_child(r->text->request.authored, node, 0, &text));
+        TRY(litryn_authored_result_node(r->text->request.authored, text, &content));
+        TRY(body_of(r->text, text, &content, &body));
+        scope.group = true;
+    }
+    if (!body.open.length || !body.close.length)
+    {
+        return atom_put(r, in, node, LITRYN_FORMAT_TROUBLE, false, false);
+    }
     for (size_t i = 0; i < sizeof(kinds) / sizeof(*kinds); ++i)
     {
         scope.kind = kinds[i].node == info->kind ? kinds[i].kind : scope.kind;
     }
     size_t at;
-    TRY(scope_put(r, in, scope, open, close, &at));
-    return enter(r, node, at, in->stretch, false, false);
+    TRY(scope_put(r, in, scope, &body, &at));
+    return enter(r, text, at, in->stretch, false, false);
 }
 
 /* What a command is, by its built-in form; a document's own command is LITRYN_FORMAT_CALL. */
@@ -653,7 +736,7 @@ static litryn_result construct_read(format_reader *r, const format_frame *in,
     if (troubled(info) || !construct.complete ||
         litryn_authored_realized_problem(t->request.realized, node))
     {
-        return atom_put(r, in, node, LITRYN_FORMAT_TROUBLE, alone, false, false);
+        return atom_put(r, in, node, LITRYN_FORMAT_TROUBLE, alone, false);
     }
     litryn_authored_origin whole;
     TRY(litryn_edit_node_whole(authored, node, &whole));
@@ -688,7 +771,7 @@ static litryn_result construct_read(format_reader *r, const format_frame *in,
         }
         if (page || litryn_authored_realized_object(t->request.realized, node))
         {
-            return atom_put(r, in, node, LITRYN_FORMAT_CARRIED, alone, page, false);
+            return atom_put(r, in, node, LITRYN_FORMAT_CARRIED, alone, page);
         }
         form.as = !holds || (more && !inside) ? FORM_ATOM : FORM_SCOPE;
         more = more && holds;
@@ -700,28 +783,22 @@ static litryn_result construct_read(format_reader *r, const format_frame *in,
     }
     if (form.as == FORM_ATOM)
     {
-        return atom_put(r, in, node, form.piece, form.block, form.apart, false);
+        return atom_put(r, in, node, form.piece, form.block, form.apart);
     }
     litryn_authored_node_info content = {0};
-    litryn_authored_origin open = {0};
-    litryn_authored_origin close = {0};
+    format_body written = {0};
     if (holds)
     {
         TRY(litryn_authored_result_node(authored, body, &content));
-        TRY(origin_of(t, body, &content, LITRYN_AUTHORED_ORIGIN_OPEN_DELIMITER, &open));
-        TRY(origin_of(t, body, &content, LITRYN_AUTHORED_ORIGIN_CLOSE_DELIMITER, &close));
+        TRY(body_of(t, body, &content, &written));
     }
-    if (!open.length || !close.length || troubled(&content))
+    if (!written.open.length || !written.close.length || troubled(&content))
     {
-        return atom_put(r, in, node, LITRYN_FORMAT_TROUBLE, form.block, false, false);
+        return atom_put(r, in, node, LITRYN_FORMAT_TROUBLE, form.block, false);
     }
     const bool literal = form.kind == LITRYN_FORMAT_CODE || form.kind == LITRYN_FORMAT_LISTING;
     unsigned char brace;
-    TRY(litryn_source_copy(t->request.source, t->request.revision, open.start, 1, &brace));
-    if (!literal && brace != '{')
-    {
-        return atom_put(r, in, node, LITRYN_FORMAT_WORDS, form.block, false, true);
-    }
+    TRY(litryn_source_copy(t->request.source, t->request.revision, written.open.start, 1, &brace));
     /* A use in a line whose Content is one paragraph's text stands in that line with it. */
     litryn_authored_handle flow = body;
     bool line = !form.block;
@@ -739,10 +816,14 @@ static litryn_result construct_read(format_reader *r, const format_frame *in,
         line = false;
     }
     const bool block = form.block || !line;
-    const litryn_format_scope scope = {
-        .node = node, .kind = form.kind, .block = block, .blocks = form.blocks, .held = more};
+    const litryn_format_scope scope = {.node = node,
+                                       .kind = form.kind,
+                                       .block = block,
+                                       .blocks = form.blocks,
+                                       .group = !literal && brace != '{',
+                                       .held = more};
     size_t at;
-    TRY(scope_put(r, in, scope, open, close, &at));
+    TRY(scope_put(r, in, scope, &written, &at));
     r->paragraph += block;
     const size_t stretch = block ? ++r->stretch : in->stretch;
     if (!literal)
@@ -798,7 +879,7 @@ static litryn_result node_read(format_reader *r, const format_frame *in,
         info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION && info.kind != LITRYN_AUTHORED_TEXT &&
         troubled(&info))
     {
-        return atom_put(r, in, node, LITRYN_FORMAT_TROUBLE, false, false, false);
+        return atom_put(r, in, node, LITRYN_FORMAT_TROUBLE, false, false);
     }
     switch (info.kind)
     {
@@ -821,11 +902,11 @@ static litryn_result node_read(format_reader *r, const format_frame *in,
         case LITRYN_AUTHORED_SUBSCRIPT:
             return wrapper_read(r, in, node, &info);
         case LITRYN_AUTHORED_MATH:
-            return atom_put(r, in, node, LITRYN_FORMAT_MATHS, false, false, false);
+            return atom_put(r, in, node, LITRYN_FORMAT_MATHS, false, false);
         case LITRYN_AUTHORED_CONSTRUCT_INVOCATION:
             return construct_read(r, in, node, &info);
         default:
-            return atom_put(r, in, node, LITRYN_FORMAT_TROUBLE, false, false, false);
+            return atom_put(r, in, node, LITRYN_FORMAT_TROUBLE, false, false);
     }
 }
 
@@ -1021,8 +1102,8 @@ static litryn_result window_read(litryn_format_text *t, size_t from, size_t unti
     return LITRYN_OK;
 }
 
-litryn_result litryn_format_text_read(const litryn_format_text_request *request,
-                                      litryn_format_text *out)
+/* `out` for a request, nothing read of its text yet. */
+static litryn_result text_start(const litryn_format_text_request *request, litryn_format_text *out)
 {
     *out = (litryn_format_text){.request = *request};
     if (!request->source || !request->authored || !request->syntax ||
@@ -1046,30 +1127,246 @@ litryn_result litryn_format_text_read(const litryn_format_text_request *request,
         TRY(litryn_vector_init(owned[i].vector, request->allocator, owned[i].size,
                                owned[i].alignment));
     }
+    return LITRYN_OK;
+}
+
+/* The text of the request's Content. */
+static litryn_result body_find(litryn_format_text *t)
+{
     litryn_authored_node_info info;
     litryn_authored_origin body;
-    TRY(litryn_authored_result_node(request->authored, request->content, &info));
-    TRY(origin_of(out, request->content, &info, LITRYN_AUTHORED_ORIGIN_BODY, &body));
-    if (info.kind != LITRYN_AUTHORED_CONTENT || body.source_entry || request->start < body.start ||
-        request->end > body.start + body.length)
+    TRY(litryn_authored_result_node(t->request.authored, t->request.content, &info));
+    TRY(origin_of(t, t->request.content, &info, LITRYN_AUTHORED_ORIGIN_BODY, &body));
+    if (info.kind != LITRYN_AUTHORED_CONTENT || body.source_entry ||
+        t->request.start < body.start || t->request.end > body.start + body.length)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    out->body_start = body.start;
-    out->body_end = body.start + body.length;
+    t->body_start = body.start;
+    t->body_end = body.start + body.length;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_format_text_read(const litryn_format_text_request *request,
+                                      litryn_format_text *out)
+{
+    TRY(text_start(request, out));
+    TRY(body_find(out));
     for (size_t reach = WINDOW;; reach *= WINDOW_GROWTH)
     {
-        const size_t from =
-            request->start - body.start > reach ? request->start - reach : body.start;
-        const size_t until =
-            out->body_end - request->end > reach ? request->end + reach : out->body_end;
-        TRY(window_read(out, from, until));
-        if (settled(out) || (from == body.start && until == out->body_end) ||
-            reach > SIZE_MAX / WINDOW_GROWTH)
+        const bool before = request->start - out->body_start > reach;
+        const bool after = out->body_end - request->end > reach;
+        out->window[0] = before ? request->start - reach : out->body_start;
+        out->window[1] = after ? request->end + reach : out->body_end;
+        TRY(window_read(out, out->window[0], out->window[1]));
+        if (settled(out) || (!before && !after) || reach > SIZE_MAX / WINDOW_GROWTH)
         {
             return LITRYN_OK;
         }
     }
+}
+
+/* A text read again ------------------------------------------------------------------------ */
+
+litryn_result litryn_format_groups_written(const litryn_format_text *t, const litryn_vector *edits,
+                                           litryn_vector *places)
+{
+    const litryn_format_scope *const scopes = t->scopes.data;
+    const litryn_source_edit *const e = edits->data;
+    litryn_authored_node_info info;
+    format_body body;
+    unsigned char brace = 0;
+    TRY(litryn_authored_result_node(t->request.authored, t->request.content, &info));
+    TRY(body_of(t, t->request.content, &info, &body));
+    if (edits->length && body.open.length && !body.open.source_entry)
+    {
+        TRY(litryn_source_copy(t->request.source, t->request.revision, body.open.start, 1, &brace));
+    }
+    if (brace == '[')
+    {
+        /* All of the text is one, a note's or a block's, which holds no other. */
+        return litryn_vector_append(places, &t->body_start, 1);
+    }
+    for (size_t i = 0, k = 0; i < t->scopes.length; ++i)
+    {
+        if (!scopes[i].group)
+        {
+            continue;
+        }
+        while (k < edits->length && e[k].start <= scopes[i].body &&
+               e[k].start + e[k].delete_length <= scopes[i].body)
+        {
+            ++k;
+        }
+        TRY(k < edits->length && e[k].start < scopes[i].end
+                ? litryn_vector_append(places, &scopes[i].open_end, 1)
+                : LITRYN_OK);
+    }
+    return LITRYN_OK;
+}
+
+typedef struct format_again
+{
+    const litryn_format_text *was;
+    const litryn_format_moved *now;
+} format_again;
+
+static size_t moved(const format_again *a, size_t at)
+{
+    return litryn_edits_place(a->now->edits, a->now->count, at);
+}
+
+/* What the call was read as before, by its place: one piece of its kind, else words. */
+static litryn_format_piece_kind made_of(const format_again *a, litryn_authored_handle call)
+{
+    const litryn_format_piece *const pieces = a->was->pieces.data;
+    litryn_authored_origin whole;
+    size_t low = 0;
+    size_t high = a->was->pieces.length;
+    if (litryn_edit_node_whole(a->now->authored, call, &whole) != LITRYN_OK || whole.source_entry)
+    {
+        return LITRYN_FORMAT_WORDS;
+    }
+    while (low < high)
+    {
+        const size_t mid = low + (high - low) / 2;
+        const bool before = moved(a, pieces[mid].start) < whole.start;
+        low = before ? mid + 1 : low;
+        high = before ? high : mid;
+    }
+    return low < a->was->pieces.length && moved(a, pieces[low].start) == whole.start &&
+                   litryn_authored_handle_is_valid(pieces[low].node)
+               ? pieces[low].kind
+               : LITRYN_FORMAT_WORDS;
+}
+
+static bool made_object(const void *context, litryn_authored_handle call)
+{
+    return made_of(context, call) == LITRYN_FORMAT_CARRIED;
+}
+
+static bool made_problem(const void *context, litryn_authored_handle call)
+{
+    return made_of(context, call) == LITRYN_FORMAT_TROUBLE;
+}
+
+static bool holds(litryn_authored_origin whole, size_t at)
+{
+    return !whole.source_entry && whole.start < at && at < whole.start + whole.length;
+}
+
+/* The child of `node` the place `at` stands in, or what one of its entries names; null for none. */
+static litryn_result node_holding(const litryn_format_text *t, litryn_authored_handle node,
+                                  const litryn_authored_node_info *info, size_t at,
+                                  litryn_authored_handle *out)
+{
+    const litryn_authored_result *const authored = t->request.authored;
+    litryn_authored_child_reader children = {0};
+    litryn_authored_handle child;
+    litryn_authored_origin whole;
+    size_t low = 0;
+    size_t high = info->child_count;
+    *out = litryn_authored_handle_null();
+    while (low < high)
+    {
+        const size_t mid = low + (high - low) / 2;
+        TRY(litryn_authored_read_child(authored, node, mid, &children, &child));
+        TRY(litryn_edit_node_whole(authored, child, &whole));
+        low = whole.start < at ? mid + 1 : low;
+        high = whole.start < at ? high : mid;
+    }
+    if (low)
+    {
+        TRY(litryn_authored_read_child(authored, node, low - 1, &children, &child));
+        TRY(litryn_edit_node_whole(authored, child, &whole));
+        *out = holds(whole, at) ? child : *out;
+    }
+    for (size_t i = 0; i < info->entry_count && !litryn_authored_handle_is_valid(*out); ++i)
+    {
+        litryn_authored_entry entry;
+        TRY(litryn_authored_result_entry(authored, node, i, &entry));
+        TRY(litryn_edit_node_whole(authored, entry.target, &whole));
+        *out = holds(whole, at) ? entry.target : *out;
+    }
+    return LITRYN_OK;
+}
+
+/* The Content whose text starts at `at`. */
+static litryn_result content_find(const litryn_format_text *t, size_t at,
+                                  litryn_authored_handle *out)
+{
+    TRY(litryn_authored_result_root_content(t->request.authored, out));
+    while (litryn_authored_handle_is_valid(*out))
+    {
+        const litryn_authored_handle node = *out;
+        litryn_authored_node_info info;
+        litryn_authored_origin body;
+        TRY(litryn_authored_result_node(t->request.authored, node, &info));
+        TRY(origin_of(t, node, &info, LITRYN_AUTHORED_ORIGIN_BODY, &body));
+        if (info.kind == LITRYN_AUTHORED_CONTENT && !body.source_entry && body.start == at)
+        {
+            return LITRYN_OK;
+        }
+        TRY(node_holding(t, node, &info, at, out));
+    }
+    return LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+/* What the caller of `a->was` set in it, set in `out`. */
+static litryn_result facts_put(const format_again *a, litryn_format_text *out)
+{
+    const litryn_format_scope *const scopes = a->was->scopes.data;
+    const litryn_format_piece *const pieces = a->was->pieces.data;
+    litryn_format_scope *const commands = out->scopes.data;
+    if (out->scopes.length != a->was->scopes.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t i = 0; i < out->scopes.length; ++i)
+    {
+        if (commands[i].kind != scopes[i].kind || commands[i].start != moved(a, scopes[i].start))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        commands[i].fact = scopes[i].fact;
+    }
+    for (size_t i = 0, k = 0; i < out->pieces.length; ++i)
+    {
+        litryn_format_piece *const p = piece_at(out, i);
+        while (k < a->was->pieces.length && moved(a, pieces[k].end) <= p->start)
+        {
+            ++k;
+        }
+        if (k == a->was->pieces.length || moved(a, pieces[k].start) > p->start)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        p->shown = pieces[k].shown;
+    }
+    out->base = a->was->base;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_format_text_again(const litryn_format_text *was,
+                                       const litryn_format_moved *now, litryn_format_text *out)
+{
+    const format_again a = {was, now};
+    litryn_format_text_request request = was->request;
+    request.syntax = now->syntax;
+    request.authored = now->authored;
+    request.revision = now->revision;
+    request.start = moved(&a, request.start);
+    request.end = moved(&a, request.end);
+    request.realized =
+        (litryn_authored_realized){.object = made_object, .context = &a, .problem = made_problem};
+    TRY(text_start(&request, out));
+    litryn_result r = content_find(out, moved(&a, was->body_start), &out->request.content);
+    r = r == LITRYN_OK ? body_find(out) : r;
+    out->window[0] = moved(&a, was->window[0]);
+    out->window[1] = moved(&a, was->window[1]);
+    r = r == LITRYN_OK ? window_read(out, out->window[0], out->window[1]) : r;
+    out->request.realized = (litryn_authored_realized){0};
+    return r == LITRYN_OK ? facts_put(&a, out) : r;
 }
 
 size_t litryn_format_scope_holding(const litryn_format_text *t, size_t at)

@@ -47,8 +47,9 @@ typedef struct litryn_authored_content_scope
      * named formats are written there); unset, such a Paragraph refuses. */
     bool containers;
     /* Format only, windowed: what stands in the text beside plain text (code, a \\ref, a field, a
-     * note's mark, maths, an object, source with a problem) is a piece of it
-     * (litryn_authored_profile_request.pieces), inside the window too; unset, it refuses there. */
+     * note's mark, maths, an object, source with a problem, prose in a literal group) is a piece
+     * of it (litryn_authored_profile_request.pieces), inside the window too; unset, it refuses
+     * there. */
     bool pieces;
     /* The constructs the publication realized as one object each: a windowed projection takes
      * each as one atom of its paragraph's flow, as it does an inline group. */
@@ -121,13 +122,39 @@ litryn_result litryn_authored_content_structure_plan_create(
     litryn_authored_edit_disposition *, litryn_authored_edit_capability *,
     litryn_authored_edit_measurement *);
 
-/* Whether a plan keeps every comment as it is: a comment ends with its line (FRONTEND "Comments and
- * Lua"), so the byte after it stays a line ending or the source's end. A plan writing text onto
- * a comment's line, or joining the next line's text to it, would change the comment; planners
- * check the openers (litryn_edit_comment_join), this the ends. */
+/* Whether a plan for `selection` keeps every comment outside it as it is: it deletes none, and as a
+ * comment ends with its line (FRONTEND "Comments and Lua"), the byte after it stays a line ending
+ * or the source's end. A plan writing text onto a comment's line, or joining the next line's text
+ * to it, would change the comment; planners check the openers (litryn_edit_comment_join), this the
+ * ends. */
 litryn_result litryn_authored_plan_keeps_comments(const litryn_authored_text_edit_plan *,
                                                   const litryn_source *, const litryn_syntax_tree *,
+                                                  litryn_authored_edit_selection selection,
                                                   bool *kept);
+
+/* Whether edit `index` of a complete prospective batch leaves `--`, a comment's opener whatever
+ * follows it (as the plan's finalizer takes it), as the first non-blank bytes of a line it touches:
+ * the line holding its start, or one beginning inside its payload. Text held none there, so any
+ * found is new. *before counts the opener's hyphens retained just before the edit (0 to 2);
+ * otherwise *after is the opener's offset into the prospective bytes from the edit's start. In text
+ * read as code (the root, a code-body owner's body) any hyphen pair the edit makes opens a comment;
+ * it is never *shieldable, since not every run of hyphens has a spelling there. */
+litryn_result litryn_edit_comment_opener(const litryn_source *source,
+                                         const litryn_syntax_tree *syntax,
+                                         const litryn_authored_plan_edit *edits, size_t count,
+                                         size_t index, bool *found, bool *shieldable,
+                                         size_t *before, size_t *after,
+                                         litryn_authored_edit_measurement *work);
+
+/* Where edit `index` of a complete prospective batch brings brackets to a retained command that has
+ * no body, which takes them as its own (a literal group touches a command's name or options,
+ * LANGUAGE "12. Rules"): *at, the command's end, where a backslash keeps them text; SIZE_MAX
+ * where it does not. */
+litryn_result litryn_edit_literal_join(const litryn_source *source,
+                                       const litryn_syntax_tree *syntax,
+                                       const litryn_authored_plan_edit *edits, size_t count,
+                                       size_t index, size_t *at,
+                                       litryn_authored_edit_measurement *work);
 
 /* How a selection [start, end) of a paragraph's text meets its comment lines (a comment opens
  * only as a line's first text and ends with its line, FRONTEND "Comments and Lua"). WHOLE: each
@@ -477,9 +504,9 @@ litryn_result litryn_authored_block_join_plan(litryn_allocator allocator,
                                               litryn_authored_edit_measurement *out_measurement);
 
 /* Whether source positions `start` and `end` of `content` stand in different cells of one table
- * or in a cell and outside its table (LANGUAGE §8): a refused edit between them crossed a cell's
- * edge. A cell is a written `\cell(…){…}`, or a bare cell, the part of its row between `|`s.
- * Inspected only for a refusal; bounded by the tree's depth and a binary search per level. */
+ * or in a cell and outside its table (LANGUAGE §8), whose texts never join. A cell is a written
+ * `\cell(…){…}`, a bare cell, the part of its row between `|`s, or, here, the table's caption.
+ * Bounded by the tree's depth and a binary search per level. */
 litryn_result litryn_authored_cell_boundary(const litryn_authored_result *result,
                                             litryn_authored_handle content, size_t start,
                                             size_t end, bool *out_crosses);

@@ -1006,22 +1006,23 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             const end = engine._litryn_edit_unit_end();
             return { start: engine._litryn_edit_stop(), end };
         };
-        // Ctrl+Down (forward) and Ctrl+Up by unit: the start of the next unit, or of this one or
-        // the one before.
-        const unitStep = (id, unit, forward) => {
+        // Ctrl+Down (forward) and Ctrl+Up: the start of the next paragraph, an empty one too, or
+        // the text's end; the start of this one or the one before, null before the first.
+        const paragraphStep = (id, forward) => {
             if (!active) throw Error('Retired geometry');
-            const r = engine._litryn_edit_unit_step(id, unit, forward ? 1 : 0);
+            const r = engine._litryn_edit_paragraph_step(id, forward ? 1 : 0);
             charged();
             ++navigationQueries;
-            if (r) throw Error(`Native selection unit refused (${r})`);
+            if (r) throw Error(`Native paragraph step refused (${r})`);
             return engine._litryn_edit_outcome() === 1 ? engine._litryn_edit_stop() : null;
         };
-        // The first (end false) or last stop of a target's text; null when it holds none.
-        const targetEdge = (target, end) => {
+        // Ctrl+Home (end false) and Ctrl+End: the first or last caret position of the stop's text.
+        const textEdge = (id, end) => {
             if (!active) throw Error('Retired geometry');
-            const r = engine._litryn_edit_target_edge(target, end ? 1 : 0);
+            const r = engine._litryn_edit_text_edge(id, end ? 1 : 0);
             charged();
-            if (r) throw Error(`Native target edge refused (${r})`);
+            ++navigationQueries;
+            if (r) throw Error(`Native text edge refused (${r})`);
             return engine._litryn_edit_outcome() === 1 ? engine._litryn_edit_stop() : null;
         };
         // The stop of a target at a logical position, on the side wanted where it has that one;
@@ -1264,7 +1265,7 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             move,
             stopPoint,
             lineEdge,
-            targetEdge,
+            textEdge,
             places,
             // The place in the text under a press on this publication's paint, retired or not,
             // beside the caret it showed: false where that paint is exact and no text there takes
@@ -1288,7 +1289,7 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             passesPending,
             endsBeforePending,
             unitRange,
-            unitStep,
+            paragraphStep,
             wordMove,
             stop,
             firstEditable,

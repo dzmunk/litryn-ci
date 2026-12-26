@@ -75,6 +75,7 @@ typedef enum edit_class
                              refused or left alone: an empty replacement deletes, a line break
                              in a wrapper, Strong inside a `\format`, a soft space kept as
                              `\space` at a paragraph's edge, hyphens joined into `--` (prose),
+                             first on a line with a backslash before them,
                              text beside `--keep` (prose) or a comment line, an empty
                              paragraph deleted across a comment line (the comment is no
                              barrier, the maintainer's ruling of 4 Dec); a paragraph with a
@@ -270,8 +271,7 @@ static bool relocation(litryn_editor_session *session, size_t *stop, size_t *foc
  * (a typed line break one unit), at a deletion's start, at the new paragraph's start after Enter
  * (where a space before the caret, now ending its paragraph, reads nothing: EDITING
  * "Normalization"), and a format keeps its selection. `extent` is the edit's logical extent and
- * whether a displayed space precedes it. A story left with no caret line (one holding only a
- * comment: the gap planner owns no trivia) has nothing to relocate. */
+ * whether a displayed space precedes it. */
 /* Commits whose caret was checked, and those the check could not place: a format with no
  * revealed range, a commit that does not compose. */
 static size_t carets_checked, carets_unplaced, carets_uncomposed;
@@ -287,9 +287,8 @@ static bool caret_settled(litryn_editor_session *s, const edit_case *c, const si
     const bool found = relocation(s, &stop, &focus, &range);
     if (!found)
     {
-        if (geometry.count)
-            fprintf(stderr, "  no caret relocated\n");
-        return !geometry.count;
+        fprintf(stderr, "  no caret relocated\n");
+        return false;
     }
     litryn_native_edit_stop a, b;
     CHECK(litryn_native_edit_stop_get(snap.interaction, geometry.identity, stop, &a) == LITRYN_OK &&

@@ -975,14 +975,17 @@ changes keyboard or IBus state ([VALIDATION](VALIDATION.md)).
 
 On page text a double click selects a word, a triple click a paragraph, Ctrl+click (Cmd on a Mac) a
 sentence; presses within half a second and 4 pixels with no edit between them are one multiple
-click, also where the page is drawn anew between them, and a drag or Shift+click after one extends by
-its unit. The unit is kept with the caret shown, as its column is, so a publication of the same
+click, also where the page is drawn anew between them or the first one leaves an empty paragraph
+whose settings go with that (EDITING "Settings before any text"), and a drag or Shift+click after one
+extends by its unit. The unit is kept with the caret shown, as its column is, so a publication of the same
 revision (pages left pending completed, [PUBLISHING](PUBLISHING.md) "Pending pages") puts back the
 selection with its unit; an edit ends it (`app/evaluated_preview.js` `keepUnit`,
 `tests/editor_pending_pages_browser.mjs`). Keys follow Word: Ctrl+Shift+Left/Right by words,
-Ctrl+Up/Down by paragraphs (Option on a Mac), Ctrl+Shift+Down to each paragraph's end,
+Ctrl+Up/Down by paragraphs (Option on a Mac), empty ones too, never into another story and from the
+last to the story's end, Ctrl+Shift+Down to each paragraph's end,
 Shift+Home/End to the line's edge, Ctrl+Shift+Home/End to the story's edge, Shift+PageUp/PageDown
-a view's height, Ctrl+A the caret's story. Units come from the native index
+a view's height, Ctrl+A the caret's story, whose edges are those of its first and last paragraphs,
+with text or empty. Units come from the native index
 ([selection units](OUTPUT.md#selection-units)), so they hold in frames, threads, turned groups,
 cells, notes and shaped frames (`tests/editor_selection_units_browser.mjs`). The highlight is one
 rectangle for each run of a selected line, not one a character, so a selection over many pages
@@ -1140,9 +1143,10 @@ How writing commands ([LANGUAGE §8](LANGUAGE.md#8-writing-details)) behave unde
 - Problems on a reference: one asking a number of a target with none (2006) offers to number that
   target (`numbering: arabic` on it), every one of its kind (its `for:` style, a heading's at its
   level) or to show the title; one asking a title (2007) offers its page.
-- Typing on the page inside a [literal body](LANGUAGE.md#literal-text) is refused, and a paragraph
-  holding one is edited in Source. A native edit in a `\verbatim[[…]]` payload (the session's
-  literal plan; the editor's own pane edits listings in Source) keeps what it shows exact: a line
+- A [literal body](LANGUAGE.md#literal-text) is typed in as any text. In `\verb` and `\verbatim`
+  what is typed stands as it is, the body written as a literal group where its braces would not
+  balance; prose in a literal group the change writes in braces
+  ([EDITING](EDITING.md#prose-in-a-literal-group)). A `\verbatim` keeps what it shows exact: a line
   ending typed there takes the shared indentation, as does text typed on a line holding less, or
   joined to one by a deletion, and Backspace at a line's start or Delete at its end joins the two
   lines with the indentation between. No caret stands in indentation a listing does not show.
@@ -1176,11 +1180,12 @@ How writing commands ([LANGUAGE §8](LANGUAGE.md#8-writing-details)) behave unde
   caret (turned as the line before it), and Backspace there removes that break. Deleting a bare
   cell's last character writes it `\cell{}`, whose empty body keeps the caret, as emptying a written
   cell writes `{}`; a bare cell holding no text has no caret. Up and Down step through cells in
-  source order, and an edit across a `|`, a row or a table's braces refuses. Turned text takes a
-  caret where it stands, its caret and highlights turned with its glyphs as on a path. Repeated
-  header and footer rows take no caret; editing the written row changes every repetition. Insert →
-  Table… writes a table of the given columns and rows on the caret's empty line, else after its
-  paragraph, and Type → Turn Table Cell… a cell's `rotation`.
+  source order. An edit over several cells, or from one to text outside the table, clears them and
+  keeps the table ([clearing cells](EDITING.md#clearing-cells)). Turned text takes a caret where it
+  stands, its caret and highlights turned with its glyphs as on a path. Repeated header and footer
+  rows take no caret; editing the written row changes every repetition. Insert → Table… writes a
+  table of the given columns and rows on the caret's empty line, else after its paragraph, and Type
+  → Turn Table Cell… a cell's `rotation`.
 - A header's or footer's text takes the caret on its page as in Word ([EDITING](EDITING.md#headers-and-footers-on-the-page)):
   a double-click on it puts the caret in that page's copy and dims the rest of the page; a single
   click there leaves the caret where it is, and caret keys stay in that copy. Escape, or a click in

@@ -18,6 +18,7 @@ struct litryn_planned_revision
     litryn_authored_result *authored;
     litryn_authored_sidecar *sidecar;
     litryn_authored_update_measurement work;
+    litryn_source_before before; /* The source while the revision stands at what they make. */
 };
 
 litryn_result litryn_revision_update(const litryn_revision *now, const litryn_text_transition *t,
@@ -116,7 +117,7 @@ static litryn_result plan_create(litryn_allocator allocator, litryn_u64 revision
 }
 
 /* The source stands at the edits' revision: all that is read from it is updated in place, what it
- * was held apart, and the two change places. */
+ * was held apart. */
 static litryn_result plan_read(litryn_planned_revision *p, const litryn_revision *now,
                                const litryn_text_transition *t)
 {
@@ -127,6 +128,11 @@ static litryn_result plan_read(litryn_planned_revision *p, const litryn_revision
     {
         p->problems = litryn_revision_problems(now->syntax, p->authored);
     }
+    return r;
+}
+
+void litryn_planned_revision_leave(litryn_planned_revision *p, const litryn_revision *now)
+{
     if (p->syntax)
     {
         litryn_syntax_tree_exchange(now->syntax, p->syntax);
@@ -135,12 +141,12 @@ static litryn_result plan_read(litryn_planned_revision *p, const litryn_revision
     {
         litryn_token_stream_exchange(now->tokens, p->tokens);
     }
-    return r;
+    litryn_source_take_back(now->source, &p->before);
 }
 
-litryn_result litryn_planned_revision_make(litryn_allocator allocator, const litryn_revision *now,
-                                           const litryn_source_edit *edits, size_t count,
-                                           litryn_planned_revision **out)
+litryn_result litryn_planned_revision_enter(litryn_allocator allocator, const litryn_revision *now,
+                                            const litryn_source_edit *edits, size_t count,
+                                            litryn_planned_revision **out)
 {
     if (!now || !out || (count && !edits))
     {
@@ -156,17 +162,20 @@ litryn_result litryn_planned_revision_make(litryn_allocator allocator, const lit
     }
     litryn_planned_revision *p = NULL;
     r = plan_create(allocator, revision, edits, count, &p);
-    if (r == LITRYN_OK)
-    {
-        const litryn_text_transition t = {revision,        litryn_source_revision(now->source),
-                                          length,          litryn_source_length(now->source),
-                                          p->changes.data, count};
-        p->problems = litryn_revision_problems(now->syntax, now->authored);
-        r = t.new_revision == revision ? LITRYN_OK : plan_read(p, now, &t);
-    }
-    litryn_source_take_back(now->source, &before);
     if (r != LITRYN_OK)
     {
+        litryn_source_take_back(now->source, &before);
+        return r;
+    }
+    const litryn_text_transition t = {revision,        litryn_source_revision(now->source),
+                                      length,          litryn_source_length(now->source),
+                                      p->changes.data, count};
+    p->before = before;
+    p->problems = litryn_revision_problems(now->syntax, now->authored);
+    r = t.new_revision == revision ? LITRYN_OK : plan_read(p, now, &t);
+    if (r != LITRYN_OK)
+    {
+        litryn_planned_revision_leave(p, now);
         litryn_planned_revision_destroy(p);
         return r;
     }
@@ -174,9 +183,26 @@ litryn_result litryn_planned_revision_make(litryn_allocator allocator, const lit
     return LITRYN_OK;
 }
 
+litryn_result litryn_planned_revision_make(litryn_allocator allocator, const litryn_revision *now,
+                                           const litryn_source_edit *edits, size_t count,
+                                           litryn_planned_revision **out)
+{
+    const litryn_result r = litryn_planned_revision_enter(allocator, now, edits, count, out);
+    if (r == LITRYN_OK)
+    {
+        litryn_planned_revision_leave(*out, now);
+    }
+    return r;
+}
+
 size_t litryn_planned_revision_problems(const litryn_planned_revision *p)
 {
     return p->problems;
+}
+
+const litryn_authored_result *litryn_planned_revision_authored(const litryn_planned_revision *p)
+{
+    return p->authored;
 }
 
 bool litryn_planned_revision_is(const litryn_planned_revision *p, litryn_u64 revision,

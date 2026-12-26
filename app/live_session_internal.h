@@ -58,14 +58,12 @@ typedef struct questions_held
     litryn_vector literals;
 } questions_held;
 
-/* A deleted selection's text in the source, before the space that goes along was taken into it
- * (litryn_live_space_along), and what of the deletion is its own: from the end of a space before
- * it, 0 for none, to the start of one after it, SIZE_MAX. `held`: a space that would go along
+/* A deletion's text in the source, before the space or the blank bytes that go along were taken
+ * into it (litryn_live_space_along, litryn_live_blank_along). `held`: a space that would go along
  * cannot, as a comment stands in it. */
 typedef struct litryn_live_space_taken
 {
     size_t start, end;
-    size_t own[2];
     bool held;
 } litryn_live_space_taken;
 
@@ -131,7 +129,8 @@ struct litryn_live_session
     bool limited;
     /* Options consumed by the next edit, and its proved repetitions for history. */
     bool taking;
-    bool keying; /* The edit is a key's deletion, Backspace's or Delete's. */
+    bool keying;   /* The edit is a key's deletion, Backspace's or Delete's. */
+    bool breaking; /* The edit is Enter's. */
     litryn_live_space_taken along;
     litryn_live_copied copied;
     unsigned repeats;
@@ -384,12 +383,59 @@ litryn_result litryn_live_free_alone(litryn_live_session *, const native_selecti
  * selected from that space. */
 litryn_result litryn_live_space_along(litryn_live_session *, litryn_live_edit_target *);
 
+/* A deletion's range with the blank bytes it leaves of a format where they show nothing: all of the
+ * format's text then, with which the format goes (EDITING "Inside fixed formatting"). With `parts`,
+ * Enter's, each side of it is a paragraph of its own. *widened, whether there are any. */
+litryn_result litryn_live_blank_along(litryn_live_session *, bool parts, native_selection *deleted,
+                                      bool *widened);
+
+/* The caret `post` after a deletion's `edits`, where the text before it ends: past a space there of
+ * which they leave what stands in other formats, which still shows. */
+litryn_result litryn_live_space_passed(const litryn_live_session *, const native_selection *deleted,
+                                       const litryn_source_edit *edits, size_t count,
+                                       litryn_authored_edit_post_selection *post);
+
+/* The first and last target a selection takes something of, not those one of its ends only touches;
+ * whether it takes all of the two, but for a space that others beside them show as well. */
+bool litryn_live_texts_taken(const litryn_live_session *, const native_selection *, size_t *first,
+                             size_t *last);
+/* Whether the object at `logical` takes no room in its line, one standing free or in a margin:
+ * alone in its paragraph it has no line, and no stop. */
+bool litryn_live_stands_apart(const native_selection *, size_t logical);
+/* Whether `paragraph` shows more than what a selection takes of it: text, the page's own too (a
+ * caption's number) and a problem's bytes, or an object in its line. */
+bool litryn_live_shows_more(const native_selection *, size_t paragraph);
+
+/* The caret after `edits`, a deletion taking a paragraph or a block whole, at the stop beside the
+ * caret `id` on `side` (-1 before, 1 after): *found is false where its story has none. */
+litryn_result litryn_live_landing_beside(litryn_live_session *s, litryn_live_edit_target id,
+                                         int side, const litryn_source_edit *edits, size_t count,
+                                         litryn_authored_edit_post_selection *post, bool *found);
+
+/* The caret after the deletion of the selection `id` by `edits`, whose plan puts it at a place of
+ * the source: where the texts it is of are all deleted and nothing beside them reaches that place
+ * (a formula, an object or a field with others between, a format's closer), it goes to the stop
+ * beside the selection in its own paragraph, the one before it first; where that paragraph shows
+ * nothing more, to the nearest in its story or note. */
+litryn_result litryn_live_landing_kept(litryn_live_session *s, litryn_live_edit_target id,
+                                       const native_selection *proved,
+                                       const litryn_source_edit *edits, size_t count,
+                                       litryn_authored_edit_post_selection *post);
+
+/* Whether a selection in one Text shows `text` already. */
+bool litryn_live_selection_shows(const native_selection *proved, const void *text, size_t length);
+
+/* Whether a space written first in the text typed in place of `proved`, or last, would show nothing
+ * for what stands beside it (litryn_general_edit_shown). */
+litryn_result litryn_live_spaces_hidden(const litryn_live_session *, const native_selection *proved,
+                                        bool hides[2]);
+
 /* What stands beside the edit of `proved` shows as it did once `edits` (a list of
  * litryn_source_edit, in order) are made, which are changed for it, `post` moved with them: a
- * hyphen beside a soft one (litryn_general_edit_hyphens), and for a `key`'s deletion each space,
- * written `\\space` where it would no longer show. */
+ * hyphen beside a soft one (litryn_general_edit_hyphens), and beside a key's deletion or a
+ * selection Enter breaks at each space, written `\\space` where it would no longer show. */
 litryn_result litryn_live_beside_kept(litryn_live_session *, const native_selection *proved,
-                                      bool key, litryn_vector *edits,
+                                      litryn_vector *edits,
                                       litryn_authored_edit_post_selection *post);
 
 /* Keeps what a copy of `copied` took, its text or its `source`. */
@@ -508,6 +554,8 @@ litryn_result litryn_live_story_current(litryn_live_session *s, size_t story);
 litryn_result litryn_live_story_selection(const litryn_live_session *s,
                                           const litryn_native_presentation *owner,
                                           native_selection *out);
+/* The session's source and what is read from it at its revision. */
+litryn_revision litryn_live_revision_now(const litryn_live_session *s);
 /* Whether the bytes `edits` would make parse with no more problems than the current revision's, and
  * the field they write takes them (litryn_live_paragraph_fields.admits; NULL: none). */
 litryn_result litryn_live_planned_admits(litryn_live_session *s,
@@ -564,11 +612,15 @@ litryn_result litryn_live_kept_write(litryn_live_session *, bool keep, litryn_u6
                                      litryn_source_edit *edit,
                                      litryn_authored_edit_post_selection *post,
                                      unsigned char **buffer, size_t *buffer_size);
+/* The formats that go with a deletion `edit` of the text `selection` are kept for text typed at the
+ * caret it leaves, a link's not; called before the deletion is applied, while its bytes stand.
+ * litryn_live_kept_made then says whether it was. */
 litryn_result litryn_live_kept_record(litryn_live_session *, litryn_authored_edit_selection,
                                       const litryn_source_edit *edit);
+void litryn_live_kept_made(litryn_live_session *, bool made);
 size_t litryn_live_selection_paragraph(const native_selection *proof, size_t target);
 /* The source bytes [*from, *to) a typed edit over `proved` replaces, given its own: *own when both
- * its ends stand in this file's text, objects or, for a range, empty lines. */
+ * its ends stand in this file's text, objects or empty lines. */
 litryn_result litryn_live_edit_range(litryn_live_session *, const native_selection *proved,
                                      size_t *from, size_t *to, bool *own);
 

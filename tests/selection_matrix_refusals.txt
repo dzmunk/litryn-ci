@@ -39,8 +39,12 @@ figure | list | refused | boundary | inside, backward inside, whole, backward wh
 figure | numbered | refused | boundary | inside, backward inside, whole, backward whole
 figure | quote | refused | boundary | inside, backward inside, whole, backward whole
 figure | paste-over | unavailable | place | starts-in, backward starts-in, ends-in, backward ends-in
+item-literal | heading | refused | boundary | inside, backward inside, whole, backward whole
+item-literal | quote | refused | boundary | inside, backward inside, whole, backward whole
 list-item | heading | refused | boundary | inside, backward inside, whole, backward whole
 list-item | quote | refused | boundary | inside, backward inside, whole, backward whole
+list-items | heading | refused | boundary | inside, backward inside, whole, backward whole
+list-items | quote | refused | boundary | inside, backward inside, whole, backward whole
 maths | strong | unavailable | target | whole, backward whole
 maths | emphasis | unavailable | target | whole, backward whole
 maths | superscript | unavailable | target | whole, backward whole
@@ -98,6 +102,13 @@ table-cell | list | refused | selection | inside, backward inside, whole, backwa
 table-cell | numbered | refused | selection | inside, backward inside, whole, backward whole
 table-cell | quote | refused | selection | inside, backward inside, whole, backward whole
 table-cell | paste-over | unavailable | place | starts-in, backward starts-in, ends-in, backward ends-in
+table-cells | delete | nothing | - | caret
+table-cells | backspace | nothing | - | caret
+table-cells | heading | refused | boundary | inside, backward inside, whole, backward whole
+table-cells | list | refused | selection | inside, backward inside, whole, backward whole
+table-cells | numbered | refused | selection | inside, backward inside, whole, backward whole
+table-cells | quote | refused | selection | inside, backward inside, whole, backward whole
+table-cells | paste-over | unavailable | place | whole, backward whole, starts-in, backward starts-in, ends-in, backward ends-in
 verb | paste-over | unavailable | place | starts-in, backward starts-in, ends-in, backward ends-in
 verbatim | type-formatted | unavailable | profile | caret
 verbatim | strong | unavailable | profile | inside, backward inside, whole, backward whole

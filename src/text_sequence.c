@@ -1832,9 +1832,9 @@ typedef struct nearest
 {
     size_t at;
     /* The one starting last at or before it (of two alike, the one giving the greater position):
-     * where it starts, its position for `at`, and whether it holds `at` (at its start or end, or
-     * inside it where its bytes are as many as its text's). */
-    bool found, held;
+     * where it starts, its position for `at`, whether it holds `at` (at its start or end, or
+     * inside it where its bytes are as many as its text's) and whether it has any text. */
+    bool found, held, texts;
     size_t start, position;
     bool reaches; /* Some mapping ends at or after it. */
     /* The one starting first at or after it (of two alike, the earlier in the text). */
@@ -1884,6 +1884,7 @@ static void read_chunk(nearest *n, const litryn_text_place *p)
              * otherwise (an atom's name, an escape) its edges alone. */
             n->held = into == 0 || into == r.origin_length ||
                       (into < r.origin_length && r.origin_length == r.logical_length);
+            n->texts = r.logical_length != 0;
         }
     }
 }
@@ -1969,8 +1970,8 @@ bool litryn_text_source_around(const litryn_text_sequence *s, size_t at, size_t 
 {
     const nearest n = nearest_to(s, at, visited);
     *before = n.found ? n.position : *before;
-    *held = n.held;
-    *later = n.later && !(n.found && n.held);
+    *held = n.held && (n.texts || n.start == at);
+    *later = n.later && !(n.found && *held);
     *after = *later ? n.later_position : *after;
     return n.found;
 }

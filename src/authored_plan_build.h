@@ -3,13 +3,6 @@
 
 #include "authored_plan.h"
 
-typedef struct litryn_authored_plan_edit
-{
-    size_t start, delete_length;
-    const unsigned char *insert;
-    size_t insert_length;
-} litryn_authored_plan_edit;
-
 typedef struct litryn_authored_plan_basis
 {
     const litryn_source *source;

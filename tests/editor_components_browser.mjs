@@ -97,7 +97,21 @@ try {
     await withEditorBrowser(browser, async (b) => {
         await b.viewport(1280, 800);
         await b.navigate(url);
-        await b.wait(() => b.evaluate('!!window.componentResults'));
+        // Together they take longer than one call to the browser may: they are waited for as long as
+        // one after another finishes.
+        let at = { finished: -1 };
+        const further = async () => {
+            const now = await b.evaluate(
+                '(r=>r?{finished:r.passed.length+r.failed.length,running:r.running,done:r.done}:null)(window.componentResults)',
+            );
+            if (!now || (!now.done && now.finished <= at.finished)) return false;
+            at = now;
+            return true;
+        };
+        while (!at.done)
+            await b.wait(further, 1200).catch((cause) => {
+                throw Error(`Component tests go on: ${JSON.stringify(at)}`, { cause });
+            });
         results = await b.evaluate('window.componentResults');
     });
     for (const name of results.passed) console.log(`ok - ${name}`);
