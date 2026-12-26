@@ -1065,6 +1065,7 @@ static bool rests_give_way(void)
     static const char cells[] = "h\n\nh\n\nr\n\nr\n\n" NOTE_LINES_6 "\n\nn\\newline()n";
     static const char lanes[] =
         "bb\\newline()b\\newline()b\\newline()b\n\n" NOTE_LINES_6 "\n\nn\\newline()n";
+    static const char row[] = "aa\n\naa\n\nn\\newline()n\n\nn";
     static const char beside[] = "bb bb bb\n\n" NOTE_LINES_6 "\n\nn\\newline()n";
     static const char balanced[] = "bb\n\nn\\newline()n\\newline()n\\newline()n\n\nn";
     static const char carried[] =
@@ -1263,6 +1264,21 @@ static bool rests_give_way(void)
          .holds = "4+7 0+1"},
         /* A split paragraph parts first. */
         {.text = lanes, .notes = 2, .lanes = 2, .extent = 85, .holds = "1+3 0+4 3+1"},
+        /* The notes of a split paragraph in a cell are its row's to place, as any cell's. */
+        {.text = row,
+         .notes = 2,
+         .marked = {1, 1},
+         .table = "rr",
+         .lanes = 2,
+         .extent = 65,
+         .holds = "2+2 0+1"},
+        {.text = row,
+         .notes = 2,
+         .marked = {0, 1},
+         .table = "rr",
+         .lanes = 2,
+         .extent = 65,
+         .holds = "2+2 0+1"},
         {.text = beside, .notes = 2, .wrapped = true, .extent = 85, .holds = "2+3 0+4 1+1"},
         {.text = balanced, .notes = 2, .balanced = true, .extent = 105, .holds = "1+2 0+3"},
         {.text = two,

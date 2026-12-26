@@ -368,11 +368,11 @@ typedef struct litryn_note_claim
 
 /* What is placed as one, as its notes ask: its logical bytes [start, end) and its paragraph (a
  * table row's closing one), of whose lines `before` stand before it and `lines` with it, its last
- * or not. */
+ * or not. `row`: a table's row; what a cell holds leaves its notes to it. */
 typedef struct litryn_note_text
 {
     size_t start, end, paragraph, before, lines;
-    bool last;
+    bool last, row;
 } litryn_note_text;
 
 /* The flow's own objects while the text is set (paragraph_objects.c). */

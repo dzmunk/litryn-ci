@@ -14,6 +14,7 @@ import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { openSourcePane, sourceTextPoint, withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
+import { caretMoves, pageCorner, samePlace } from './editor_page_caret.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -62,36 +63,8 @@ try {
             }
             await ready();
         };
-        // The page's selection, its focus's place in the text (the same in any publication of it,
-        // where a stop's number is not: pages made exact since number the stops apart) and the
-        // caret line drawn over the page: its top end, in the page's document coordinates, and its
-        // height; once the drawn caret stands where the engine's caret line is.
-        const read = () =>
-            b.evaluate(
-                `(()=>{const f=${frame},w=f.contentWindow,d=f.contentDocument,s=w.litrynPreview.selectionState().nativeSelection,c=d.querySelector('[data-native-edit=caret]'),m=c?.getScreenCTM(),ends=m&&[[c.x1,c.y1],[c.x2,c.y2]].map(([x,y])=>new w.DOMPoint(x.baseVal.value,y.baseVal.value).matrixTransform(m)).sort((a,b)=>a.y-b.y),drawn=w.litrynCaret.state();return{collapsed:s?.collapsed??null,focus:s?.focus??null,place:(([,f]=[])=>f?[f.target,f.page,f.logical,f.after].join(':'):null)(w.litrynPreview.selectionState().places??[]),x:ends?Math.round((ends[0].x+w.scrollX)*4)/4:null,y:ends?Math.round((ends[0].y+w.scrollY)*4)/4:null,h:ends?ends[1].y-ends[0].y:null,drawn:drawn?{x:Math.round(drawn.x*4)/4,y:Math.round(drawn.y*4)/4}:null}})()`,
-            );
-        const caret = async (what) => {
-            let c = null;
-            try {
-                await b.wait(async () => {
-                    c = await read();
-                    return c.x !== null && c.drawn?.x === c.x && c.drawn?.y === c.y;
-                });
-            } catch {
-                assert.fail(
-                    `${stage}: ${what}: the caret is drawn where it stands: ${JSON.stringify(c)}`,
-                );
-            }
-            return c;
-        };
+        const { read, caret, key } = caretMoves(b, () => stage);
         const sameLine = (a, c) => Math.abs(a.y - c.y) < 1;
-        const samePlace = (a, c) => sameLine(a, c) && Math.abs(a.x - c.x) < 1;
-        const key = async (name, modifiers = []) => {
-            const before = await read();
-            await b.key(name, modifiers);
-            await b.wait(async () => (await read()).place !== before.place);
-            return caret(`${modifiers.join('+')}${modifiers.length ? '+' : ''}${name}`);
-        };
         const ctrl = process.platform === 'darwin' ? 'Meta' : 'Control';
         // The caret before "auction", placed in Source and shown on the page.
         // Placed again (`at`, the first placing), the caret stands there, not where Undo left it.
@@ -117,15 +90,15 @@ try {
             }
             return caret('shown on the page');
         };
-        // The outlines painted now, and the boxes, in the page's document coordinates, of the
-        // glyphs painted with an outline not among `known`.
+        // The outlines painted now, and the boxes, from the first page's corner, of the glyphs
+        // painted with an outline not among `known`.
         const outlines = () =>
             b.evaluate(
                 `(()=>{const w=${frame}.contentWindow;return[...new Set(w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).map(g=>g.outline))]})()`,
             );
         const added = (known) =>
             b.evaluate(
-                `(()=>{const w=${frame}.contentWindow,svgs=w.document.querySelectorAll('svg.page'),known=new Set(${JSON.stringify(known)});return w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).filter(g=>g.ink&&!known.has(g.outline)).map(g=>{const m=svgs[g.page].getScreenCTM(),a=new w.DOMPoint(g.ink[0],g.ink[1]).matrixTransform(m),z=new w.DOMPoint(g.ink[2],g.ink[3]).matrixTransform(m);return{left:a.x+w.scrollX,right:z.x+w.scrollX,top:Math.min(a.y,z.y)+w.scrollY,bottom:Math.max(a.y,z.y)+w.scrollY}})})()`,
+                `(()=>{const w=${frame}.contentWindow,svgs=w.document.querySelectorAll('svg.page'),known=new Set(${JSON.stringify(known)}),o=${pageCorner}(w),x=w.scrollX-o.x,y=w.scrollY-o.y;return w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).filter(g=>g.ink&&!known.has(g.outline)).map(g=>{const m=svgs[g.page].getScreenCTM(),a=new w.DOMPoint(g.ink[0],g.ink[1]).matrixTransform(m),z=new w.DOMPoint(g.ink[2],g.ink[3]).matrixTransform(m);return{left:a.x+x,right:z.x+x,top:Math.min(a.y,z.y)+y,bottom:Math.max(a.y,z.y)+y}})})()`,
             );
         // Type "X" (a letter the example lacks) at the caret: it lands between "c" and "t" in the
         // source, and the caret is drawn right after it, wherever the balanced columns set the
@@ -153,7 +126,7 @@ try {
         // The page's point at a caret place, `dx` along its line, in the editor's coordinates.
         const point = (c, dx) =>
             b.evaluate(
-                `(()=>{const f=${frame},w=f.contentWindow,r=f.getBoundingClientRect();return{x:r.x+${c.x}-w.scrollX+${dx},y:r.y+${c.y}-w.scrollY+${c.h / 2}}})()`,
+                `(()=>{const f=${frame},w=f.contentWindow,r=f.getBoundingClientRect(),o=${pageCorner}(w);return{x:r.x+o.x-w.scrollX+${c.x + dx},y:r.y+o.y-w.scrollY+${c.y + c.h / 2}}})()`,
             );
 
         await b.viewport(1440, 1000);

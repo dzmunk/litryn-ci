@@ -781,11 +781,12 @@ static bool objects_apart(void)
     return true;
 }
 
-static bool objects_in_text(uint64_t from, uint64_t count)
+/* `count` random texts with objects: the one of seed `from` and every `apart`th after it. */
+static bool objects_in_text(uint64_t from, uint64_t count, uint64_t apart)
 {
     object_counts counts = {0};
-    for (uint64_t seed = from; seed < from + count; ++seed)
-        CHECK(object_flow_edits(seed, &counts));
+    for (uint64_t i = 0; i < count; ++i)
+        CHECK(object_flow_edits(from + i * apart, &counts));
     CHECK(counts.objects && counts.around && counts.kept && counts.floors && counts.failures &&
           counts.walked && counts.several);
     printf("PASS objects in text: %zu placed, %zu with text set again, %zu groups moved on, %zu "

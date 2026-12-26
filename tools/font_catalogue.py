@@ -353,7 +353,8 @@ def header(families, fallbacks):
 
 def download(url):
     """The bytes at `url`. A busy host (429 or 5xx) and a lost connection are tried again after each
-    of WAITS; any other answer, and the last try's, is the caller's."""
+    of WAITS, or as much later as the host asks; any other answer, and the last try's, is the
+    caller's."""
     for wait in (*WAITS, None):
         try:
             with urllib.request.urlopen(url, timeout=120) as response:
@@ -363,7 +364,7 @@ def download(url):
             if wait is None or (code is not None and code != 429 and code < 500):
                 raise
             asked = str(error.headers.get("Retry-After", "")) if code is not None else ""
-            wait = min(int(asked), 300) if asked.isdigit() else wait
+            wait = max(wait, min(int(asked), 300)) if asked.isdigit() else wait
             print(f"{url}: {error}; again in {wait} s", flush=True)
             time.sleep(wait)
 

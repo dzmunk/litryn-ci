@@ -102,9 +102,12 @@ class DownloadTests(unittest.TestCase):
     def test_download(self):
         lost = urllib.error.URLError("no route")
         self.assertEqual(self.download(b"face"), (b"face", []))
-        # A busy host and a lost connection are asked again, after the time the host names.
+        # A busy host and a lost connection are asked again, after the time the host names where that
+        # is longer: one that says "at once" is as busy then.
         self.assertEqual(self.download((429, {}), b"face"), (b"face", [c.WAITS[0]]))
         self.assertEqual(self.download((429, {"Retry-After": "7"}), b"face"), (b"face", [7]))
+        at_once = (503, {"Retry-After": "0"})
+        self.assertEqual(self.download(at_once, at_once, b"face"), (b"face", list(c.WAITS[:2])))
         self.assertEqual(self.download((503, {}), lost, b"face"), (b"face", list(c.WAITS[:2])))
         # A file that is not there is not, and a host busy to the last says so.
         gone, waits = self.download((404, {}), b"face")

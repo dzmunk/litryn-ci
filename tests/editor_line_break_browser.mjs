@@ -13,6 +13,7 @@ import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { openSourcePane, sourceTextPoint, withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
+import { caretMoves } from './editor_page_caret.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -65,34 +66,7 @@ try {
             }
             await ready();
         };
-        // The page's selection, its focus's place in the text (the same in any publication of it,
-        // where a stop's number is not: pages made exact since number the stops apart) and the
-        // caret line drawn over the page: its top end, in the page's document coordinates, and its
-        // height; once the drawn caret stands where the engine's caret line is.
-        const read = () =>
-            b.evaluate(
-                `(()=>{const f=${frame},w=f.contentWindow,d=f.contentDocument,s=w.litrynPreview.selectionState().nativeSelection,c=d.querySelector('[data-native-edit=caret]'),m=c?.getScreenCTM(),ends=m&&[[c.x1,c.y1],[c.x2,c.y2]].map(([x,y])=>new w.DOMPoint(x.baseVal.value,y.baseVal.value).matrixTransform(m)).sort((a,b)=>a.y-b.y),drawn=w.litrynCaret.state();return{collapsed:s?.collapsed??null,focus:s?.focus??null,place:(([,f]=[])=>f?[f.target,f.page,f.logical,f.after].join(':'):null)(w.litrynPreview.selectionState().places??[]),x:ends?Math.round((ends[0].x+w.scrollX)*4)/4:null,y:ends?Math.round((ends[0].y+w.scrollY)*4)/4:null,h:ends?ends[1].y-ends[0].y:null,drawn:drawn?{x:Math.round(drawn.x*4)/4,y:Math.round(drawn.y*4)/4}:null}})()`,
-            );
-        const caret = async (what) => {
-            let c = null;
-            try {
-                await b.wait(async () => {
-                    c = await read();
-                    return c.x !== null && c.drawn?.x === c.x && c.drawn?.y === c.y;
-                });
-            } catch {
-                assert.fail(
-                    `${stage}: ${what}: the caret is drawn where it stands: ${JSON.stringify(c)}`,
-                );
-            }
-            return c;
-        };
-        const key = async (name, modifiers = []) => {
-            const before = await read();
-            await b.key(name, modifiers);
-            await b.wait(async () => (await read()).place !== before.place);
-            return caret(`${modifiers.join('+')}${modifiers.length ? '+' : ''}${name}`);
-        };
+        const { read, caret, key } = caretMoves(b, () => stage);
         const ctrl = process.platform === 'darwin' ? 'Meta' : 'Control';
         // The caret placed in Source before `text` and shown on the page.
         const place = async (text) => {

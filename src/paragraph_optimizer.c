@@ -652,15 +652,14 @@ typedef struct line_try
 } line_try;
 
 /* A line's consumed interval owns the marks whose notes compete for the space
- * below it. A carry may keep them waiting. A cell leaves its notes to the row. The last line of a
- * paragraph shorter than its drop cap takes the cap's last lines too.
+ * below it. A carry may keep them waiting. The last line of a paragraph shorter than its drop cap
+ * takes the cap's last lines too.
  * Check and advance the same cursor for a fresh edge and a held line. */
 static litryn_result try_line(builder *b, litryn_optimizer_cursor *cursor, const wrap_where *where,
                               litryn_paragraph_vertical v, const line_try *t,
                               litryn_paragraph_flow_line *line, bool *placed)
 {
     const litryn_paragraph_flow *f = b->request->flow;
-    const bool row_cell = litryn_paragraph_flow_cell(f, t->paragraph) != 0;
     litryn_note_claim claim;
     litryn_layout_unit rest = 0;
     TRY(t->last ? litryn_optimizer_cap_rest(f, t->paragraph, t->ordinal + 1, &rest) : LITRYN_OK);
@@ -672,7 +671,7 @@ static litryn_result try_line(builder *b, litryn_optimizer_cursor *cursor, const
         return LITRYN_ERROR_LIMIT;
     }
     const litryn_note_text text = {.start = t->start,
-                                   .end = row_cell ? t->start : t->end,
+                                   .end = t->end,
                                    .paragraph = t->paragraph,
                                    .before = t->ordinal,
                                    .lines = t->ordinal + 1,
@@ -689,10 +688,7 @@ static litryn_result try_line(builder *b, litryn_optimizer_cursor *cursor, const
         return LITRYN_ERROR_LIMIT; /* In the virtual overset suffix, which has no end. */
     }
     cursor->used += rest;
-    if (!row_cell)
-    {
-        litryn_optimizer_note_place(b, cursor, &text, &claim);
-    }
+    litryn_optimizer_note_place(b, cursor, &text, &claim);
     return LITRYN_OK;
 }
 

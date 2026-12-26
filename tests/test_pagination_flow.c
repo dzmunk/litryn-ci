@@ -733,10 +733,12 @@ static void mark_lines(uint64_t *seed, made *m)
 /* A column of the thread, or past them the footnote area of one. */
 static size_t place_of(const built *b, const litryn_publishing_flow_line *line)
 {
+    if (line->column == SIZE_MAX)
+    {
+        return SIZE_MAX;
+    }
     const litryn_publishing_flow_column *c = &b->view.columns[line->column];
-    return line->column == SIZE_MAX ? SIZE_MAX
-           : c->area_of             ? MOST_COLUMNS + c->area_of
-                                    : line->column;
+    return c->area_of ? MOST_COLUMNS + c->area_of : line->column;
 }
 
 /* Whether two columns hold their text along the same path, or none. */

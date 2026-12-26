@@ -673,9 +673,10 @@ if(LITRYN_BUILD_TESTS)
         set_tests_properties(litryn.paragraph_optimizer_retirement_oracle.shards PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
         add_test(NAME litryn.paragraph_optimizer_desired_sides COMMAND litryn_paragraph_optimizer_tests --capacity-desired)
         set_tests_properties(litryn.paragraph_optimizer_desired_sides PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
-        # The default suite in shards, each holding at most one variant of the first-line search
-        # (a sanitized Debug tree took the whole suite in about 300 s); the check proves the
-        # shards take every unit once.
+        # The default suite in shards, each holding one unit of random texts with objects and at
+        # most one variant of the first-line search (a sanitized Debug tree takes the whole suite
+        # in about 65 minutes, the longest shard in about 16); the check proves the shards take
+        # every unit once.
         set(LITRYN_SUITE_SHARDS 6)
         foreach(shard RANGE 1 ${LITRYN_SUITE_SHARDS})
             add_test(NAME litryn.paragraph_optimizer.${shard}

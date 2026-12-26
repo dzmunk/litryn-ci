@@ -48,6 +48,12 @@ static bool active(const builder *b)
     return f && f->note_count;
 }
 
+/* Whether the text's notes are its own to place: a cell's are its row's. */
+static bool asks(const builder *b, const litryn_note_text *t)
+{
+    return active(b) && (t->row || !litryn_paragraph_flow_cell(flow_of(b), t->paragraph));
+}
+
 /* Note k's first line among the bodies' lines; k == note_count is their end. */
 static size_t note_first(const builder *b, size_t k)
 {
@@ -382,7 +388,7 @@ void litryn_optimizer_note_claimed(const builder *b, const cursor *c, const litr
                                    bool kept, litryn_note_claim *claim)
 {
     *claim = (litryn_note_claim){0};
-    if (!active(b) || t->start >= t->end)
+    if (!asks(b, t) || t->start >= t->end)
     {
         return;
     }
@@ -558,7 +564,7 @@ static void column_ends(builder *b, cursor *c)
 void litryn_optimizer_note_place(builder *b, cursor *c, const litryn_note_text *t,
                                  const litryn_note_claim *claim)
 {
-    if (!active(b))
+    if (!asks(b, t))
     {
         return;
     }
@@ -813,7 +819,8 @@ static litryn_result place_again(builder *b, cursor *c, litryn_paragraph_line_re
                                    .paragraph = p->input_paragraph,
                                    .before = cells ? 0 : i - p->first_line,
                                    .lines = cells ? 1 : line,
-                                   .last = last};
+                                   .last = last,
+                                   .row = cells};
     litryn_note_claim claim;
     b->notes_give = p->plan ? litryn_optimizer_plan_cut(p->plan)->notes
                             : litryn_optimizer_cut_of(b, p->input_paragraph).notes;

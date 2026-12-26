@@ -426,7 +426,8 @@ static litryn_result row_notes(builder *b, size_t pi, const litryn_optimizer_gro
         .end = ls[litryn_optimizer_active_index(b->result, lines - 1)].selected.consumed_boundary,
         .paragraph = pi,
         .lines = 1,
-        .last = true};
+        .last = true,
+        .row = true};
     litryn_note_claim claim;
     bool fits;
     end->used += reserved;

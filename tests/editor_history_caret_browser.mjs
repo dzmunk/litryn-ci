@@ -21,6 +21,7 @@ import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { openSourcePane, pageDrawn, withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
+import { pageCaret, samePlace } from './editor_page_caret.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -86,7 +87,7 @@ try {
         // (EDITOR_APP "Adoption and presentation").
         const caret = (drawn = false) =>
             b.evaluate(
-                `(async()=>{${drawn ? `await ${pageDrawn};` : ''}const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=f.contentDocument,c=d.querySelector('[data-native-edit=caret]'),v=${view},m=v.state.selection.main;if(!c||!w.litrynPreview.observe().nativeSelection)return{shown:false,source:[m.from,m.to],sourceFocused:v.hasFocus};const r=c.getBoundingClientRect();return{shown:true,x:Math.round((r.left+w.scrollX)*2)/2,y:Math.round((r.top+w.scrollY)*2)/2,visible:r.height>0&&r.top>=-0.5&&r.bottom<=f.clientHeight+0.5&&r.left>=-0.5&&r.right<=f.clientWidth+0.5,onPage:document.activeElement===f&&d.hasFocus()&&d.activeElement?.getAttribute('aria-label')==='Committed native text input',source:[m.from,m.to],sourceFocused:v.hasFocus};})()`,
+                `(async()=>{${drawn ? `await ${pageDrawn};` : ''}const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=f.contentDocument,c=d.querySelector('[data-native-edit=caret]'),v=${view},m=v.state.selection.main;if(!c||!w.litrynPreview.observe().nativeSelection)return{shown:false,source:[m.from,m.to],sourceFocused:v.hasFocus};const r=c.getBoundingClientRect();return{shown:true,line:${pageCaret}(w).line,visible:r.height>0&&r.top>=-0.5&&r.bottom<=f.clientHeight+0.5&&r.left>=-0.5&&r.right<=f.clientWidth+0.5,onPage:document.activeElement===f&&d.hasFocus()&&d.activeElement?.getAttribute('aria-label')==='Committed native text input',source:[m.from,m.to],sourceFocused:v.hasFocus};})()`,
             );
         // A caret placed by the edit or the history step that just landed.
         const placed = async () => {
@@ -96,7 +97,7 @@ try {
         };
         const same = (a, c, what) =>
             assert(
-                a.shown && c.shown && a.x === c.x && a.y === c.y,
+                a.shown && c.shown && samePlace(a.line, c.line),
                 `${stage}: ${what}: ${JSON.stringify({ have: a, want: c })}`,
             );
         const onPage = (c, what) => {

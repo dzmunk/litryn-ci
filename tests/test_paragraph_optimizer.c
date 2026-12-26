@@ -8134,21 +8134,7 @@ static bool measured_search(void)
         cleanup(&s);
     }
     puts("PASS variable-measure exhaustive objective, forced boundaries and exact plan reuse");
-    return resumed_search() && converges_past_the_edit() && grafted_search() &&
-           resumed_random_paragraphs() && dead_starts_end_a_failed_pass() && kept_line_origins() &&
-           origin_churn() && resumed_long_word() &&
-           a_search_that_selects_nothing_keeps_no_steps() &&
-           a_search_that_restarts_is_kept_to_there() && resumed_large_offset() &&
-           measured_reuse_scope() && measured_refinement() && region_top_spacing() &&
-           first_line_indents() && explicit_region_transitions() &&
-           continuing_region_transitions() && region_search() && line_oriented_search() &&
-           paragraph_composers() && repeated_regions() && leading_first_lines() &&
-           changed_rooms() && kept_regions() && short_runs_stand() && column_balance() &&
-           keep_groups_keep_their_breaks() && split_lanes() && span_bands() && grid_lines() &&
-           footnote_areas() && footnote_balance() && notes_below_text() && table_cells_stand() &&
-           keep_released() && note_edited() && texts_change() && tables_edited() &&
-           paragraphs_again() && placements_are_bounded() && free_and_beside_every() &&
-           object_finds_room() && objects_in_text(0, 60) && objects_apart();
+    return true;
 }
 
 #ifdef LITRYN_TEST_HARFBUZZ
@@ -8508,18 +8494,6 @@ static bool expansion_immutability(void)
 #include "paragraph_optimizer_whole_line_cases.h"
 #endif
 
-/* The default mode's units, which ctest runs in shards (shard_selected): the measured-search
- * cases, each variant of the first-line search's (by far the slowest), the rest, and with HarfBuzz
- * its shaped cases. */
-enum
-{
-#ifdef LITRYN_TEST_HARFBUZZ
-    SUITE_UNITS = FIRST_LINE_VARIANTS + 3
-#else
-    SUITE_UNITS = FIRST_LINE_VARIANTS + 2
-#endif
-};
-
 /* `hyphenate-limit` and `hyphenate-zone` (LANGUAGE §6): no automatic hyphen after that many
  * consecutive lines ending in one, nor where the line ended before its word would leave the zone
  * or less empty. Over widths, limits and zones the exact build, the interactive route (with and
@@ -8785,27 +8759,109 @@ static bool hyphen_free_first(void)
     return true;
 }
 
+static bool long_paragraph_whole(void)
+{
+    return long_paragraph(64);
+}
+
+#ifdef LITRYN_TEST_HARFBUZZ
+static bool harfbuzz_prefix_chains(void)
+{
+    return harfbuzz_prefix_chain(false, false) && harfbuzz_prefix_chain(true, false) &&
+           harfbuzz_prefix_chain(true, true);
+}
+#endif
+
+/* The default mode's units, which ctest runs in shards (shard_selected), after the random texts
+ * with objects, which take longest, and each variant of the first-line search. */
+static bool (*const suite_cases[])(void) = {
+    measured_search,
+    equal_score_tie,
+    long_keep_with_next,
+    fitness_penalty,
+    terminal_and_plan_validation,
+    penalties,
+    hyphen_free_first,
+    patches,
+    prefix_identity,
+    failures,
+    locality,
+    greedy_equivalence,
+    long_paragraph_whole,
+    arithmetic,
+    global,
+    automatic,
+    oracle_matrix,
+    hyphenate_limits,
+    justified_last_lines,
+    resumed_search,
+    converges_past_the_edit,
+    grafted_search,
+    resumed_random_paragraphs,
+    dead_starts_end_a_failed_pass,
+    kept_line_origins,
+    origin_churn,
+    resumed_long_word,
+    a_search_that_selects_nothing_keeps_no_steps,
+    a_search_that_restarts_is_kept_to_there,
+    resumed_large_offset,
+    measured_reuse_scope,
+    measured_refinement,
+    region_top_spacing,
+    first_line_indents,
+    explicit_region_transitions,
+    continuing_region_transitions,
+    region_search,
+    line_oriented_search,
+    paragraph_composers,
+    repeated_regions,
+    leading_first_lines,
+    changed_rooms,
+    kept_regions,
+    short_runs_stand,
+    column_balance,
+    keep_groups_keep_their_breaks,
+    split_lanes,
+    span_bands,
+    grid_lines,
+    footnote_areas,
+    footnote_balance,
+    notes_below_text,
+    table_cells_stand,
+    keep_released,
+    note_edited,
+    texts_change,
+    tables_edited,
+    paragraphs_again,
+    placements_are_bounded,
+    free_and_beside_every,
+    object_finds_room,
+    objects_apart,
+#ifdef LITRYN_TEST_HARFBUZZ
+    harfbuzz_optimizer,
+    harfbuzz_prepared_optimizer,
+    harfbuzz_prefix_chains,
+#endif
+};
+
+enum
+{
+    OBJECT_UNITS = 6, /* Each ten random texts with objects. */
+    SUITE_CASES = sizeof(suite_cases) / sizeof(*suite_cases),
+    SUITE_UNITS = OBJECT_UNITS + FIRST_LINE_VARIANTS + SUITE_CASES
+};
+
 static bool optimizer_suite(shard_selection *selection)
 {
-    if (shard_selected(selection) && !measured_search())
-        return false;
+    for (uint64_t i = 0; i < OBJECT_UNITS; ++i)
+        if (shard_selected(selection) && !objects_in_text(i, 10, OBJECT_UNITS))
+            return false;
     for (unsigned variant = 0; variant < FIRST_LINE_VARIANTS; ++variant)
         if (shard_selected(selection) && !first_line_breaks(variant))
             return false;
-    if (shard_selected(selection) &&
-        (!equal_score_tie() || !long_keep_with_next() || !fitness_penalty() ||
-         !terminal_and_plan_validation() || !penalties() || !hyphen_free_first() || !patches() ||
-         !prefix_identity() || !failures() || !locality() || !greedy_equivalence() ||
-         !long_paragraph(64) || !arithmetic() || !global() || !automatic() || !oracle_matrix() ||
-         !hyphenate_limits() || !justified_last_lines()))
-        return false;
-#ifdef LITRYN_TEST_HARFBUZZ
-    if (shard_selected(selection) &&
-        (!harfbuzz_optimizer() || !harfbuzz_prepared_optimizer() ||
-         !harfbuzz_prefix_chain(false, false) || !harfbuzz_prefix_chain(true, false) ||
-         !harfbuzz_prefix_chain(true, true)))
-        return false;
-#endif
+    for (size_t i = 0; i < SUITE_CASES; ++i)
+        if (shard_selected(selection) && !suite_cases[i]())
+            return false;
     if (!selection->taken)
     {
         printf("optimizer suite fingerprint=%016llx\n", (unsigned long long)suite);
@@ -8819,7 +8875,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--kept-line-origins"))
         return kept_line_origins() ? 0 : 1;
     if (argc == 4 && !strcmp(argv[1], "--objects-in-text"))
-        return objects_in_text(strtoull(argv[2], NULL, 10), strtoull(argv[3], NULL, 10)) ? 0 : 1;
+        return objects_in_text(strtoull(argv[2], NULL, 10), strtoull(argv[3], NULL, 10), 1) ? 0 : 1;
     if (argc == 4 && !strcmp(argv[1], "--free-and-beside"))
         return free_and_beside(strtoull(argv[2], NULL, 10), strtoull(argv[3], NULL, 10)) ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--footnotes"))

@@ -6,7 +6,7 @@
 // - Shift+Ctrl+Home after it, which keeps the selection's other end there;
 // - Select All, which asks for its far end's page;
 // - Show on Page from Source, at the story's last paragraph;
-// - Page Down, pressed from the first page until it goes past the exact pages;
+// - Page Down, pressed from the first page past the exact pages, and twice more at once;
 // - Right onto the end of the last exact page's last line, whose paragraph goes on;
 // - a click on a blank page, which waits on that page, and text typed at once after it.
 // A word a double click chose, and a paragraph a triple click chose, still extend by that unit at a
@@ -159,6 +159,16 @@ try {
             b.evaluate(
                 `(async()=>{const p=document.querySelector(${frame})?.contentWindow?.litrynPreview,target=p?.commandSelection(p.publication);if(!target||!window.__owner)return [-1,-1];const r=await fetch('reveal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...window.__owner,document:target[0],revision:p.identity.revision,kind:'format',visual:true,component:false,target,from:0,to:0,wrapper:0,state:0})});const at=r.ok?(await r.json()).postSelection:null;if(!at)return [-1,-1];return BigInt(target[8])>BigInt(target[9])?[at.to,at.from]:[at.from,at.to];})()`,
             );
+        // The selection once a key has moved it from `was`. None can be read while a publication
+        // is being shown, which is no move.
+        const movedFrom = async (was) => {
+            let now;
+            await b.wait(async () => {
+                now = await selection();
+                return now[0] >= 0 && JSON.stringify(now) !== JSON.stringify(was);
+            });
+            return now;
+        };
         // The screen point of each inked glyph of page `page`, scrolled into view, in reading
         // order: by line, then along it.
         const glyphs = (page) =>
@@ -334,48 +344,55 @@ try {
             await ready();
         }
 
-        // Page Down from the first page until it goes past the pages made exact, then the same
-        // presses in the document made whole.
-        opened = await openHeld();
-        let presses = 0;
-        let landed;
-        {
+        // Page Down from the first page on in the document made whole, then the same presses with
+        // the pages past the first ones pending: until one goes past those, then two at once, the
+        // second made while the first waits for its page. All land where they do on whole pages.
+        const goDown = async (last) => {
             const start = await pageAt(0, 0.3, 0.15);
             await b.click(start.x, start.y);
             await b.wait(async () => (await sections()).focusPage === 0);
+            const at = [await selection()];
+            do {
+                await b.key('PageDown');
+                at.push(await movedFrom(at.at(-1)));
+            } while (!(await last(at)));
+            return at;
+        };
+        const whole = await goDown((at) => at.length === 8);
+        opened = await openHeld();
+        {
             const exact = opened.marked[0];
             await recordPlacing();
-            for (let page = 0; page < exact && presses < 12; presses++) {
-                const was = await selection();
-                await b.key('PageDown');
-                await b.wait(async () => JSON.stringify(await selection()) !== JSON.stringify(was));
-                page = (await sections()).focusPage;
+            const at = await goDown(async () => (await sections()).focusPage >= exact);
+            const place = whole[at.length + 1];
+            check(place, 'Page Down goes past the exact pages: ' + JSON.stringify([at, whole]));
+            await b.key('PageDown');
+            await b.key('PageDown');
+            let landed = at.at(-1);
+            while (JSON.stringify(landed) !== JSON.stringify(place)) {
+                const next = await movedFrom(landed);
+                check(
+                    whole.some((stop) => JSON.stringify(stop) === JSON.stringify(next)),
+                    'Page Down lands where it does with every page exact: ' +
+                        JSON.stringify([at, next, whole]),
+                );
+                landed = next;
             }
             const log = await placed();
             check(
-                presses > 0 && log.at(-1)[0] >= exact && !early(log, exact),
+                log.at(-1)[0] >= exact && !early(log, exact),
                 'Page Down onto a pending page places its caret only once its page is exact: ' +
                     JSON.stringify(log),
             );
+            check(
+                JSON.stringify(at) === JSON.stringify(whole.slice(0, at.length)),
+                'Page Down lands where it does with every page exact: ' +
+                    JSON.stringify([at, whole]),
+            );
             await b.evaluate('delete window.litrynCompletionHeld');
             await ready();
-            landed = await selection();
+            assert.deepEqual(await selection(), place, 'the pages left over move no caret');
             await paintMatches();
-        }
-        {
-            const start = await pageAt(0, 0.3, 0.15);
-            await b.click(start.x, start.y);
-            await b.wait(async () => (await sections()).focusPage === 0);
-            for (let i = 0; i < presses; i++) {
-                const was = await selection();
-                await b.key('PageDown');
-                await b.wait(async () => JSON.stringify(await selection()) !== JSON.stringify(was));
-            }
-            check(
-                JSON.stringify(await selection()) === JSON.stringify(landed),
-                `Page Down ×${presses} lands where it does with every page exact: ` +
-                    JSON.stringify([landed, await selection()]),
-            );
         }
 
         // Right onto the end of the last exact page's last line, the paragraph going on: the place
@@ -392,7 +409,7 @@ try {
             for (const key of ['End', 'ArrowLeft', 'ArrowRight']) {
                 const was = await selection();
                 await b.key(key);
-                await b.wait(async () => JSON.stringify(await selection()) !== JSON.stringify(was));
+                await movedFrom(was);
             }
             return [(await sections()).focusPage, await selection()];
         };
@@ -436,9 +453,7 @@ try {
                 ]) {
                     const was = await selection();
                     await b.key(key, held);
-                    await b.wait(
-                        async () => JSON.stringify(await selection()) !== JSON.stringify(was),
-                    );
+                    await movedFrom(was);
                 }
                 const [place] = await selection();
                 await b.key('Delete', [modifier]);

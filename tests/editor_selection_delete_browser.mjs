@@ -11,6 +11,7 @@ import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
+import { pageCaret, samePlace } from './editor_page_caret.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -66,12 +67,7 @@ try {
             }
             await ready();
         };
-        // The page's selection, the top of the engine's caret line and of the caret drawn over
-        // the page, each in the page's document coordinates.
-        const caret = () =>
-            b.evaluate(
-                `(()=>{const f=${frame},w=f.contentWindow,d=f.contentDocument,s=w.litrynPreview.selectionState().nativeSelection,c=d.querySelector('[data-native-edit=caret]'),m=c?.getScreenCTM(),ends=m&&[[c.x1,c.y1],[c.x2,c.y2]].map(([x,y])=>new w.DOMPoint(x.baseVal.value,y.baseVal.value).matrixTransform(m)).sort((a,b)=>a.y-b.y),drawn=w.litrynCaret.state();return{selection:s?{collapsed:s.collapsed,anchor:s.anchor,focus:s.focus}:null,line:ends?{x:Math.round((ends[0].x+w.scrollX)*4)/4,y:Math.round((ends[0].y+w.scrollY)*4)/4}:null,drawn:drawn?{x:Math.round((drawn.x)*4)/4,y:Math.round(drawn.y*4)/4}:null}})()`,
-            );
+        const caret = () => b.evaluate(`${pageCaret}(${frame}.contentWindow)`);
         // The page's inked glyphs in reading order (by line, then along it), each with its
         // screen point near its left or right edge and its line.
         const glyphs = () =>
@@ -84,8 +80,6 @@ try {
             assert(index < g.length, `${stage}: a glyph for character ${at}`);
             return g[index];
         };
-        const near = (a, c) =>
-            !!a && !!c && Math.abs(a.x - c.x) <= 0.75 && Math.abs(a.y - c.y) <= 0.75;
 
         await b.viewport(1440, 1000);
         await b.navigate(app.url);
@@ -145,7 +139,7 @@ try {
                     return (
                         want.selection?.collapsed === true &&
                         !!want.line &&
-                        near(want.drawn, want.line)
+                        samePlace(want.drawn, want.line)
                     );
                 });
             } catch {
@@ -173,8 +167,8 @@ try {
                     return (
                         have.selection?.collapsed === true &&
                         have.selection.anchor === have.selection.focus &&
-                        (!same || near(have.line, want.line)) &&
-                        near(have.drawn, have.line)
+                        (!same || samePlace(have.line, want.line)) &&
+                        samePlace(have.drawn, have.line)
                     );
                 });
             } catch {
