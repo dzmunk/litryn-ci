@@ -1,0 +1,235 @@
+#include "edit_general_internal.h"
+
+/* Where a command written round a paragraph of the source opens and closes, and what stands beside
+ * it. */
+
+/* What stands nearest a place in a body on one side of it: the first part there that shows
+ * anything, none of spacing, comments and what takes no room. */
+typedef struct shown_part
+{
+    part_walk part;
+    bool edge;      /* Nothing there does: `part` is the body's own brace, or none. */
+    bool parted;    /* A blank line stands between. */
+    bool commented; /* A comment does. */
+} shown_part;
+
+/* That of the body `body` after the place `at`, or before it. */
+static shown_part shown_beside(const general_context *c, size_t body, size_t at, bool after)
+{
+    shown_part s = {.part = litryn_general_part_beside(c, body, at, after)};
+    for (;; litryn_general_part_next(c, &s.part))
+    {
+        const litryn_syntax_node_info *const info = &s.part.info;
+        s.edge = s.part.id == LITRYN_SYNTAX_NONE || info->kind == LITRYN_SYNTAX_TOKEN;
+        if (s.edge)
+        {
+            return s;
+        }
+        const size_t first = info->start;
+        const size_t last = first + info->length;
+        if (!blank_between(c, after && first < at ? at : first, !after && last > at ? at : last))
+        {
+            const bool comment =
+                info->kind == LITRYN_SYNTAX_COMMENT || info->kind == LITRYN_SYNTAX_TRIVIA;
+            if (!comment && litryn_general_call_stand(c, s.part.id, info) != CALL_BESIDE)
+            {
+                return s;
+            }
+            s.commented = s.commented || comment;
+        }
+        s.parted = s.parted || info->kind == LITRYN_SYNTAX_BLANK_LINE;
+    }
+}
+
+/* Whether the scope `s` shows nothing on one side of the place `at` in its body. */
+static bool scope_edge(const general_context *c, const scope *s, size_t at, bool after)
+{
+    if (s->literal)
+    {
+        return after ? blank_between(c, at, s->close_start) : blank_between(c, s->open_end, at);
+    }
+    return shown_beside(c, s->body, at, after).edge;
+}
+
+bool litryn_general_among_lines(const general_context *c, size_t call)
+{
+    static const char *const ending[] = {"heading",  "block",    "title", "author",
+                                         "contents", "endnotes", "break", "blankline"};
+    char name[GENERAL_NAME];
+    return !name_is(name, litryn_general_command_name(c, call, name), ending,
+                    sizeof(ending) / sizeof(*ending));
+}
+
+/* What stands right beside the place `at` of `body`, on the side `after` it or before: past the
+ * blocks that may stand among a paragraph's lines, to the text such a paragraph goes on with. */
+static litryn_general_beside text_beside(const general_context *c, size_t body, size_t at,
+                                         bool after)
+{
+    litryn_general_beside out = LITRYN_GENERAL_BESIDE_NONE;
+    for (;;)
+    {
+        const shown_part s = shown_beside(c, body, at, after);
+        if (s.edge || s.parted)
+        {
+            return out;
+        }
+        if (!litryn_general_paragraph_stop(c, s.part.id, &s.part.info))
+        {
+            return out ? LITRYN_GENERAL_BESIDE_WITHIN : LITRYN_GENERAL_BESIDE_TEXT;
+        }
+        if (litryn_general_call_stand(c, s.part.id, &s.part.info) != CALL_APART ||
+            !litryn_general_among_lines(c, s.part.id))
+        {
+            return out;
+        }
+        out = LITRYN_GENERAL_BESIDE_BLOCK;
+        at = after ? s.part.info.start + s.part.info.length : s.part.info.start;
+    }
+}
+
+litryn_result litryn_general_edit_paragraph(const litryn_source *source, litryn_u64 revision,
+                                            const litryn_syntax_tree *syntax, size_t from,
+                                            size_t to, litryn_general_paragraph *out)
+{
+    if (!source || !syntax || !out || from > to || to > litryn_source_length(source))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = (litryn_general_paragraph){.start = SIZE_MAX, .end = SIZE_MAX};
+    general_context c;
+    scope_path at[2];
+    litryn_result r = litryn_general_context_of(source, revision, syntax, &c);
+    r = r == LITRYN_OK ? litryn_general_path_of(&c, from, &at[0]) : r;
+    r = r == LITRYN_OK ? litryn_general_path_of(&c, to, &at[1]) : r;
+    if (r != LITRYN_OK || at[0].overflow || at[1].overflow || at[0].margin)
+    {
+        return r;
+    }
+    size_t common = 0;
+    while (common < at[0].depth && common < at[1].depth &&
+           at[0].at[common].node == at[1].at[common].node)
+    {
+        ++common;
+    }
+    /* Out of what opens or closes within the paragraph, then of what holds nothing but it. */
+    size_t edge[2] = {from, to};
+    for (unsigned side = 0; side < 2; ++side)
+    {
+        for (size_t i = at[side].depth; i > common; --i)
+        {
+            const scope *const s = &at[side].at[i - 1];
+            if (!scope_edge(&c, s, edge[side], side))
+            {
+                return LITRYN_OK;
+            }
+            edge[side] = side ? s->end : s->start;
+        }
+    }
+    for (const scope *s; common; --common)
+    {
+        s = &at[0].at[common - 1];
+        if ((s->kind != SCOPE_INLINE && s->kind != SCOPE_LITERAL) ||
+            !scope_edge(&c, s, edge[0], false) || !scope_edge(&c, s, edge[1], true))
+        {
+            break;
+        }
+        edge[0] = s->start;
+        edge[1] = s->end;
+    }
+    const scope *const in = common ? &at[0].at[common - 1] : NULL;
+    if (!in || in->kind == SCOPE_INLINE || in->kind == SCOPE_LITERAL || in->kind == SCOPE_VERBATIM)
+    {
+        return LITRYN_OK;
+    }
+    if (in->literal)
+    {
+        out->start = edge[0]; /* All the text of a literal group is one paragraph. */
+        out->end = edge[1];
+        return LITRYN_OK;
+    }
+    const part_walk own = litryn_general_part_beside(&c, in->body, edge[0], true);
+    const bool block = own.id != LITRYN_SYNTAX_NONE && own.info.start == edge[0] &&
+                       litryn_general_call_stand(&c, own.id, &own.info) == CALL_APART;
+    if (!block)
+    {
+        out->start = litryn_general_paragraph_edge(&c, in->body, edge[0], false);
+        out->end = litryn_general_paragraph_edge(&c, in->body, edge[1], true);
+        return LITRYN_OK;
+    }
+    const shown_part before = shown_beside(&c, in->body, edge[0], false);
+    const shown_part after = shown_beside(&c, in->body, edge[1], true);
+    *out = (litryn_general_paragraph){.start = edge[0],
+                                      .end = edge[1],
+                                      .beside = {text_beside(&c, in->body, edge[0], false),
+                                                 text_beside(&c, in->body, edge[1], true)},
+                                      .alone = before.edge && after.edge && !before.commented &&
+                                               !after.commented};
+    return LITRYN_OK;
+}
+
+litryn_result litryn_general_edit_beside(const litryn_source *source, litryn_u64 revision,
+                                         const litryn_syntax_tree *syntax, size_t at, bool after,
+                                         litryn_general_beside *out)
+{
+    if (!source || !syntax || !out || at > litryn_source_length(source))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = LITRYN_GENERAL_BESIDE_NONE;
+    general_context c;
+    scope_path path;
+    litryn_result r = litryn_general_context_of(source, revision, syntax, &c);
+    r = r == LITRYN_OK ? litryn_general_path_of(&c, at, &path) : r;
+    if (r == LITRYN_OK && path.depth && !path.overflow)
+    {
+        const scope *const in = &path.at[path.depth - 1];
+        *out = !in->literal                    ? text_beside(&c, in->body, at, after)
+               : scope_edge(&c, in, at, after) ? LITRYN_GENERAL_BESIDE_NONE
+                                               : LITRYN_GENERAL_BESIDE_TEXT;
+    }
+    return r;
+}
+
+litryn_result litryn_general_edit_comments_only(const litryn_source *source, litryn_u64 revision,
+                                                const litryn_syntax_tree *syntax, size_t from,
+                                                size_t to, bool *out)
+{
+    if (!source || !syntax || !out || from > to || to > litryn_source_length(source))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    general_context c;
+    span notes;
+    const litryn_result r = litryn_general_context_of(source, revision, syntax, &c);
+    *out = r == LITRYN_OK && litryn_general_notes_alone(&c, from, to, &notes);
+    return r;
+}
+
+litryn_result litryn_general_edit_single(const litryn_source *source, litryn_u64 revision,
+                                         const litryn_syntax_tree *syntax, size_t at, bool *out)
+{
+    if (!source || !syntax || !out || at > litryn_source_length(source))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = true;
+    general_context c;
+    scope_path path;
+    litryn_result r = litryn_general_context_of(source, revision, syntax, &c);
+    r = r == LITRYN_OK ? litryn_general_path_of(&c, at, &path) : r;
+    if (r != LITRYN_OK || path.overflow || !path.depth || path.at[path.depth - 1].literal)
+    {
+        return r;
+    }
+    const scope *const in = &path.at[path.depth - 1];
+    const shown_part first = shown_beside(&c, in->body, in->open_end, true);
+    if (!first.edge)
+    {
+        const litryn_syntax_node_info *const info = &first.part.info;
+        const size_t end = litryn_general_paragraph_stop(&c, first.part.id, info)
+                               ? info->start + info->length
+                               : litryn_general_paragraph_edge(&c, in->body, info->start, true);
+        *out = shown_beside(&c, in->body, end, true).edge;
+    }
+    return LITRYN_OK;
+}

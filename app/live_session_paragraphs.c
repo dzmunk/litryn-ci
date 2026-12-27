@@ -1,0 +1,714 @@
+/* The paragraphs a selection reaches as Properties, the toolbars and the menus show them: the
+ * composition they are set in and what gives it, and what is written round them: their scopes, a
+ * list, a caption, an element that takes a number, and a link or a table round the words. */
+#include "edit_general.h"
+#include "live_session_internal.h"
+#include "live_session_text_formats.h"
+#include <string.h>
+
+/* What a selection takes ------------------------------------------------------------------- */
+
+bool litryn_live_paragraph_noted(const litryn_evaluated_snapshot *view, litryn_text_cursor *placed,
+                                 litryn_typography_cursor *contexts, size_t paragraph)
+{
+    const size_t at = litryn_text_paragraph_at(&view->records, placed, paragraph).context;
+    return litryn_typography_note_round(view->contexts, contexts, at, false) !=
+           LITRYN_TYPOGRAPHY_NONE;
+}
+
+size_t litryn_live_paragraphs_taken_next(litryn_live_paragraphs_taken *t, size_t paragraph)
+{
+    do
+    {
+        ++paragraph;
+    } while (!t->notes && paragraph <= t->last &&
+             litryn_live_paragraph_noted(t->view, &t->placed, &t->contexts, paragraph));
+    return paragraph;
+}
+
+litryn_result litryn_live_paragraphs_taken_get(const native_selection *proof,
+                                               litryn_live_paragraphs_taken *out)
+{
+    const litryn_evaluated_snapshot *const view = &proof->view;
+    const size_t ends[2] = {litryn_live_selection_paragraph(proof, proof->first_target),
+                            litryn_live_selection_paragraph(proof, proof->last_target)};
+    const bool back = ends[1] < ends[0]; /* The ends are in the source's order. */
+    *out = (litryn_live_paragraphs_taken){.view = view, .first = ends[back], .last = ends[!back]};
+    if (out->last >= view->paragraph_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* The last of several is one only where text of its own is selected, not just what a command
+     * writes before it, a heading's number say. */
+    const size_t start = litryn_text_paragraph_get(&view->records, out->last).logical_start;
+    const size_t until = proof->logical + proof->logical_length;
+    size_t text[2];
+    if (out->last > out->first &&
+        (until <= start || !litryn_live_targets_within(&proof->owner->edits, start, until, text)))
+    {
+        --out->last;
+    }
+    out->notes = litryn_live_paragraph_noted(view, &out->placed, &out->contexts, out->first);
+    while (!out->notes &&
+           litryn_live_paragraph_noted(view, &out->placed, &out->contexts, out->last))
+    {
+        --out->last;
+    }
+    return LITRYN_OK;
+}
+
+/* The composition paragraphs are set in ------------------------------------------------------ */
+
+/* Compare the closed semantic values, never padding or borrowed identities. */
+static unsigned composition_difference(const litryn_composition_spec *a,
+                                       const litryn_composition_spec *b)
+{
+    unsigned different = 0;
+#define DIFFERENT(field, member) \
+    do \
+    { \
+        if (a->member != b->member) \
+            different |= 1u << (field); \
+    } while (0)
+    DIFFERENT(LITRYN_COMPOSITION_ALIGNMENT, justify);
+    DIFFERENT(LITRYN_COMPOSITION_ALIGNMENT, placement);
+    DIFFERENT(LITRYN_COMPOSITION_HYPHENATION, hyphenation);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        DIFFERENT(LITRYN_COMPOSITION_WORD_SPACING_MIN + i, word_spacing[i]);
+        DIFFERENT(LITRYN_COMPOSITION_GLYPH_SCALING_MIN + i, glyph_scaling[i]);
+        DIFFERENT(LITRYN_COMPOSITION_LETTER_SPACING_MIN + i, letter_spacing[i]);
+    }
+    DIFFERENT(LITRYN_COMPOSITION_PROTRUSION, protrusion);
+    DIFFERENT(LITRYN_COMPOSITION_DIRECTION, direction);
+    DIFFERENT(LITRYN_COMPOSITION_COMPOSER, composer);
+    DIFFERENT(LITRYN_COMPOSITION_PROTRUSION_AMOUNTS, protrusion_amounts);
+    for (size_t i = 0; i < sizeof(a->scoring) / sizeof(*a->scoring); ++i)
+    {
+        DIFFERENT(LITRYN_COMPOSITION_LINE_PENALTY + i, scoring[i]);
+    }
+#undef DIFFERENT
+    return different;
+}
+
+/* A paragraph scope a script made (doc.block): its composition is typography's, resolved where it
+ * was made over everything outside it. */
+static bool generated_scope(const litryn_typography_context *c, size_t at)
+{
+    return at && c && c->identity.domain == LITRYN_FLOW_GENERATED &&
+           c->paragraph_composition.present;
+}
+
+/* The scope enclosing the scope `at`: its parent's, zero for none. */
+static size_t scope_round(const litryn_evaluated_snapshot *v, size_t at)
+{
+    return litryn_evaluated_scope(
+        v, litryn_typography_parent(v->contexts, litryn_evaluated_context(v, at), at));
+}
+
+/* The paragraph scopes enclosing `context`'s own, the outermost first (LANGUAGE §6 step 4),
+ * each its style and own options as typography read them; *out is allocated when *count is
+ * nonzero. A scope a script made has its style and its resolved composition (generated_scope) in
+ * place of own options. */
+static litryn_result enclosing_layers(litryn_allocator a, const litryn_evaluated_snapshot *v,
+                                      size_t context, litryn_composition_layer **out, size_t *count)
+{
+    *out = NULL;
+    *count = 0;
+    const size_t own = litryn_evaluated_scope(v, context);
+    size_t n = 0;
+    for (size_t at = own; at && at < v->context_count;)
+    {
+        const size_t next = scope_round(v, at);
+        if (next >= at)
+        {
+            if (next)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            break;
+        }
+        n += next != 0;
+        at = next;
+    }
+    if (!n)
+    {
+        return LITRYN_OK;
+    }
+    litryn_composition_layer *layers = NULL;
+    if (n > SIZE_MAX / sizeof(*layers))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    litryn_result r = litryn_allocate(a, n * sizeof(*layers), _Alignof(litryn_composition_layer),
+                                      (void **)&layers);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    size_t i = n;
+    for (size_t at = own; i; at = scope_round(v, at))
+    {
+        if (at == own)
+        {
+            continue;
+        }
+        const litryn_typography_context *c = litryn_evaluated_context(v, at);
+        const bool made = generated_scope(c, at);
+        layers[--i] = (litryn_composition_layer){
+            .style = c->paragraph_style[0] ? c->paragraph_style : NULL,
+            .local = made ? litryn_authored_handle_null() : c->local_composition,
+            .generated = made ? &c->paragraph_composition : NULL};
+    }
+    *out = layers;
+    *count = n;
+    return LITRYN_OK;
+}
+
+static litryn_result paragraph_settings(litryn_live_session *s, litryn_live_edit_target id,
+                                        litryn_live_composition_state *out,
+                                        litryn_live_paragraph_chain *chain)
+{
+    if (!out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    native_selection proof;
+    litryn_result r = litryn_live_selection_get(s, id, &proof);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    litryn_live_paragraphs_taken taken;
+    litryn_publishing_report graph = {0};
+    r = litryn_live_paragraphs_taken_get(&proof, &taken);
+    r = r == LITRYN_OK ? litryn_live_graph_build(s, proof.owner->edits.identity.source_id, &graph)
+                       : r;
+    litryn_publishing_view view;
+    if (r == LITRYN_OK)
+    {
+        r = graph.outcome == LITRYN_PUBLISHING_READY ? litryn_publishing_get(graph.result, &view)
+                                                     : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    size_t story = SIZE_MAX;
+    if (r == LITRYN_OK)
+    {
+        for (size_t i = 0; i < view.story_count; ++i)
+        {
+            if (litryn_authored_handle_equal(
+                    litryn_publishing_story_at(graph.result, i).definition->body,
+                    proof.view.story_content))
+            {
+                if (story != SIZE_MAX)
+                {
+                    r = LITRYN_ERROR_INVALID_ARGUMENT;
+                    break;
+                }
+                story = i;
+            }
+        }
+        if (story == SIZE_MAX)
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    litryn_live_composition_state state = {0};
+    /* A paragraph's settings are its context's: each distinct context resolves once, under its
+     * own per-declaration budget, so any selection costs its contexts, not its paragraphs
+     * (DEVELOPMENT "No artificial limits"). */
+    bool *seen = NULL;
+    if (r == LITRYN_OK && proof.view.context_count)
+    {
+        r = litryn_allocate(s->allocator, proof.view.context_count, 1, (void **)&seen);
+        if (r == LITRYN_OK)
+        {
+            memset(seen, 0, proof.view.context_count);
+        }
+    }
+    for (size_t i = taken.first; r == LITRYN_OK && i <= taken.last;
+         i = litryn_live_paragraphs_taken_next(&taken, i))
+    {
+        const size_t context = litryn_text_paragraph_get(&proof.view.records, i).context;
+        ++state.paragraphs;
+        if (context >= proof.view.context_count)
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+            break;
+        }
+        if (seen[context])
+        {
+            continue;
+        }
+        seen[context] = true;
+        const litryn_typography_context *c = litryn_evaluated_context(&proof.view, context);
+        const size_t scope = litryn_typography_scope(proof.view.contexts, c, context);
+        const litryn_typography_context *scoped = litryn_evaluated_context(&proof.view, scope);
+        litryn_flow_budget budget = {.max_visits = 100000, .max_bytes = 1000000};
+        litryn_composition_resolution resolved;
+        litryn_composition_layer *layers = NULL;
+        size_t layer_count = 0;
+        r = enclosing_layers(s->allocator, &proof.view, context, &layers, &layer_count);
+        /* Text in a scope a script made has no own options: the script's composition is. */
+        const litryn_composition_spec *made =
+            generated_scope(scoped, scope) ? &scoped->paragraph_composition : NULL;
+        const char *own_style = scope && c->paragraph_style[0] ? c->paragraph_style : NULL;
+        const litryn_authored_handle own_local =
+            scope && !made ? c->local_composition : litryn_authored_handle_null();
+        if (r == LITRYN_OK)
+        {
+            r = chain && i == taken.first
+                    ? litryn_composition_resolve_chain(
+                          s->allocator, s->source, proof.owner->edits.identity.source_id,
+                          document_authored(s), &budget, graph.result, story, layers, layer_count,
+                          own_style, own_local, made, &resolved, &chain->chain)
+                    : litryn_composition_resolve_enclosed(
+                          s->allocator, s->source, proof.owner->edits.identity.source_id,
+                          document_authored(s), &budget, graph.result, story, layers, layer_count,
+                          own_style, own_local, made, &resolved);
+        }
+        if (layers)
+        {
+            litryn_deallocate(s->allocator, layers, layer_count * sizeof(*layers),
+                              _Alignof(litryn_composition_layer));
+        }
+        if (r != LITRYN_OK)
+        {
+            break;
+        }
+        if (chain && i == taken.first)
+        {
+            chain->resolution = resolved;
+            chain->story = story;
+            chain->heading_level = litryn_text_paragraph_of(&proof.view.records, i)->heading_level;
+            if (scope)
+            {
+                chain->named = c->paragraph_style;
+            }
+        }
+        size_t style = 0;
+        for (size_t j = 0; scope && j < view.style_count; ++j)
+        {
+            if (!strcmp(c->paragraph_style, view.styles[j].id))
+            {
+                style = j + 1;
+            }
+        }
+        if (i == taken.first)
+        {
+            state.resolution = resolved;
+            state.style = style;
+        }
+        else
+        {
+            state.mixed |= composition_difference(&state.resolution.spec, &resolved.spec);
+            state.style_mixed |= state.style != style;
+            for (size_t field = 0; field < LITRYN_COMPOSITION_FIELD_COUNT; ++field)
+            {
+                if (state.resolution.scopes[field] != resolved.scopes[field] ||
+                    !litryn_authored_handle_equal(state.resolution.values[field],
+                                                  resolved.values[field]))
+                {
+                    state.scope_mixed |= 1u << field;
+                }
+            }
+        }
+    }
+    if (seen)
+    {
+        litryn_deallocate(s->allocator, seen, proof.view.context_count, 1);
+    }
+    litryn_publishing_report_destroy(&graph);
+    if (r == LITRYN_OK)
+    {
+        *out = state;
+    }
+    return r;
+}
+
+litryn_result litryn_live_paragraph_settings(litryn_live_session *s, litryn_live_edit_target id,
+                                             litryn_live_composition_state *out)
+{
+    return paragraph_settings(s, id, out, NULL);
+}
+
+litryn_result litryn_live_paragraph_suppliers(litryn_live_session *s, litryn_live_edit_target id,
+                                              litryn_live_paragraph_chain *out)
+{
+    litryn_live_composition_state ignored;
+    if (!out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = (litryn_live_paragraph_chain){.named = ""};
+    return paragraph_settings(s, id, &ignored, out);
+}
+
+/* The scope `*scope` as written: a bare cell's paragraph, which `for: \\cell` styles make a
+ * scope of its own (LANGUAGE §8), stands in its row's. */
+litryn_result litryn_live_written_scope(litryn_live_session *s,
+                                        const litryn_evaluated_snapshot *view, size_t *scope)
+{
+    if (!*scope || *scope >= view->context_count)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_typography_context *c = litryn_evaluated_context(view, *scope);
+    if (c->identity.domain != LITRYN_FLOW_AUTHORED || !litryn_authored_handle_is_valid(c->owner))
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_node_info node;
+    const litryn_result r = litryn_authored_result_node(document_authored(s), c->owner, &node);
+    const size_t parent = litryn_typography_parent(view->contexts, c, *scope);
+    if (r == LITRYN_OK && node.kind == LITRYN_AUTHORED_PARAGRAPH && parent < view->context_count)
+    {
+        *scope = litryn_evaluated_scope(view, parent);
+    }
+    return r;
+}
+
+/* Whether context `at` stands in `scope`, or is it. */
+static bool stands_in(const litryn_typography_store *store, litryn_typography_cursor *contexts,
+                      size_t at, size_t scope)
+{
+    const litryn_typography_context *c = litryn_typography_context_in(store, contexts, at);
+    while (c && at && at != scope)
+    {
+        at = litryn_typography_parent(store, c, at);
+        c = litryn_typography_context_in(store, contexts, at);
+    }
+    return at == scope;
+}
+
+/* Whether a paragraph other than `index` stands in `scope`, or with `cell` in its table cell. */
+static bool paragraph_beside(const litryn_evaluated_snapshot *view, size_t index, size_t scope,
+                             bool cell)
+{
+    const litryn_typography_store *const store = view->contexts;
+    litryn_typography_cursor contexts = {0};
+    litryn_text_cursor placed = {0};
+    const size_t own = litryn_text_paragraph_at(&view->records, &placed, index).context;
+    const litryn_typography_context *c = litryn_typography_context_in(store, &contexts, own);
+    const unsigned ordinal = c ? c->table_ordinal : 0;
+    const size_t note = litryn_typography_note_round(store, &contexts, own, true);
+    for (int side = -1; side <= 1; side += 2)
+    {
+        /* What stands in a scope stands together, the text of its footnotes among it. */
+        bool aside = true;
+        for (size_t i = index + (size_t)side; aside && i < view->paragraph_count; i += (size_t)side)
+        {
+            const litryn_text_paragraph p = litryn_text_paragraph_at(&view->records, &placed, i);
+            const size_t in = litryn_typography_note_round(store, &contexts, p.context, true);
+            aside = p.record->list_marker || (in != note && note == LITRYN_TYPOGRAPHY_NONE);
+            c = litryn_typography_context_in(store, &contexts, p.context);
+            if (!aside && in == note && (!cell || (c && c->table_ordinal == ordinal)) &&
+                stands_in(store, &contexts, p.context, scope))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+litryn_result litryn_live_scope_shared(const litryn_live_session *s, litryn_source_id id,
+                                       const litryn_evaluated_snapshot *view, size_t index,
+                                       size_t scope, bool cell, bool *out)
+{
+    *out = paragraph_beside(view, index, scope, cell);
+    const litryn_typography_context *const c = litryn_evaluated_context(view, scope);
+    if (*out || cell || !c)
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_node_info owner;
+    litryn_result r = litryn_authored_result_node(document_authored(s), c->owner, &owner);
+    if (r != LITRYN_OK || owner.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        *out = true;
+        return r;
+    }
+    size_t whole[2], body[2] = {0};
+    bool own = false, single = true;
+    r = litryn_live_call_extent(s, id, c->owner, whole, body, &own);
+    r = r == LITRYN_OK && own
+            ? litryn_general_edit_single(s->source, s->state.revision, s->syntax, body[0], &single)
+            : r;
+    *out = !single;
+    return r;
+}
+
+litryn_result litryn_live_paragraph_scopes(litryn_live_session *s, litryn_live_edit_target id,
+                                           litryn_source_id *source, litryn_vector *out,
+                                           size_t *indents)
+{
+    if (!source || !out || !indents)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *indents = 0;
+    native_selection proof;
+    litryn_result r = litryn_live_selection_get(s, id, &proof);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    *source = proof.owner->edits.identity.source_id;
+    litryn_live_paragraphs_taken taken;
+    r = litryn_live_paragraphs_taken_get(&proof, &taken);
+    if (r != LITRYN_OK || taken.first != taken.last)
+    {
+        return r;
+    }
+    const size_t index = taken.first;
+    const size_t count = proof.view.context_count;
+    const size_t context = litryn_text_paragraph_get(&proof.view.records, index).context;
+    if (context >= count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_live_own_scope own;
+    r = litryn_live_own_scope_get(s, &proof, index, &own);
+    /* Whether the scopes from here out give the paragraph its indents: what stands in an item or a
+     * quote with others has its own, none, in it. */
+    bool given = true;
+    /* Each scope's parent's scope encloses it, nearer the root (enclosing_layers). */
+    size_t next = 0;
+    for (size_t at = litryn_evaluated_scope(&proof.view, context); r == LITRYN_OK && at; at = next)
+    {
+        const litryn_typography_context *c = litryn_evaluated_context(&proof.view, at);
+        next = c && litryn_typography_parent(proof.view.contexts, c, at) < count
+                   ? scope_round(&proof.view, at)
+                   : SIZE_MAX;
+        if (next && next >= at)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const bool first = at == own.scope;
+        given = given && (!c->list_item || (first && own.own));
+        const bool here = given;
+        given = given && c->indents_taken;
+        if (c->identity.domain != LITRYN_FLOW_AUTHORED ||
+            !litryn_authored_handle_is_valid(c->owner))
+        {
+            continue; /* A scope a script made. */
+        }
+        litryn_authored_node_info node;
+        r = litryn_authored_result_node(document_authored(s), c->owner, &node);
+        if (r == LITRYN_OK && node.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+        {
+            continue; /* A bare cell's paragraph, its row's `for: \\cell` styles' scope. */
+        }
+        litryn_authored_construct_info construct;
+        if (r == LITRYN_OK)
+        {
+            r = litryn_authored_result_construct(document_authored(s), c->owner, &construct);
+        }
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+        litryn_live_paragraph_scope scope = {
+            .call = c->owner,
+            .style = c->paragraph_style,
+            /* A bare cell's own is the \\cell a change writes round it, in its row's scope. */
+            .own = first && own.own && construct.core_form != LITRYN_AUTHORED_CORE_ROW,
+            .cell = construct.core_form == LITRYN_AUTHORED_CORE_CELL,
+            .after =
+                (unsigned char)(!litryn_publishing_indent_after_element(construct.core_form) ? 0
+                                : c->unindent_next                                           ? 2
+                                                                                             : 1)};
+        r = litryn_vector_append(out, &scope, 1);
+        *indents = here ? out->length : *indents;
+    }
+    *indents += given ? 1 : 0;
+    return r;
+}
+
+/* The text of `call`, its Content, where all of `words` stands in it as this source has it. */
+static litryn_result text_round(const litryn_authored_result *authored, litryn_authored_handle call,
+                                const litryn_authored_edit_selection *words,
+                                litryn_authored_handle *text)
+{
+    litryn_authored_node_info info;
+    litryn_result r = litryn_authored_result_node(authored, call, &info);
+    for (size_t i = 0; r == LITRYN_OK && i < info.entry_count; ++i)
+    {
+        litryn_authored_entry entry;
+        litryn_authored_origin whole = {0};
+        r = litryn_authored_result_entry(authored, call, i, &entry);
+        if (r == LITRYN_OK && entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
+        {
+            r = litryn_edit_node_whole(authored, entry.target, &whole);
+        }
+        if (whole.length && !whole.source_entry && whole.start < words->start &&
+            words->start - whole.start + words->length < whole.length)
+        {
+            *text = entry.target;
+        }
+    }
+    return r;
+}
+
+/* The nearest command round context `at` whose core form `wanted` admits and, given `words`, whose
+ * text (`out->body`) they stand in; `out` as it was for none. */
+static litryn_result command_round(const litryn_live_session *s,
+                                   const litryn_evaluated_snapshot *view, size_t at,
+                                   bool (*wanted)(litryn_authored_core_form),
+                                   const litryn_authored_edit_selection *words,
+                                   litryn_authored_held_body *out)
+{
+    const litryn_authored_result *const authored = document_authored(s);
+    /* Each context's parent stands nearer the root; the root is its own parent. */
+    for (size_t steps = 0; at < view->context_count && steps < view->context_count; ++steps)
+    {
+        const litryn_typography_context *const c = litryn_evaluated_context(view, at);
+        litryn_authored_construct_info construct;
+        /* A context a story, a frame or a page owns is no command's. */
+        if (c->identity.domain == LITRYN_FLOW_AUTHORED &&
+            litryn_authored_handle_is_valid(c->owner) &&
+            litryn_authored_result_construct(authored, c->owner, &construct) == LITRYN_OK &&
+            wanted(construct.core_form))
+        {
+            litryn_authored_handle text = litryn_authored_handle_null();
+            const litryn_result r =
+                words ? text_round(authored, c->owner, words, &text) : LITRYN_OK;
+            if (r != LITRYN_OK || !words || litryn_authored_handle_is_valid(text))
+            {
+                *out = (litryn_authored_held_body){c->owner, text};
+                return r;
+            }
+        }
+        const size_t parent = litryn_typography_parent(view->contexts, c, at);
+        if (parent == at)
+        {
+            break;
+        }
+        at = parent;
+    }
+    return LITRYN_OK;
+}
+
+/* The nearest command round the one paragraph `id` selects whose core form `wanted` admits. */
+static litryn_result paragraph_owner(litryn_live_session *s, litryn_live_edit_target id,
+                                     bool (*wanted)(litryn_authored_core_form),
+                                     litryn_source_id *source, litryn_authored_handle *owner)
+{
+    if (!source || !owner)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *owner = litryn_authored_handle_null();
+    native_selection proof;
+    litryn_result r = litryn_live_selection_get(s, id, &proof);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    *source = proof.owner->edits.identity.source_id;
+    litryn_live_paragraphs_taken taken;
+    r = litryn_live_paragraphs_taken_get(&proof, &taken);
+    if (r != LITRYN_OK || taken.first != taken.last)
+    {
+        return r == LITRYN_ERROR_INVALID_ARGUMENT ? LITRYN_OK : r;
+    }
+    litryn_authored_held_body held = {*owner, *owner};
+    r = command_round(s, &proof.view,
+                      litryn_text_paragraph_get(&proof.view.records, taken.first).context, wanted,
+                      NULL, &held);
+    *owner = held.call;
+    return r;
+}
+
+static bool core_list(litryn_authored_core_form form)
+{
+    return form == LITRYN_AUTHORED_CORE_LIST;
+}
+
+/* The numbered kinds (LANGUAGE §8) besides lists and pages. */
+static bool core_counted(litryn_authored_core_form form)
+{
+    return form == LITRYN_AUTHORED_CORE_HEADING || form == LITRYN_AUTHORED_CORE_FIGURE ||
+           form == LITRYN_AUTHORED_CORE_TABLE || litryn_authored_core_note(form) ||
+           form == LITRYN_AUTHORED_CORE_EQUATION;
+}
+
+litryn_result litryn_live_paragraph_list(litryn_live_session *s, litryn_live_edit_target id,
+                                         litryn_source_id *source, litryn_authored_handle *list)
+{
+    return paragraph_owner(s, id, core_list, source, list);
+}
+
+litryn_result litryn_live_paragraph_counted(litryn_live_session *s, litryn_live_edit_target id,
+                                            litryn_source_id *source,
+                                            litryn_authored_handle *counted)
+{
+    return paragraph_owner(s, id, core_counted, source, counted);
+}
+
+static bool core_caption(litryn_authored_core_form form)
+{
+    return form == LITRYN_AUTHORED_CORE_CAPTION;
+}
+
+litryn_result litryn_live_paragraph_caption(litryn_live_session *s, litryn_live_edit_target id,
+                                            litryn_source_id *source,
+                                            litryn_authored_handle *caption)
+{
+    return paragraph_owner(s, id, core_caption, source, caption);
+}
+
+static bool core_link(litryn_authored_core_form form)
+{
+    return form == LITRYN_AUTHORED_CORE_LINK;
+}
+
+static bool core_table(litryn_authored_core_form form)
+{
+    return form == LITRYN_AUTHORED_CORE_TABLE;
+}
+
+litryn_result litryn_live_text_commands(litryn_live_session *s, litryn_live_edit_target id,
+                                        litryn_source_id *source, litryn_authored_held_body *link,
+                                        litryn_authored_held_body *table)
+{
+    if (!source || !link || !table)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *link = *table =
+        (litryn_authored_held_body){litryn_authored_handle_null(), litryn_authored_handle_null()};
+    native_selection proof;
+    size_t at = 0;
+    litryn_result r = litryn_live_selection_get(s, id, &proof);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    *source = proof.owner->edits.identity.source_id;
+    /* The words by their own first and last letters: the selection's end beside a command may
+     * stand on the other side of its brace. */
+    litryn_authored_edit_selection words = proof.source;
+    litryn_text_mapping ends[2];
+    bool written = proof.logical_length != 0;
+    for (unsigned i = 0; written && i < 2; ++i)
+    {
+        litryn_live_text_walk walk = litryn_live_text_walk_start(
+            &proof.view, proof.logical, proof.logical + proof.logical_length, i != 0);
+        written = litryn_live_text_walk_next(&walk, &ends[i]);
+    }
+    if (written)
+    {
+        at = ends[0].context;
+        const size_t from[2] = {ends[0].origin.start, ends[1].origin.start};
+        const size_t to[2] = {from[0] + ends[0].origin.length, from[1] + ends[1].origin.length};
+        words.start = from[from[1] < from[0]];
+        words.length = to[to[0] < to[1]] - words.start;
+    }
+    else
+    {
+        r = litryn_live_caret_context(&proof, &at);
+    }
+    r = r == LITRYN_OK ? command_round(s, &proof.view, at, core_link, &words, link) : r;
+    return r == LITRYN_OK ? command_round(s, &proof.view, at, core_table, &words, table) : r;
+}
