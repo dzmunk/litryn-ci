@@ -1,0 +1,4 @@
+/* A well showing the paint in force where none is written: muted. */
+.kit-colour-well[data-in-force] .kit-colour-well__paint {
+    opacity: 0.45;
+}

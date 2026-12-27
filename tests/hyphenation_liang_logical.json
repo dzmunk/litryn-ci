@@ -1,0 +1,176 @@
+[
+  {
+    "language": "en-us",
+    "text": "hy\u00adphenation",
+    "emissions": [
+      [
+        0,
+        13,
+        4
+      ],
+      [
+        0,
+        13,
+        8
+      ]
+    ],
+    "duplicates": 1,
+    "words": 1,
+    "symbols": 11,
+    "exception_hits": 0
+  },
+  {
+    "language": "en-us",
+    "text": "hyp\u00adhenation",
+    "emissions": [
+      [
+        0,
+        13,
+        2
+      ],
+      [
+        0,
+        13,
+        8
+      ]
+    ],
+    "duplicates": 0,
+    "words": 1,
+    "symbols": 11,
+    "exception_hits": 0
+  },
+  {
+    "language": "en-us",
+    "text": "as\u00adsociate",
+    "emissions": [
+      [
+        0,
+        11,
+        4
+      ],
+      [
+        0,
+        11,
+        6
+      ]
+    ],
+    "duplicates": 1,
+    "words": 1,
+    "symbols": 9,
+    "exception_hits": 1
+  },
+  {
+    "language": "en-us",
+    "text": "as\u00adso\u00adciate",
+    "emissions": [
+      [
+        0,
+        13,
+        4
+      ],
+      [
+        0,
+        13,
+        8
+      ]
+    ],
+    "duplicates": 2,
+    "words": 1,
+    "symbols": 9,
+    "exception_hits": 1
+  },
+  {
+    "language": "en-us",
+    "text": "hy\u00ad\u00adphenation",
+    "emissions": [
+      [
+        0,
+        15,
+        6
+      ],
+      [
+        0,
+        15,
+        10
+      ]
+    ],
+    "duplicates": 1,
+    "words": 1,
+    "symbols": 11,
+    "exception_hits": 0
+  },
+  {
+    "language": "en-us",
+    "text": "\u00adhyphenation\u00ad!",
+    "emissions": [
+      [
+        2,
+        11,
+        4
+      ],
+      [
+        2,
+        11,
+        8
+      ]
+    ],
+    "duplicates": 0,
+    "words": 1,
+    "symbols": 11,
+    "exception_hits": 0
+  },
+  {
+    "language": "en-us",
+    "text": "\u00ad\u00ad",
+    "emissions": [],
+    "duplicates": 0,
+    "words": 0,
+    "symbols": 0,
+    "exception_hits": 0
+  },
+  {
+    "language": "da",
+    "text": "k\u00f8\u00adbenhavn",
+    "emissions": [
+      [
+        0,
+        12,
+        5
+      ],
+      [
+        0,
+        12,
+        8
+      ]
+    ],
+    "duplicates": 1,
+    "words": 1,
+    "symbols": 9,
+    "exception_hits": 0
+  },
+  {
+    "language": "en-us",
+    "text": "hy\u00adphenation|hy\u2060phenation",
+    "emissions": [
+      [
+        0,
+        13,
+        4
+      ],
+      [
+        0,
+        13,
+        8
+      ],
+      [
+        19,
+        9,
+        23
+      ]
+    ],
+    "duplicates": 1,
+    "words": 3,
+    "symbols": 22,
+    "exception_hits": 0
+  }
+]

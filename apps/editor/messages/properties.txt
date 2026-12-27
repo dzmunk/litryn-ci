@@ -1,0 +1,14 @@
+# Properties: why a menu item or a choice is unavailable, and what a section says instead of
+# its fields.
+
+# Properties for text: the style bar's menu, the paragraph's settings and shared values.
+properties.no-overrides The paragraph has no settings of its own.
+properties.no-style The paragraph has no style.
+properties.mixed-styles The paragraphs have different styles.
+properties.caret-for-settings Put the caret in text to see its settings.
+properties.link-computed This field computes its value from the shared value: choose Use Fixed Value to set it here.
+properties.no-fixed-value This field is not written as an expression.
+
+# Properties › Composition.
+properties.no-auto-hyphenation Automatic hyphenation is not available in this editor.
+properties.no-paragraph-composer This editor has no paragraph composer: it sets text line by line.
