@@ -1,0 +1,112 @@
+#ifndef LITRYN_AUTHORED_EDIT_CONTEXT_H
+#define LITRYN_AUTHORED_EDIT_CONTEXT_H
+
+#include "authored_edit_private.h"
+#include "syntax_internal.h"
+
+/* Current-state queries borrow one unchanged source/syntax/result association.
+ * Snapshot lifetime covers every use of returned coordinates and handles.
+ * Unless explicitly documented below, outputs are caller-owned values, no
+ * temporary allocation escapes, and failure needs no cleanup. Partial value
+ * outputs on failure/refusal are not facts a caller may reuse. No publication. */
+
+/* Tiny read/accounting primitive: keep header-spelling and syntax-record loops
+ * local across planner translation units. Borrows the checked snapshot. */
+static inline size_t litryn_edit_record_start(const litryn_syntax_tree *syntax, size_t entry)
+{
+    size_t prefix[LITRYN_BLOCK_METRICS];
+    litryn_blocks_prefix(&syntax->records, entry, prefix);
+    return prefix[0];
+}
+
+litryn_result litryn_edit_leaf_at(const litryn_syntax_tree *syntax, size_t position,
+                                  size_t *out_entry, litryn_authored_edit_measurement *measurement);
+
+/* The end of the comment opening at `at` (a syntax COMMENT record starting there), 0 where none
+ * does, SIZE_MAX for one in a command's argument list, which stays the command's. */
+litryn_result litryn_edit_comment_opening(const litryn_syntax_tree *syntax, size_t at, size_t *end,
+                                          litryn_authored_edit_measurement *measurement);
+
+void litryn_edit_destroy_text_context(litryn_allocator allocator,
+                                      litryn_edit_text_context *context);
+/* Whether syntax CONTENT `entry` is a native scope's body (\\block, \\heading, \\item, a row's
+ * cell...), whose text is authored directly in its paragraph's flow. */
+bool litryn_edit_presentation_content(const litryn_authored_text_edit_request *request,
+                                      size_t entry, litryn_authored_edit_measurement *work,
+                                      size_t limit, bool *limited);
+
+litryn_result litryn_edit_find_scoped_text_context(const litryn_authored_text_edit_request *request,
+                                                   litryn_allocator allocator,
+                                                   const litryn_authored_content_scope *scope,
+                                                   litryn_edit_text_context *context,
+                                                   litryn_authored_edit_measurement *measurement,
+                                                   litryn_authored_edit_capability *capability);
+
+/* On capable success transfers one owned projection; caller destroys it exactly
+ * once after all consumers (including Unicode validation) finish. Other paths
+ * release partial ownership here. Block/context are values borrowing projection. */
+litryn_result litryn_edit_project_edit_content(
+    const litryn_authored_content_scope *scope, litryn_allocator allocator,
+    const litryn_source *source, const litryn_syntax_tree *syntax,
+    const litryn_authored_result *result, litryn_source_id source_id, litryn_u64 expected_revision,
+    size_t expected_length, litryn_authored_handle root, litryn_authored_handle selected_text,
+    litryn_authored_profile_projection **out_projection, litryn_authored_profile_block *out_block,
+    litryn_authored_profile_context *out_context, litryn_authored_edit_measurement *measurement,
+    litryn_authored_edit_capability *capability);
+
+/* Whether [start, end) is whitespace alone, and of whitespace alone whether it holds a line ending:
+ * it is read to its first other character. */
+litryn_result litryn_edit_whitespace_source_range(const litryn_source *source, litryn_u64 revision,
+                                                  size_t start, size_t end, bool allow_initial_bom,
+                                                  bool *out_whitespace, bool *out_newline,
+                                                  litryn_authored_edit_measurement *measurement);
+
+/* Tiny read/accounting primitive: keep header-spelling and syntax-record loops
+ * local across planner translation units. Borrows the checked snapshot. */
+static inline litryn_result litryn_edit_source_byte(const litryn_source *source,
+                                                    litryn_u64 revision, size_t position,
+                                                    unsigned char *out,
+                                                    litryn_authored_edit_measurement *measurement)
+{
+    litryn_result status = litryn_source_copy(source, revision, position, 1, out);
+    if (status == LITRYN_OK)
+    {
+        ++measurement->source_bytes_copied;
+        ++measurement->context_bytes_inspected;
+    }
+    return status;
+}
+
+litryn_result litryn_edit_profile_root_syntax_entry(const litryn_syntax_tree *syntax,
+                                                    const litryn_authored_profile_block *block,
+                                                    const litryn_authored_profile_context *context,
+                                                    litryn_authored_origin body_origin,
+                                                    size_t *out_entry, size_t *out_owner,
+                                                    litryn_authored_edit_measurement *measurement);
+
+litryn_result litryn_edit_position_slot(const litryn_authored_text_edit_request *request,
+                                        litryn_authored_paragraph_gap *gap, size_t position,
+                                        litryn_authored_edit_measurement *measurement);
+
+/* Prove one indexed root-Content neighbor is a supported Paragraph or a marker: an empty
+ * paragraph's `\\blankline` or a `\\break` between paragraphs, which Backspace after it or Delete
+ * before it removes whole. Shared by vacancy and selected-break planning; no gap/newline admission
+ * implied. */
+litryn_result litryn_edit_position_child(const litryn_authored_text_edit_request *request,
+                                         litryn_authored_handle body, size_t index,
+                                         litryn_authored_handle *child,
+                                         litryn_authored_origin *origin, bool *marker,
+                                         litryn_authored_edit_capability *capability,
+                                         litryn_authored_edit_measurement *measurement);
+
+/* Whether only spaces and line endings stand between `at` and `bound`, the body's edge before it or
+ * after it: read from `at`, no further than the first other byte. */
+litryn_result litryn_edit_blank_to_edge(const litryn_authored_text_edit_request *request, size_t at,
+                                        size_t bound, bool *out,
+                                        litryn_authored_edit_measurement *measurement);
+
+litryn_result litryn_edit_request_body(const litryn_authored_text_edit_request *,
+                                       litryn_authored_handle *, litryn_authored_origin *, size_t *,
+                                       size_t *, litryn_authored_edit_capability *,
+                                       litryn_authored_edit_measurement *);
+#endif
