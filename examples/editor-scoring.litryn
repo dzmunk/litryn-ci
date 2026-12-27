@@ -1,0 +1,10 @@
+\document(align: justify, scoring: (line-penalty: 10, auto-hyphen-penalty: 0))
+\paginate(text, width: 2.5in, height: 5in,
+  margin: (top: 0.5in, right: 0.75in, bottom: 0.5in, left: 0.75in)){
+Some hyphenation
+
+Some hyphenation
+}
+
+-- Change automatic hyphen penalty in Typography's advanced scoring section.
+-- Preferences rank admitted alternatives; they never prohibit hyphens.

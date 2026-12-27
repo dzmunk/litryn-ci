@@ -1,0 +1,21 @@
+-- Font catalogue: families the release carries, used by name with no \font and no file
+-- (LANGUAGE "Font catalogue"). Each is read the first time the document names it.
+\document(font-family: "EB Garamond", font-size: 11pt, leading: 14pt)
+\style(headline, font-family: "Source Sans 3", font-size: 18pt, font-weight: 600)
+\style(listing, font-family: "JetBrains Mono", font-size: 9.5pt)
+\style(aside, font-family: "Literata", font-size: 9pt, italic: true)
+
+\paginate(notes, size: a6, margin: 14mm){
+\block(headline){Harbour Notes}
+
+The pilots read the channel below the weir from the colour of the water, \emph{before the tide
+turns}, and set the \strong{leading marks} by it each spring.
+
+\block(listing){depth = chart + tide - 0.4 m}
+
+The depth over the bar is
+\format(math-font: "Latin Modern Math"){\(d = c + t - 0.4\,\mathrm{m}\)}, in the catalogue's
+Latin Modern Math.
+
+\block(aside){Every face is the release's own bytes, so the page is the same on every machine.}
+}

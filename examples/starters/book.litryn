@@ -1,0 +1,60 @@
+-- A book: bound A5 pages with sides, a title page, and each chapter opening on a right-hand page.
+-- Click any text to type over it; pages are added as the text grows. No automatic hyphen carries
+-- a word over a page turn, where the reader would have to turn the page to finish it. Every page
+-- but the first and a chapter's first has a head, the book's title on the left and the chapter's
+-- on the right, and each its number at the outer edge.
+\document(size: a5, binding: left, font-family: "Crimson Pro", font-size: 11.5pt, leading: 15pt,
+  align: justify, hyphenate-across: spread, protrusion: true,
+  glyph-scaling: (min: 98%, max: 102%), first-indent: 1.2em, space-after: 0pt,
+  margin: (top: 18mm, bottom: 22mm, inside: 21mm, outside: 16mm),
+  header: (first: none, left: {\ref(\title)}, right: {\ref(\heading(level: 1), show: title)}),
+  footer: (first: none, rest: {\page-number}))
+\let(leaf: (r: 58, g: 92, b: 64), muted: (r: 110, g: 106, b: 98))
+
+\style(for: \title, font-size: 30pt, leading: 34pt, font-weight: 600, color: leaf,
+  space-before: 45mm, space-after: 10pt)
+\style(subtitle, font-size: 13pt, leading: 18pt, italic: true, align: center, first-indent: 0pt,
+  space-after: 40mm)
+\style(for: \author, font-size: 12pt, caps: all, tracking: 0.2em, color: muted)
+\style(chapter-number, font-size: 10pt, caps: all, tracking: 0.3em, color: muted, align: center,
+  first-indent: 0pt, space-before: 28mm, break-before: right, keep-with-next: 1)
+\style(chapter, for: \heading(level: 1), font-size: 22pt, leading: 26pt, font-weight: 400,
+  italic: true, align: center, color: leaf, space-before: 4pt, space-after: 14mm)
+\style(section, for: \heading(level: 2), font-size: 12pt, font-weight: 600, align: start,
+  space-before: 12pt, space-after: 4pt)
+\style(for: \header, font-size: 9pt, caps: small, tracking: 0.06em, align: outside, color: muted)
+\style(for: \footer, font-size: 10pt, align: outside)
+
+\paginate(book){
+\title{The Gardener’s Year}
+
+\block(subtitle){Twelve months in a small walled garden}
+
+\author{Margaret Hale}
+
+\block(chapter-number){Chapter one}
+
+\heading{Winter}
+
+The garden in January looks finished, as though nothing will ever grow in it again. The borders are bare earth, the fruit trees are grey sticks against the wall, and the only colour is the moss on the path.
+
+But a winter garden is a garden at work. Under the soil the bulbs are rooting, the worms are pulling down the leaves we left on the beds, and the frost is breaking up the clods that no spade could.
+
+\heading(level: 2){Pruning the apples}
+
+The apple trees want pruning now, while they sleep and their shape is easy to see. Take out anything dead or crossing, then shorten the long shoots of last summer by a third, cutting just above a bud that faces outward.
+
+It is slow, cold work, and best done on a bright morning with a flask of tea on the wall. Stand back from the tree often. A well-pruned apple should look as though a bird could fly through it without touching a twig.
+
+\heading(level: 2){Planning the beds}
+
+The long evenings are for planning. Draw the beds on squared paper and move the crops around them, so that nothing grows where its cousins grew last year: potatoes after beans, cabbages after potatoes, and roots where the cabbages stood.
+
+\block(chapter-number){Chapter two}
+
+\heading{Spring}
+
+By March the first sowings can go in under glass: tomatoes, peppers and sweet peas, in trays on the warmest windowsill in the house.
+
+Outside, the soil is still too cold for seed. Wait until the weeds begin to grow: they are the surest sign that the ground is ready.
+}
