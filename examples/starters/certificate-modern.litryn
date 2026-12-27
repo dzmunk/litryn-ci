@@ -1,0 +1,34 @@
+-- A modern certificate on a landscape A4 page: a colour block, a big name and a clean signature
+-- line. Click any text to type over it; the shapes are ordinary rectangles and circles.
+\document(width: 297mm, height: 210mm, font-family: "Inter", hyphenate: false)
+\let(ink: (r: 17, g: 24, b: 39), teal: (r: 13, g: 148, b: 136), mist: (r: 240, g: 253, b: 250),
+  muted: (r: 107, g: 114, b: 128))
+
+\style(kicker, font-size: 11pt, font-weight: 700, caps: all, tracking: 0.25em, color: teal,
+  space-after: 10pt)
+\style(title, font-size: 40pt, leading: 46pt, font-weight: 800, tracking: -0.02em, color: ink,
+  space-after: 28pt)
+\style(presented, font-size: 11pt, color: muted, space-after: 4pt)
+\style(recipient, font-size: 36pt, leading: 44pt, font-weight: 300, color: teal, space-after: 14pt)
+\style(reason, font-size: 12.5pt, leading: 19pt, color: ink)
+\style(signature, font-size: 9.5pt, leading: 14pt, color: muted, stroke: (top: (paint: ink,
+  width: 0.6pt)), inset: (top: 6pt))
+\style(side, font-size: 64pt, leading: 70pt, font-weight: 800, color: white, tracking: -0.03em)
+
+\page(certificate){
+  \rectangle(area: page, fill: mist)
+  \rectangle(x: 0mm, y: 0mm, width: 78mm, height: 210mm, fill: teal)
+  \ellipse(x: -28mm, y: 136mm, width: 100mm, height: 100mm, fill: (r: 20, g: 184, b: 166))
+  \frame(year, x: 16mm, y: 22mm, width: 56mm, text-style: side){2027}
+  \frame(main, x: 98mm, y: 34mm, width: 176mm){\block(kicker){Certificate of completion}
+
+\block(title){Introduction to Data Analysis}
+
+\block(presented){Awarded to}
+
+\block(recipient){Lucía Fernández}
+
+\block(reason){for completing all twelve weeks of the course, including the final project on public transport use in Valencia, with distinction.}}
+  \frame(signed-left, x: 98mm, y: 166mm, width: 70mm, text-style: signature){Dr Omar Haddad, Course leader}
+  \frame(signed-right, x: 196mm, y: 166mm, width: 70mm, text-style: signature){30 June 2027}
+}
