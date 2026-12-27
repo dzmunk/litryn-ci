@@ -1,0 +1,37 @@
+\document(language: "en-GB", hyphenate: false)
+
+\command(important, inputs: (prefix: "Important: "), takes: blocks){
+  return doc.strong({
+      body = doc.content({doc.text(prefix), body}),
+  })
+}
+\command(b, takes: inline){ doc.strong({body=body}) }
+\command(twice, takes: inline){
+  local scaled = doc.format({font_size = 2 * em, body = body})
+  return doc.content({
+      doc.format({font_size = 10 * pt, body = scaled}),
+      doc.text(" / "),
+      doc.format({font_size = 20 * pt, body = scaled}),
+  })
+}
+\command(omit, takes: inline){
+  return doc.content({})
+}
+
+\paginate(text){
+Opening paragraph.
+
+This is \important{one sentence}.
+
+\important(prefix: "Note: "){
+    First paragraph.
+
+    Second paragraph.
+}
+
+\twice{\b{X}}
+
+Before \omit{\not-registered{Hidden}} after.
+
+Closing paragraph.
+}
