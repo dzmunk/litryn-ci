@@ -1,0 +1,89 @@
+-- A tri-fold brochure on two landscape A4 pages, the outside and the inside, each folded into
+-- three panels. On the outside the right panel is the front cover and the middle one the back.
+-- Click any text to type over it; each panel's frame grows with its text.
+\document(width: 297mm, height: 210mm, font-family: "Source Sans 3", font-size: 11.5pt,
+  leading: 17pt, space-after: 7pt, hyphenate: false)
+\let(forest: (r: 33, g: 74, b: 52), fern: (r: 111, g: 154, b: 114), mint: (r: 235, g: 244, b: 236),
+  ink: (r: 30, g: 36, b: 32), fold: (paint: (gray: 15%), width: 0.3pt, dash: [2pt, 2pt]))
+
+\style(cover-title, font-family: "Crimson Pro", font-size: 32pt, leading: 38pt, font-weight: 600,
+  color: forest, align: center, space-after: 8pt)
+\style(cover-note, font-size: 11pt, leading: 15pt, caps: all, tracking: 0.2em, color: fern,
+  align: center)
+\style(panel-head, font-family: "Crimson Pro", font-size: 20pt, leading: 24pt, font-weight: 600,
+  color: forest, space-before: 4pt, space-after: 8pt)
+\style(small-head, font-size: 9pt, font-weight: 700, caps: all, tracking: 0.14em, color: fern,
+  space-before: 8pt, space-after: 3pt)
+\style(panel, color: ink)
+\style(on-dark, color: white)
+\style(dark-head, font-family: "Crimson Pro", font-size: 20pt, leading: 24pt, font-weight: 600,
+  color: white, space-after: 8pt)
+
+\page(outside){
+  \rectangle(x: 99mm, y: 0mm, width: 99mm, height: 210mm, fill: forest)
+  \rectangle(x: 198mm, y: 0mm, width: 99mm, height: 210mm, fill: mint)
+  \frame(flap, x: 12mm, y: 16mm, width: 75mm, text-style: panel){\block(panel-head){Become a friend}
+
+Friends of Westbrook enjoy free entry all year, early access to the spring plant sale and a members’ evening each summer.
+
+\block(small-head){Individual}
+
+£45 a year
+
+\block(small-head){Household}
+
+£70 a year, for two adults and their children
+
+Join at the gate or at westbrook.example/friends.}
+  \frame(back, x: 111mm, y: 16mm, width: 75mm, text-style: on-dark){\block(dark-head){Visit us}
+
+Westbrook Botanic Garden\newline
+Mill Road, Westbrook WB3 2HL
+
+Open every day, 9 am to 6 pm\newline
+(4 pm from November to February)
+
+Adults £12 · Children free
+
+Café and shop open daily. Dogs on short leads welcome on the main paths.}
+  \image("images/leaves.svg", x: 222mm, y: 28mm, width: 51mm, alt: "")
+  \frame(cover, x: 210mm, y: 104mm, width: 75mm){\block(cover-title){Westbrook\newline Botanic Garden}
+
+\block(cover-note){A year in the garden}}
+  \line(x: 99mm, y: 0mm, to: (x: 0mm, y: 210mm), stroke: fold)
+  \line(x: 198mm, y: 0mm, to: (x: 0mm, y: 210mm), stroke: fold)
+}
+
+\page(inside){
+  \frame(spring, x: 12mm, y: 16mm, width: 75mm, text-style: panel){\block(panel-head){Spring}
+
+The woodland garden comes alive with snowdrops in February and bluebells in May. Do not miss the magnolia walk in April, when forty trees flower at once, and the alpine house, where tiny plants from the world’s high places bloom in pots of grit.
+
+The spring plant sale on the last weekend of April is the best way to take a little of the garden home.
+
+\block(small-head){Highlights}
+
+Magnolia walk · Alpine house · Spring plant sale}
+  \frame(summer, x: 111mm, y: 16mm, width: 75mm, text-style: panel){\block(panel-head){Summer}
+
+The long borders are at their best from June to August, and the glasshouses are open late on Thursdays. Bring a picnic to the great lawn.
+
+On summer weekends the garden’s own theatre company performs Shakespeare among the trees: book early, as every night sells out.
+
+\block(small-head){Highlights}
+
+Rose garden · Late Thursdays · Outdoor theatre}
+  \frame(autumn, x: 210mm, y: 16mm, width: 75mm, text-style: panel){\block(panel-head){Autumn and winter}
+
+The maples turn in October, and the winter garden is planted for scent and colour on the shortest days. Our lantern trail runs every evening in December.
+
+In winter the paths are quiet and the glasshouses warm: a fine place to spend a grey afternoon.
+
+\block(small-head){Highlights}
+
+Maple glade · Winter garden · Lantern trail}
+  \rectangle(x: 12mm, y: 176mm, width: 273mm, height: 18mm, fill: mint, corner: 3mm)
+  \frame(strip, x: 20mm, y: 181mm, width: 257mm, text-style: panel){Guided walks leave the visitor centre at 11 am and 2 pm every Saturday. Free with entry.}
+  \line(x: 99mm, y: 0mm, to: (x: 0mm, y: 170mm), stroke: fold)
+  \line(x: 198mm, y: 0mm, to: (x: 0mm, y: 170mm), stroke: fold)
+}

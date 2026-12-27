@@ -1,0 +1,40 @@
+Checks: >
+  -*,
+  clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  bugprone-assert-side-effect,
+  bugprone-assignment-in-if-condition,
+  bugprone-branch-clone,
+  bugprone-implicit-widening-of-multiplication-result,
+  bugprone-infinite-loop,
+  bugprone-macro-parentheses,
+  bugprone-macro-repeated-side-effects,
+  bugprone-multiple-statement-macro,
+  bugprone-posix-return,
+  bugprone-reserved-identifier,
+  bugprone-signal-handler,
+  bugprone-signed-char-misuse,
+  bugprone-sizeof-expression,
+  bugprone-string-literal-with-embedded-nul,
+  bugprone-suspicious-memory-comparison,
+  bugprone-suspicious-memset-usage,
+  bugprone-suspicious-realloc-usage,
+  bugprone-suspicious-semicolon,
+  bugprone-unused-return-value,
+  readability-braces-around-statements,
+  readability-duplicate-include,
+  readability-inconsistent-declaration-parameter-name,
+  readability-isolate-declaration,
+  readability-misleading-indentation,
+  modernize-use-designated-initializers
+
+WarningsAsErrors: '*'
+
+SystemHeaders: false
+
+CheckOptions:
+  bugprone-assert-side-effect.AssertMacros: 'assert,ASSERT'
+  readability-braces-around-statements.ShortStatementLines: '0'
+  modernize-use-designated-initializers.StrictCStandardCompliance: 'true'
+  modernize-use-designated-initializers.IgnoreSingleElementAggregates: 'true'
+  modernize-use-designated-initializers.IgnoreMacros: 'true'

@@ -1,0 +1,10 @@
+{
+  "generator": "make_font.py",
+  "source": "dependencies/fonts/tinos/Tinos-Regular.ttf",
+  "fonttools": "4.69.1",
+  "sha256": {
+    "DigitContext-Regular.ttf": "9f9dfdb2ee2d92156486cad4e1180137697456c5f690ae0d57aa96e00312e434",
+    "make_font.py": "7fdcd90a2a3d0e4345f00dd99807504ded12242bae8ee06edb3e5cf776049ff6",
+    "OFL.txt": "cb3382d4643e8b02c12e322c220a3c76a5020d667e4fd4e7c75e744cca6caa6b"
+  }
+}

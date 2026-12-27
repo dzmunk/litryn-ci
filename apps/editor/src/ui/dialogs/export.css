@@ -1,0 +1,47 @@
+/* The Export dialog, written in index.html on the kit's dialog classes. */
+.export__group {
+    display: grid;
+    gap: var(--s-4);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+.export__title {
+    margin-bottom: var(--s-2);
+    padding: 0;
+    color: var(--c-fg-2);
+    font-size: var(--fs-xs);
+    font-weight: var(--w-strong);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+.export__buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-4);
+}
+.export__problems {
+    margin: 0 0 var(--s-4);
+    padding-left: var(--s-5);
+    font-size: var(--fs-xs);
+}
+.export__help {
+    margin: 0;
+    color: var(--c-fg-3);
+    font-size: var(--fs-xs);
+}
+.export__blockers:empty {
+    display: none;
+}
+.export__blockers {
+    margin: 0;
+    padding-left: var(--s-6);
+    color: var(--c-danger);
+}
+#export-dialog {
+    width: min(var(--export-width), 92vw);
+    max-width: var(--export-width);
+    max-height: 85vh;
+    overflow: auto;
+}
