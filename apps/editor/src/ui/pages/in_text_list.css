@@ -1,0 +1,15 @@
+/* Layers › In text (in_text_list.ts): each name begins at its row's start, as Layers' other rows do; a
+   long one takes more lines rather than be cut. */
+.in-text-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.in-text-list__name {
+    justify-content: flex-start;
+    width: 100%;
+    height: auto;
+    overflow-wrap: anywhere;
+    text-align: start;
+    white-space: normal;
+}
