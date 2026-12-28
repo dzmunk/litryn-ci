@@ -1,0 +1,70 @@
+-- An editorial: a fixed cover, an article that grows with its text, and a fixed back page. The
+-- cover picture is a file beside this source and travels with the project. A picture prints
+-- sharp at 300 pixels per inch or more: this one's 640 by 400 pixels fill its 4.2 by 2.625 inches
+-- at about 150, enough for a proof; place your own photograph in its place.
+\document(font-family: "Literata", font-size: 10pt, leading: 14.5pt, width: 6in, height: 9in,
+  space-after: 0pt, first-indent: 1.2em, align: justify, protrusion: true,
+  glyph-scaling: (min: 98%, max: 102%))
+\let(deep: (r: 16, g: 52, b: 64), sand: (r: 238, g: 228, b: 208), rust: (r: 184, g: 84, b: 50),
+  ink: (r: 30, g: 32, b: 36), muted: (r: 104, g: 108, b: 112))
+
+\style(cover-kicker, font-family: "Inter", font-size: 9pt, font-weight: 600, caps: all,
+  tracking: 0.25em, color: rust, space-after: 10pt)
+\style(cover-title, font-size: 34pt, leading: 40pt, font-weight: 700, color: sand, align: start,
+  first-indent: 0pt, space-after: 10pt, composer: line)
+\style(cover-note, font-size: 12pt, leading: 17pt, italic: true, color: sand, align: start,
+  first-indent: 0pt, composer: line)
+\style(for: \heading(level: 1), font-size: 22pt, leading: 26pt, font-weight: 700, color: deep,
+  space-after: 6pt)
+\style(for: \heading(level: 2), font-family: "Inter", font-size: 9pt, font-weight: 700,
+  caps: all, tracking: 0.15em, color: rust, space-before: 12pt, space-after: 4pt)
+\style(standfirst, font-size: 12pt, leading: 17pt, italic: true, color: muted, align: start,
+  first-indent: 0pt, space-after: 14pt)
+\style(opening, drop-cap: 3, drop-cap-style: drop, first-indent: 0pt)
+\style(drop, color: rust)
+\style(for: \quote, font-size: 14pt, leading: 19pt, italic: true, color: deep, align: start,
+  first-indent: 0pt, hyphenate: false, inset: (left: 12pt),
+  stroke: (left: (paint: rust, width: 2pt)), space-before: 10pt, space-after: 10pt)
+\style(for: \footer, font-family: "Inter", font-size: 8pt, color: muted, align: center)
+\style(colophon-text, font-family: "Inter", font-size: 8.5pt, leading: 12pt, color: sand,
+  align: start, first-indent: 0pt, space-after: 6pt, composer: line)
+
+\page(cover){
+  \rectangle(area: page, fill: deep)
+  \group(x: 0.6in, y: 0.6in, width: 4.2in, height: 2.625in, fit: cover, clip: bounds){
+    \image("images/river.png",
+      sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7")
+  }
+  \frame(title, x: 0.6in, y: 4.4in, width: 4.8in, height: 3.4in, text-style: cover-title){\block(cover-kicker){The Estuary Quarterly · Spring}
+
+Where the River Meets the Sea
+
+\block(cover-note){A year on the lower reach, from the first frost to the summer tides.}}
+}
+\paginate(article, footer: {The Estuary Quarterly \space·\space \page-number}){
+\heading{The Lower Reach}
+
+\block(standfirst){Twelve months with the people who fish, sail and keep watch over the last three miles of the Wend.}
+
+\block(opening){On a still morning in January the lower reach is a sheet of pewter, and the only sound is the tide working at the mud. By nine the first boats are out, their engines carrying for miles across the flats, and by noon the light has turned the water to brass.}
+
+Few people know this stretch of river well, though thousands cross it every day on the coast road. It belongs to the fishermen and the boatbuilders, to the birdwatchers in the hides at Saltings Point, and to the harbour master, who has walked its banks for thirty years.
+
+\heading(level: 2){The keeper of the tides}
+
+“You learn the river the way you learn a person,” she says. “Slowly, and mostly by getting it wrong.” Her office overlooks the bar, where the river spills into the sea, and her logbook records every vessel that has crossed it since 1994.
+
+\quote{You learn the river the way you learn a person: slowly, and mostly by getting it wrong.}
+
+The bar shifts every winter. After each storm the channel must be sounded again and the buoys moved, a job done by hand from a small open boat, whatever the weather.
+
+\heading(level: 2){Summer on the water}
+
+By July the reach belongs to the dinghies. The sailing club runs races every evening, and on regatta day the banks are lined with spectators from the bridge to the sea wall.
+}
+\page(back){
+  \rectangle(area: page, fill: deep)
+  \frame(colophon, x: 0.6in, y: 7.3in, width: 4.8in, height: 1.1in, text-style: colophon-text){The Estuary Quarterly is written and published by the Wend Valley Society. Words and pictures by its members.
+
+wendvalley.example · Spring 2027}
+}
