@@ -1,0 +1,23 @@
+-- Character transforms (LANGUAGE §6): a baseline shift raises glyphs and the lines drawn with
+-- them; a horizontal scale narrows or widens each glyph and its advance, so lines break on the
+-- scaled widths; a vertical scale stretches glyphs up from their baseline and a slant shears them,
+-- neither moving an advance. No transform changes a line's leading.
+\document(font-size: 11pt, leading: 15pt)
+\style(headline, font-size: 20pt, horizontal-scale: 140%, align: center)
+\style(condensed, horizontal-scale: 82%)
+\style(tall, vertical-scale: 135%)
+\style(leaning, slant: 12deg)
+\style(raised, baseline-shift: 0.33em, font-size: 8pt)
+
+\paginate(notes, size: a6, margin: 14mm){
+\block(headline){Harbour}
+
+The tide gauge at the pier head reads in metres\format(raised){1} and the pilots read it twice a
+day, \format(underline: true, baseline-shift: -2pt){low and high}.
+
+\block(condensed){The same paragraph condensed: each letter is narrower, so the lines hold more
+words and break in other places than they would at full width.}
+
+The notice board says \format(tall){NO MOORING} beside the steps, and the harbour master signs
+it \format(leaning){in her own hand}.
+}

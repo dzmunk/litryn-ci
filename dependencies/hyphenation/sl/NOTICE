@@ -1,0 +1,9 @@
+Hyphenation patterns for Slovenian (sl), version 2.3.
+Copyright (C) 1990 Matjaž Vrečko
+Authors: Matjaž Vrečko.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-sl.tex is the original source, and upstream/hyph-sl.pat.txt its plain patterns, copied unchanged.
+Litryn's packs/sl.hyph is generated from hyph-sl.pat.txt by tools/compile_hyphenation.py.
+
+Licence: MIT, chosen among those the file offers (MIT, LPPL-1.3c); see LICENSE.
