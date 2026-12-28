@@ -1,0 +1,74 @@
+{
+  "format_version": 1,
+  "upstream_project": "https://github.com/unicode-org/icu",
+  "tag": "release-78.3",
+  "commit": "21d1eb0f306e1141c10931e914dfc038c06121da",
+  "license_file": "LICENSE",
+  "license_sha256": "e55522d81edc687a341a4411e0776e54ca654e90147f354a90458aaced4116af",
+  "packs": [
+    {
+      "script": "khmr",
+      "name": "Khmer",
+      "file": "khmerdict.txt",
+      "upstream_path": "icu4c/source/data/brkitr/dictionaries/khmerdict.txt",
+      "sha256": "87bee2d17cd5148aa36957eb05409eefc124de8ad519b81b789298ef3e60b5d9",
+      "license": "Unicode-3.0",
+      "pack": {
+        "words": 81028,
+        "longest": 19,
+        "alphabet_size": 82,
+        "trie_nodes": 284289,
+        "pack_bytes": 568723,
+        "pack_sha256": "b7429a6071cde237a4c2db27492c2b7939d451fa2b272e9be6fe539e286cab47"
+      }
+    },
+    {
+      "script": "laoo",
+      "name": "Lao",
+      "file": "laodict.txt",
+      "upstream_path": "icu4c/source/data/brkitr/dictionaries/laodict.txt",
+      "sha256": "3c876934a3fa81031d2333525eafaca6a7c9f842e3b98f18c38880420afb5d36",
+      "license": "Unicode-3.0 AND BSD-2-Clause",
+      "pack": {
+        "words": 30550,
+        "longest": 32,
+        "alphabet_size": 54,
+        "trie_nodes": 98056,
+        "pack_bytes": 196245,
+        "pack_sha256": "1d9e50d9a7060e089e6e5696cd1026a63daa591b95869614e8b86c67900d13f1"
+      }
+    },
+    {
+      "script": "mymr",
+      "name": "Burmese (Myanmar script)",
+      "file": "burmesedict.txt",
+      "upstream_path": "icu4c/source/data/brkitr/dictionaries/burmesedict.txt",
+      "sha256": "61d8abc3d9102b2f9bf0c9f44db0d7ab89b18172d8cd26832e4c83174bd8673b",
+      "license": "Unicode-3.0 AND BSD-3-Clause",
+      "pack": {
+        "words": 41120,
+        "longest": 33,
+        "alphabet_size": 68,
+        "trie_nodes": 170781,
+        "pack_bytes": 341710,
+        "pack_sha256": "f9701cafec72e692adb32bb90360c993daa79200ee5e65d155ab0cf35e0079be"
+      }
+    },
+    {
+      "script": "thai",
+      "name": "Thai",
+      "file": "thaidict.txt",
+      "upstream_path": "icu4c/source/data/brkitr/dictionaries/thaidict.txt",
+      "sha256": "3166abde40c0f44ab91c28f5ce96d7d1472cb7882e1c0bda0a72f8f69dba4274",
+      "license": "Unicode-3.0",
+      "pack": {
+        "words": 26383,
+        "longest": 20,
+        "alphabet_size": 67,
+        "trie_nodes": 72023,
+        "pack_bytes": 144175,
+        "pack_sha256": "5b0fa015dadd54a4fcb1dd59f405063f1516f3cf99f478445fd5837ac2a3d03e"
+      }
+    }
+  ]
+}
