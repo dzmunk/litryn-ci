@@ -1,0 +1,42 @@
+/* A list of problems, wherever it stands: each with what it says, and what acts on it beside that,
+ * or under it where there is no room. */
+.problem-item__list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.problem-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--s-3) var(--s-6);
+    padding: var(--s-4) 0;
+}
+.problem-item + .problem-item {
+    border-top: var(--line-width) solid var(--c-line);
+}
+.problem-item__text {
+    flex: 1 1 20rem;
+    min-width: 0;
+}
+.problem-item__about,
+.problem-item__said,
+.problem-item__stands {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.problem-item__warning {
+    color: var(--c-warn);
+}
+.problem-item__source {
+    font-family: var(--font-mono);
+}
+.problem-item__line,
+.problem-item__stands {
+    color: var(--c-fg-3);
+}
+.problem-item__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-3);
+}
