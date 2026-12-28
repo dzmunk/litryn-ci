@@ -1,0 +1,9 @@
+Hyphenation patterns for Catalan (ca), version 1.11 15 July 2003 15:08:12 CET.
+Copyright (C) December 1991-January 1995, July 2003 Gonçal Badenes
+Authors: Gonçal Badenes, Francina Turon.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-ca.tex is the original source, and upstream/hyph-ca.pat.txt and upstream/hyph-ca.hyp.txt its plain patterns and exceptions, copied unchanged.
+Litryn's packs/ca.hyph is generated from hyph-ca.pat.txt and hyph-ca.hyp.txt by tools/compile_hyphenation.py.
+
+Licence: LPPL-1.3c; see LICENSE.

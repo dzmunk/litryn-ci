@@ -1,0 +1,67 @@
+-- Lines: every line is one kind of value. A stroke is a paint, or a line record of the parts its
+-- shape takes: paint, width (1pt unless written), dash (lengths on and off; [] is solid), cap
+-- (butt, round or square), join (miter, round or bevel), align (inside, center or outside a
+-- closed outline) and, on a \line or an open \path, start and end arrowheads (arrow, triangle,
+-- circle or bar). A record merges with the default line by part: stroke: (width: 0.5pt) on a
+-- \line is thin and black. Lines are named like colours, with \let, and used by name. Text takes
+-- a line too: underline: (paint: rust, width: 1pt, offset: 2pt), offset being the distance from
+-- the baseline down to the line's centre; underline: true is the face's own, in the text's colour.
+-- So do overline: and strike: (\strike{…} is strike: true), each with a dash as well, and
+-- text-stroke:, which strokes the glyphs' outlines over their fill with a paint, width and join.
+-- An underline or an overline breaks round each descender or accent it crosses; skip: false
+-- draws it whole (the style ruled: Edit Style, Underline, Through descenders).
+-- On a box, stroke: may be a record of its edges, (top:, right:, bottom:, left:), each a line. At
+-- a rounded corner an edge's line runs on along the corner's arc and stops at its middle, where
+-- another edge starts; edges alike are one line round the corners they share. A corner, an edge
+-- record or an inset may be a record named with \let, read as if written in place: the aside's
+-- paragraph box takes its corner, edges and inset by name. A dash is a list, and a list may be
+-- named too: the leader's dash is the list beat.
+\let(ink: (r: 32, g: 40, b: 52), rust: (r: 180, g: 80, b: 40), sand: (r: 222, g: 203, b: 164))
+\let(beat: [3pt, 2pt])
+\let(hairline: (paint: ink, width: 0.25pt),
+  leader: (paint: rust, width: 1.5pt, dash: beat, cap: round),
+  bracket: (paint: ink, width: 2pt, position: inside))
+\let(soft: (top-left: 3mm, bottom-right: 3mm), rules: (top: (paint: rust, width: 1.5pt),
+  bottom: hairline), pad: (top: 1mm, right: 2mm, bottom: 1mm, left: 2mm))
+
+\style(ruled, underline: true)
+\style(cut, strike: (paint: rust, width: 0.75pt, dash: [2pt, 1pt]))
+\style(outlined, color: sand, text-stroke: (paint: rust, width: 0.5pt, join: round))
+\style(aside, fill: sand, corner: soft, stroke: rules, inset: pad)
+\document(font-size: 11pt)
+
+\page(plate, size: a6){
+  \rectangle(x: 12mm, y: 12mm, width: 36mm, height: 24mm, fill: sand,
+    stroke: (paint: rust, width: 3pt, position: inside))
+  \rectangle(x: 58mm, y: 12mm, width: 36mm, height: 24mm, fill: sand,
+    stroke: (paint: ink, width: 3pt, position: outside, join: round))
+  \ellipse(x: 12mm, y: 46mm, width: 36mm, height: 24mm,
+    stroke: (paint: ink, width: 1pt, dash: [1pt, 2pt], cap: round))
+  \path(x: 58mm, y: 66mm, stroke: (paint: rust, width: 1.5pt, join: bevel, end: arrow)){
+    \to(x: 11mm, y: -16mm) \to(x: 22mm, y: 0mm) \to(x: 33mm, y: -16mm)
+  }
+  \line(x: 12mm, y: 80mm, to: (x: 81mm, y: 0mm), stroke: hairline)
+  \line(x: 12mm, y: 88mm, to: (x: 81mm, y: 0mm), stroke: leader)
+  \line(x: 12mm, y: 96mm, to: (x: 76mm, y: 0mm), stroke: (width: 1pt, end: arrow))
+  \line(x: 12mm, y: 104mm, to: (x: 76mm, y: 0mm),
+    stroke: (paint: rust, start: circle, end: triangle))
+  \frame(caption, x: 12mm, y: 112mm, width: 81mm, height: 32mm){A word is
+\format(underline: (paint: rust, width: 1pt, offset: 2pt)){underlined with a line}, rust and one
+point wide, two points below its baseline; \format(ruled){this copy} is the face's own.
+\format(cut){A dashed strike} and \format(overline: hairline){a hairline overline} are lines too,
+and so is \format(outlined){an outlined word}.}
+}
+
+\page(edges, size: a6){
+  \rectangle(x: 14mm, y: 14mm, width: 77mm, height: 26mm, corner: 6mm, fill: sand,
+    stroke: (top: (paint: rust, width: 3pt), bottom: hairline))
+  \frame(note, x: 14mm, y: 50mm, width: 77mm, height: 42mm, inset: 4mm, corner: 4mm,
+    stroke: (top: hairline, bottom: hairline)){The sand panel above is ruled by its edges: a
+rust top and a hairline bottom. Each edge's line runs on along its rounded corners' arcs and
+stops at their middles, where the next edge would start. This note is ruled the same way.}
+  \rectangle(x: 14mm, y: 102mm, width: 40mm, height: 30mm,
+    corner: (top-right: 8mm, bottom-right: 8mm),
+    stroke: (top: bracket, right: bracket, bottom: bracket))
+  \frame(aside, x: 60mm, y: 102mm, width: 31mm, height: 30mm, text-style: aside){Its corners,
+edges and inset are named.}
+}
