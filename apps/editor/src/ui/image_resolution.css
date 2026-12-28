@@ -1,0 +1,9 @@
+.image-resolution[data-quality='good'] {
+    color: var(--c-ok);
+}
+.image-resolution[data-quality='check'] {
+    color: var(--c-warn);
+}
+.image-resolution[data-quality='low'] {
+    color: var(--c-danger);
+}
