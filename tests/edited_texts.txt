@@ -1,0 +1,2060 @@
+-- Enter over words of a list's items parts them into two, each keeping its own, one with none of it empty
+\list{⏎\item{one ‹two}⏎\item{three› four}⏎}
+  selection: \list{⏎\item{one ‹›four}⏎}
+  key: \list{⏎\item{one ‹›\space()four}⏎}
+  enter: \list{⏎\item{one\space}⏎\item{‹›\space()four}⏎}
+\list{⏎\item{one ‹two}⏎\item{three›}⏎}
+  enter: \list{⏎\item{one\space}⏎\item{‹›}⏎}
+\list{⏎\item{‹one}⏎\item{two› three}⏎}
+  enter: \list{⏎\item{}⏎\item{‹›\space()three}⏎}
+\list{⏎\item{zero}⏎\item{‹one}⏎\item{two›}⏎}¶three
+  selection: \list{⏎\item{zero}⏎\item{‹›}⏎}¶three
+  key: \list{⏎\item{zero}⏎\item{‹›}⏎}¶three
+  enter: \list{⏎\item{zero}⏎\item{}⏎\item{‹›}⏎}¶three
+\list{⏎\item{⏎‹one⏎}⏎\item{⏎two›⏎}⏎}
+  selection: \list{⏎\item{‹›}⏎}
+  enter: \list{⏎\item{}⏎\item{‹›}⏎}
+\list{¶\item{one ‹two}¶\item{three› four}¶}
+  enter: \list{¶\item{one\space}¶\item{‹›\space()four}¶}
+
+-- In a list inside an item, in that list; a list and a quote opened again as they are written
+\list{⏎\item{⏎one ‹two¶\list{⏎\item{three› four}⏎}⏎}⏎}
+  enter: \list{⏎\item{⏎one\space¶\list{⏎\item{‹›\space()four}⏎}⏎}⏎}
+\list{⏎\item{⏎\list{⏎\item{one ‹two}⏎}¶three› four}⏎}
+  enter: \list{⏎\item{⏎\list{⏎\item{one\space}⏎}¶‹›\space()four}⏎}
+one ‹two¶\list{⏎\item{three}⏎\item{four› five}⏎}
+  enter: one\space¶\list{⏎\item{‹›\space()five}⏎}
+one ‹two¶\quote{⏎  three› four⏎}
+  enter: one\space¶\quote{⏎  ‹›\space()four⏎}
+
+-- Of a paragraph among others of its block an empty one stays; after one of an item the next item begins
+\quote{one¶‹two}¶three› four
+  enter: \quote{one¶\blankline}¶‹›\space()four
+one ‹two¶\quote{three›¶four}
+  enter: one\space¶\quote{‹›\blankline¶four}
+\list{⏎\item{one ‹two}⏎\item{⏎three›¶\list{⏎\item{four}⏎}⏎}⏎}
+  enter: \list{⏎\item{one\space}⏎\item{⏎‹›\blankline¶\list{⏎\item{four}⏎}⏎}⏎}
+\list{⏎\item{one¶‹two›}⏎}
+  enter: \list{⏎\item{one}⏎\item{‹›}⏎}
+\list{⏎\item{one¶\strong{‹two›}¶three}⏎}
+  enter: \list{⏎\item{one}⏎\item{‹›\blankline¶three}⏎}
+\list{⏎\item{⏎‹one›¶\list{⏎\item{two}⏎}⏎}⏎}
+  enter: \list{⏎\item{}⏎\item{⏎‹›\blankline¶\list{⏎\item{two}⏎}⏎}⏎}
+
+-- At a caret in an item: an item with a list below keeps its line; at the end of one of its paragraphs the next begins with an empty one, the others below it
+\list{⏎\item{one‹›}⏎\item{two}⏎}
+  enter: \list{⏎\item{one}⏎\item{‹›}⏎\item{two}⏎}
+\list{⏎\item{⏎one‹›¶two⏎}⏎}
+  enter: \list{⏎\item{⏎one⏎}⏎\item{⏎‹›\blankline¶two⏎}⏎}
+  typed: \list{⏎\item{⏎onex‹›¶two⏎}⏎}
+\list{⏎\item{one ‹›two¶three}⏎}
+  enter: \list{⏎\item{one }⏎\item{‹›two¶three}⏎}
+\list{⏎\item{⏎one‹›¶\quote{two}¶three⏎}⏎}
+  enter: \list{⏎\item{⏎one⏎}⏎\item{⏎‹›\blankline¶\quote{two}¶three⏎}⏎}
+\list{⏎\item{⏎\strong{one‹›}¶two⏎}⏎}
+  enter: \list{⏎\item{⏎\strong{one}⏎}⏎\item{⏎‹›\blankline¶two⏎}⏎}
+\list{⏎\item{⏎one¶‹›two⏎}⏎}
+  enter: \list{⏎\item{⏎one⏎}⏎\item{⏎‹›two⏎}⏎}
+\list{⏎\item{⏎one‹›¶\list{⏎\item{two}⏎}⏎}⏎}
+  enter: \list{⏎\item{⏎one⏎}⏎\item{⏎‹›\blankline¶\list{⏎\item{two}⏎}⏎}⏎}
+
+-- Two items a deletion joins are one, which goes on with what the second holds besides
+\list{⏎\item{one ‹two}⏎\item{three› four¶five}⏎}
+  selection: \list{⏎\item{one ‹›four¶five}⏎}
+  key: \list{⏎\item{one ‹›\space()four¶five}⏎}
+  typed: \list{⏎\item{one x‹› four¶five}⏎}
+\list{⏎\item{one ‹two}⏎\item{⏎three›¶\list{⏎\item{four}⏎}⏎}⏎}
+  selection: \list{⏎\item{one‹›¶\list{⏎\item{four}⏎}⏎}⏎}
+  key: \list{⏎\item{one\space‹›¶\list{⏎\item{four}⏎}⏎}⏎}
+  typed: \list{⏎\item{one x‹›¶\list{⏎\item{four}⏎}⏎}⏎}
+\list{⏎\item{⏎one¶\list{⏎\item{two ‹three}⏎}⏎}⏎\item{⏎four› five¶six⏎}⏎}
+  selection: \list{⏎\item{⏎one¶\list{⏎\item{two ‹›five}⏎}¶six⏎}⏎}
+  key: \list{⏎\item{⏎one¶\list{⏎\item{two ‹›\space()five}⏎}¶six⏎}⏎}
+\list{⏎\item{‹one}⏎\item{two›¶three}⏎}
+  selection: \list{⏎\item{‹›\blankline¶three}⏎}
+  key: \list{⏎\item{‹›\blankline¶three}⏎}
+  typed: \list{⏎\item{x‹›¶three}⏎}
+
+-- By a key too, and where they are written on lines of their own
+\list{⏎\item{one‹›}⏎\item{two¶three}⏎}
+  delete: \list{⏎\item{one‹›two¶three}⏎}
+\list{⏎\item{one‹›}⏎\item{⏎two⏎}⏎}
+  delete: \list{⏎\item{one‹›two}⏎}
+\list{⏎\item{⏎one‹›⏎}⏎\item{⏎two¶three⏎}⏎}
+  delete: \list{⏎\item{⏎one‹›two¶three⏎}⏎}
+\list{⏎\item{⏎zero¶\list{⏎\item{⏎one⏎}⏎\item{⏎‹›two⏎}⏎}⏎}⏎}
+  backspace: \list{⏎\item{⏎zero¶\list{⏎\item{⏎one⏎}⏎}¶‹›two⏎}⏎}
+\list{⏎\item{⏎zero¶\list{⏎\item{one}⏎\item{⏎‹›two¶\list{⏎\item{three}⏎}⏎}⏎}⏎}⏎}
+  backspace: \list{⏎\item{⏎zero¶\list{⏎\item{one}⏎}¶‹›two¶\list{⏎\item{three}⏎}⏎}⏎}
+
+-- Enter over a selection before an object: the caret stands before it, in what follows the break
+one ‹two›\(x\) three
+  enter: one\space¶‹›\(x\) three
+‹one›\page-number two
+  enter: \blankline¶‹›\page-number two
+\quote{one ‹two›\footnote{x} three}
+  enter: \quote{one\space¶‹›\footnote{x} three}
+\heading{one ‹two›\(x\) three}
+  enter: \heading{one\space}¶\heading{‹›\(x\) three}
+\list{⏎\item{one ‹two›\(x\) three}⏎}
+  enter: \list{⏎\item{one\space}⏎\item{‹›\(x\) three}⏎}
+\table{\row{one ‹two›\(x\) three | four}}
+  enter: \table{\row{one\space\newline‹›\(x\) three | four}}
+one ‹two›\ellipse(anchor: free, width: 9mm, height: 6mm) three
+  enter: one\space¶\ellipse(anchor: free, width: 9mm, height: 6mm)‹›\space()three
+
+-- What Enter parts of a paragraph starts on a line as far in as the paragraph's own
+\block{⏎  one ‹two› three⏎}
+  enter: \block{⏎  one\space¶  ‹›\space()three⏎}
+\block{⏎  one ‹two›⏎  three⏎}
+  enter: \block{⏎  one\space¶  ‹›\space()three⏎}
+\block{⏎  one¶  ‹two›¶  three⏎}
+  enter: \block{⏎  one¶  \blankline¶  ‹›\blankline¶  three⏎}
+\block{⏎  \strong{one ‹two›⏎  three} four⏎}
+  enter: \block{⏎  \strong{one\space}¶  \strong{‹›\space()three} four⏎}
+\block{⏎  \heading{one ‹two› three}⏎}
+  enter: \block{⏎  \heading{one\space}¶  \heading{‹›\space()three}⏎}
+\list{⏎  \item{⏎    one ‹two› three⏎  }⏎}
+  enter: \list{⏎  \item{⏎    one\space⏎  }⏎  \item{⏎    ‹›\space()three⏎  }⏎}
+\list{⏎  \item{\heading{one ‹two› three}}⏎}
+  enter: \list{⏎  \item{\heading{one\space}¶\heading{‹›\space()three}}⏎}
+
+-- All the text of several blocks: the first one stays, empty, the caret in it
+\heading{‹one}¶\heading{two›}¶three
+  selection: \heading{‹›}¶three
+  key: \heading{‹›}¶three
+  typed: \heading{x‹›}¶three
+  enter: \blankline¶‹›\blankline¶three
+\heading{‹one}¶two›¶three
+  selection: \heading{‹›}¶three
+  key: \heading{‹›}¶three
+\quote{⏎‹one⏎}¶\quote{⏎two›⏎}¶three
+  selection: \quote{‹›}¶three
+  key: \quote{‹›}¶three
+  enter: \blankline¶‹›\blankline¶three
+
+-- A break selected with a paragraph beside it goes with it: no empty one stays
+‹one¶›two
+  selection: ‹›two
+  key: ‹›two
+  typed: x‹›two
+  enter: \blankline¶‹›two
+one‹¶two›
+  selection: one‹›
+  key: one‹›
+  typed: onex‹›
+  enter: one¶‹›\blankline
+one¶‹two¶›three
+  selection: one¶‹›three
+  key: one¶‹›three
+  typed: one¶x‹›three
+  enter: one¶\blankline¶‹›three
+one‹¶two›¶three
+  selection: one‹›¶three
+  key: one‹›¶three
+  typed: onex‹›¶three
+  enter: one¶‹›\blankline¶three
+one¶‹two¶\heading{›three}
+  selection: one¶‹›three
+  key: one¶‹›three
+  typed: one¶x‹›three
+one‹¶\strong{two›}
+  selection: one‹›
+  key: one‹›
+\quote{one‹¶two›¶three}
+  selection: \quote{one‹›¶three}
+  key: \quote{one‹›¶three}
+\list{⏎\item{one‹¶two›}⏎\item{three}⏎}
+  selection: \list{⏎\item{one‹›}⏎\item{three}⏎}
+  key: \list{⏎\item{one‹›}⏎\item{three}⏎}
+x¶‹one⏎›\equation{x}¶two
+  selection: x¶‹›\equation{x}¶two
+x¶‹\blankline⏎›\equation{x}¶two
+  selection: x¶‹›\equation{x}¶two
+x¶‹one⏎›\rectangle(width: 3mm, height: 2mm)¶two
+  selection: x¶‹›\rectangle(width: 3mm, height: 2mm)¶two
+
+-- A selection may end in a body that shows nothing, an empty paragraph or cell, or begin there
+\quote{‹}¶two›¶three
+  selection: \quote{‹›}¶three
+  key: \quote{‹›}¶three
+  typed: \quote{x‹›}¶three
+  enter: \blankline¶‹›\blankline¶three
+\heading{‹}¶t›wo
+  selection: \heading{‹›wo}
+  key: \heading{‹›wo}
+  typed: \heading{x‹›wo}
+  enter: \blankline¶‹›wo
+o‹ne¶\quote{›}¶three
+  selection: o‹›¶three
+  key: o‹›¶three
+  typed: ox‹›¶three
+  enter: o¶‹›\blankline¶three
+\list{⏎\item{one}⏎\item{‹}⏎\item{two›}⏎}
+  selection: \list{⏎\item{one}⏎\item{‹›}⏎}
+  key: \list{⏎\item{one}⏎\item{‹›}⏎}
+  typed: \list{⏎\item{one}⏎\item{x‹›}⏎}
+  enter: \list{⏎\item{one}⏎\item{}⏎\item{‹›}⏎}
+o‹ne¶\list{⏎\item{two}⏎\item{›}⏎}¶three
+  selection: o‹›¶three
+  key: o‹›¶three
+  typed: ox‹›¶three
+  enter: o¶‹›\blankline¶three
+\table{\row{\cell{‹} | two›}}¶three
+  selection: \table{\row{\cell{‹›} | \cell{}}}¶three
+  key: \table{\row{\cell{‹›} | \cell{}}}¶three
+  typed: \table{\row{\cell{x‹›} | \cell{}}}¶three
+  enter: \table{\row{\cell{\newline‹›} | \cell{}}}¶three
+\table{\row{one | \cell{‹}}}¶t›wo
+  selection: \table{\row{one | \cell{‹›}}}¶wo
+  key: \table{\row{one | \cell{‹›}}}¶wo
+  typed: \table{\row{one | \cell{x‹›}}}¶wo
+  enter: \table{\row{one | \cell{\newline‹›}}}¶wo
+o‹ne¶\table{\row{\cell{›} | two}}
+  selection: o‹›¶\table{\row{\cell{} | two}}
+  key: o‹›¶\table{\row{\cell{} | two}}
+  typed: ox‹›¶\table{\row{\cell{} | two}}
+  enter: o¶‹›\blankline¶\table{\row{\cell{} | two}}
+o¶‹\blankline¶\table{\row{\cell{} | tw›o}}
+  selection: o¶‹›\blankline¶\table{\row{\cell{} | o}}
+A‹\blankline()›B
+  enter: A¶‹›B
+‹\blankline()›Hello
+  enter: \blankline¶‹›Hello
+A\blankline()‹\blankline()›B
+  enter: A\blankline()⏎\blankline¶‹›B
+
+-- The one empty paragraph written in a quote goes with it; of two the other stays
+one¶\quote{⏎‹›\blankline⏎}¶two
+  backspace: one‹›¶two
+  delete: one¶‹›two
+  typed: one¶\quote{⏎x‹›⏎}¶two
+one¶\block{⏎  -- note⏎  ‹›\blankline⏎}¶two
+  backspace: one‹›¶-- note¶two
+one¶\quote{⏎\blankline¶\quote{⏎‹›\blankline⏎}⏎}¶two
+  backspace: one¶\quote{⏎‹›\blankline⏎}¶two
+one¶\quote{⏎\blankline¶‹›\blankline⏎}¶two
+  backspace: one¶\quote{⏎‹›\blankline⏎}¶two
+
+-- Comments that are all a body holds stay, and the line below them is the empty one, the caret's
+\quote{⏎-- note⏎‹two›⏎}¶three
+  selection: \quote{⏎-- note⏎‹›\blankline⏎}¶three
+  key: \quote{⏎-- note⏎‹›\blankline⏎}¶three
+  typed: \quote{⏎-- note⏎x‹›⏎}¶three
+  enter: \quote{⏎-- note⏎\blankline¶‹›\blankline⏎}¶three
+\heading{⏎-- note⏎‹two›⏎}¶three
+  selection: \heading{⏎-- note⏎‹›}¶three
+  key: \heading{⏎-- note⏎‹›}¶three
+  typed: \heading{⏎-- note⏎x‹›⏎}¶three
+  enter: \heading{⏎-- note⏎}¶‹›\blankline¶three
+\heading{‹two›⏎-- note⏎}
+  selection: \heading{⏎-- note⏎‹›}
+  key: \heading{⏎-- note⏎‹›}
+  typed: \heading{x‹›⏎-- note⏎}
+  enter: \heading{⏎-- note⏎}¶‹›\blankline
+\list{⏎\item{one}⏎\item{⏎-- note⏎‹two›⏎}⏎}
+  selection: \list{⏎\item{one}⏎\item{⏎-- note⏎‹›\blankline⏎}⏎}
+  key: \list{⏎\item{one}⏎\item{⏎-- note⏎‹›\blankline⏎}⏎}
+  typed: \list{⏎\item{one}⏎\item{⏎-- note⏎x‹›⏎}⏎}
+  enter: \list{⏎\item{one}⏎\item{⏎-- note⏎}⏎\item{‹›}⏎}
+\list{⏎\item{⏎‹one›⏎-- note⏎}⏎\item{two}⏎}
+  selection: \list{⏎\item{⏎‹›\blankline⏎-- note⏎}⏎\item{two}⏎}
+  key: \list{⏎\item{⏎‹›\blankline⏎-- note⏎}⏎\item{two}⏎}
+  typed: \list{⏎\item{⏎x‹›⏎-- note⏎}⏎\item{two}⏎}
+  enter: \list{⏎\item{⏎-- note⏎}⏎\item{‹›}⏎\item{two}⏎}
+\quote{⏎-- note⏎‹two⏎}¶three› four
+  selection: \quote{⏎-- note⏎‹›four⏎}
+  key: \quote{⏎-- note⏎‹›\space()four⏎}
+  typed: \quote{⏎-- note⏎x‹› four⏎}
+  enter: \quote{⏎-- note⏎}¶‹›\space()four
+\quote{⏎-- note⏎‹}¶t›wo
+  selection: \quote{⏎-- note⏎‹›wo⏎}
+  key: \quote{⏎-- note⏎‹›wo⏎}
+  typed: \quote{⏎-- note⏎x‹›wo⏎}
+  enter: \quote{⏎-- note⏎}¶‹›wo
+o‹ne¶\quote{⏎-- note⏎›}¶two
+  selection: o‹›⏎-- note¶two
+  key: o‹›⏎-- note¶two
+  typed: ox‹›⏎-- note¶two
+  enter: o⏎-- note¶‹›\blankline¶two
+\heading(a){⏎-- note⏎‹}¶two›¶three
+  selection: \heading(a){⏎-- note⏎‹›}¶three
+\heading(a){⏎‹one⏎-- note⏎}¶two›¶three
+  selection: \heading(a){‹›}⏎-- note¶three
+\quote{‹one⏎-- note⏎two}¶three›¶four
+  selection: \quote{‹›}⏎-- note¶four
+
+-- After the break, comments that are all that is left of a heading's or an item's text stay in it
+\heading{one ‹two›⏎-- note⏎}¶three
+  enter: \heading{one\space⏎-- note⏎}¶‹›\blankline¶three
+\heading{one \strong{t‹wo›}⏎-- note⏎}
+  enter: \heading{one \strong{t}⏎-- note⏎}¶‹›\blankline
+\list{⏎\item{one ‹two›⏎-- note⏎}⏎}
+  enter: \list{⏎\item{one\space⏎-- note⏎}⏎\item{‹›}⏎}
+\list{⏎\item{⏎‹one›⏎-- note⏎}⏎\item{two}⏎}
+  enter: \list{⏎\item{⏎-- note⏎}⏎\item{‹›}⏎\item{two}⏎}
+\heading{one ‹two›⏎-- note⏎three}
+  enter: \heading{one\space}¶\heading{⏎-- note⏎‹›\space()three}
+\block{⏎  one ‹two›⏎  -- note⏎  three⏎}
+  enter: \block{⏎  one\space¶  -- note⏎  ‹›\space()three⏎}
+
+-- A break right after a comment's line needs one line ending more, and what is kept there stands below that comment
+one⏎-- note⏎‹two› three
+  enter: one\space⏎-- note¶‹›\space()three
+\block{⏎  one⏎  -- note⏎  ‹two⏎  -- also⏎  three› four⏎}
+  enter: \block{⏎  one\space⏎  -- note⏎  -- also¶  ‹›\space()four⏎}
+\list{⏎\item{⏎one⏎-- note⏎‹two› three⏎}⏎}
+  enter: \list{⏎\item{⏎one\space⏎-- note⏎}⏎\item{⏎‹›\space()three⏎}⏎}
+
+-- A format whose brace stands apart from its name is cut, kept and emptied as any other
+\verbatim{⏎on‹e⏎}¶\strong {t›wo}¶three
+  selection: \verbatim{⏎on‹›⏎}¶\strong {wo}¶three
+  typed: \verbatim{⏎onx‹›⏎}¶\strong {wo}¶three
+  enter: \verbatim{⏎on⏎}¶\strong {‹›wo}¶three
+\heading{o‹ne}¶\emph⏎  {t›wo} three
+  selection: \heading{o‹›\emph⏎  {wo} three}
+  enter: \heading{o}¶\emph⏎  {‹›wo} three
+one¶\strong⏎  {‹x}¶y›-- b
+  selection: one¶‹›\-- b
+  enter: one¶\blankline¶‹›\-- b
+one⏎-- note⏎\strong {‹two›}
+  selection: one‹›⏎-- note
+one ‹two \strong {th›ree} four
+  enter: one\space¶\strong {‹›ree} four
+
+-- A format whose words are deleted goes with them, and a comment it held stays, after the text it stood in
+one⏎-- note⏎\strong{‹two›}
+  selection: one‹›⏎-- note
+\strong{‹one›⏎-- note⏎} two
+  selection:  ‹›two⏎-- note
+  key: ‹›\space()two⏎-- note
+\strong{⏎-- note⏎‹one›} two
+  selection: ‹›two⏎-- note
+  key: ‹›\space()two⏎-- note
+  enter: \blankline⏎-- note¶‹›\space()two
+one \strike{two ‹\footnote{three⏎-- n⏎four}›⏎} five
+  selection: one \strike{two‹›⏎-- n⏎} five
+  key: one \strike{two ⏎-- n⏎‹›\space}five
+one\strike{⏎  ‹two \footnote{three⏎-- n⏎four}›⏎}five
+  key: one\strike{\space‹›⏎-- n⏎}five
+one \strike{two⏎-- m⏎\footnote{three⏎-- n⏎}‹› }five
+  backspace: one \strike{two⏎-- m⏎‹›\space}five⏎-- n
+one \strong{two⏎-- note⏎‹three›} four
+  at once: one \strong{two⏎-- note⏎x‹›}four
+one \strike{two ‹\footnote{three⏎-- n⏎four}› }five
+  at once: one \strike{two x‹›}five⏎-- n
+one ab\-‹cd›¶two
+  at once: one abx‹›\-¶two
+a\strong{b\footnote{c⏎-- n⏎d}‹›e ⏎}f
+  backspace: a\strong{b‹›e ⏎-- n⏎}f
+
+-- Before an object that begins what is left, the caret stands before it
+‹one› \(x\) two
+  selection: ‹›\(x\) two
+  key: ‹›\space\(x\) two
+  enter: \blankline¶‹›\space\(x\) two
+‹one›\(x\) two
+  selection: ‹›\(x\) two
+  key: ‹›\(x\) two
+  typed: x‹›\(x\) two
+  enter: \blankline¶‹›\(x\) two
+zero¶‹one›\(x\) two
+  selection: zero¶‹›\(x\) two
+  key: zero¶‹›\(x\) two
+\heading{‹one› \(x\) two}
+  selection: \heading{‹›\(x\) two}
+  key: \heading{‹›\space\(x\) two}
+\list{\item{zero}⏎\item{‹one› \(x\) two}}
+  selection: \list{\item{zero}⏎\item{‹›\(x\) two}}
+  key: \list{\item{zero}⏎\item{‹›\space\(x\) two}}
+\(y\)‹one›\(x\) two
+  selection: \(y\)‹›\(x\) two
+  key: \(y\)‹›\(x\) two
+‹one›\footnote{two} four
+  selection: ‹›\footnote{two} four
+  key: ‹›\footnote{two} four
+‹one› \strong{\(x\) two}
+  selection: \strong{‹›\(x\) two}
+  key: ‹›\space\strong{\(x\) two}
+
+-- The caption of a table too, and what is typed for its text stands in it
+\table{\row{one | two}\caption{‹three}}¶fo›ur
+  selection: \table{\row{one | two}\caption{‹›}}¶ur
+  key: \table{\row{one | two}\caption{‹›}}¶ur
+  typed: \table{\row{one | two}\caption{x‹›}}¶ur
+  enter: \table{\row{one | two}\caption{\newline‹›}}¶ur
+\table{\row{one | t‹wo}\caption{three›}}¶four
+  selection: \table{\row{one | t‹›}\caption{}}¶four
+  key: \table{\row{one | t‹›}\caption{}}¶four
+  typed: \table{\row{one | tx‹›}\caption{}}¶four
+  enter: \table{\row{one | t\newline‹›}\caption{}}¶four
+z‹ero¶\table{\row{one | two}\caption{th›ree}}¶four
+  selection: z‹›¶\table{\row{\cell{} | \cell{}}\caption{ree}}¶four
+  key: z‹›¶\table{\row{\cell{} | \cell{}}\caption{ree}}¶four
+  enter: z¶‹›\blankline¶\table{\row{\cell{} | \cell{}}\caption{ree}}¶four
+
+-- The cells a selection empties stay, each written as one, the caret in the first
+\table{\row{‹one | two›}}
+  selection: \table{\row{\cell{‹›} | \cell{}}}
+  key: \table{\row{\cell{‹›} | \cell{}}}
+  typed: \table{\row{x‹› | \cell{}}}
+  enter: \table{\row{\newline‹› | \cell{}}}
+\table{\row{one ‹two | three} \row{four | five› six}}
+  selection: \table{\row{one‹› | \cell{}} \row{\cell{} | six}}
+  key: \table{\row{one\space‹› | \cell{}} \row{\cell{} | \space()six}}
+  typed: \table{\row{one x‹› | \cell{}} \row{\cell{} |  six}}
+  enter: \table{\row{one\space\newline‹› | \cell{}} \row{\cell{} | \space()six}}
+\table{\row{\cell{⏎  ‹one¶  two⏎} | three›}}¶four
+  selection: \table{\row{\cell{‹›} | \cell{}}}¶four
+  key: \table{\row{\cell{‹›} | \cell{}}}¶four
+  typed: \table{\row{\cell{⏎  x‹›⏎} | \cell{}}}¶four
+  enter: \table{\row{\cell{⏎  \newline‹›⏎} | \cell{}}}¶four
+zero¶‹one¶\table{\row{two› | three}}¶four
+  selection: zero¶‹›\blankline¶\table{\row{\cell{} | three}}¶four
+  key: zero¶‹›\blankline¶\table{\row{\cell{} | three}}¶four
+  typed: zero¶x‹›¶\table{\row{\cell{} | three}}¶four
+  enter: zero¶\blankline¶‹›\blankline¶\table{\row{\cell{} | three}}¶four
+\quote{‹one}¶\table{\row{two› | three}}¶four
+  selection: \quote{‹›}¶\table{\row{\cell{} | three}}¶four
+  key: \quote{‹›}¶\table{\row{\cell{} | three}}¶four
+  typed: \quote{x‹›}¶\table{\row{\cell{} | three}}¶four
+  enter: \blankline¶‹›\blankline¶\table{\row{\cell{} | three}}¶four
+\list{⏎\item{one}⏎\item{‹two}⏎}¶\table{\row{three› | four}}
+  selection: \list{⏎\item{one}⏎\item{‹›}⏎}¶\table{\row{\cell{} | four}}
+  key: \list{⏎\item{one}⏎\item{‹›}⏎}¶\table{\row{\cell{} | four}}
+  typed: \list{⏎\item{one}⏎\item{x‹›}⏎}¶\table{\row{\cell{} | four}}
+  enter: \list{⏎\item{one}⏎\item{}⏎}¶‹›\blankline¶\table{\row{\cell{} | four}}
+\table{\row{one | ‹two}}¶\strong{three›} four
+  selection: \table{\row{one | \cell{‹›}}}¶four
+  key: \table{\row{one | \cell{‹›}}}¶\space()four
+  typed: \table{\row{one | x‹›}}¶ four
+  enter: \table{\row{one | \newline‹›}}¶\space()four
+\table{\row{one | ‹two}}¶\quote{three›¶four}
+  selection: \table{\row{one | \cell{‹›}}}¶\quote{\blankline¶four}
+  key: \table{\row{one | \cell{‹›}}}¶\quote{\blankline¶four}
+  typed: \table{\row{one | x‹›}}¶\quote{\blankline¶four}
+  enter: \table{\row{one | \newline‹›}}¶\quote{\blankline¶four}
+\block{\table{\row{‹one | two}}¶three›}¶four
+  selection: \block{\table{\row{\cell{‹›} | \cell{}}}¶\blankline}¶four
+  key: \block{\table{\row{\cell{‹›} | \cell{}}}¶\blankline}¶four
+  typed: \block{\table{\row{x‹› | \cell{}}}¶\blankline}¶four
+  enter: \block{\table{\row{\newline‹› | \cell{}}}¶\blankline}¶four
+\table{\row{\cell{‹one¶-- note¶two} | three›}}
+  selection: \table{\row{\cell{¶-- note⏎‹›⏎} | \cell{}}}
+
+-- Brackets of the text that would be the body of the command before them stay text
+one ‹›[[two
+  space: one \space‹›\[[two
+  backspace: one‹›[[two
+\strong{one ‹›[=[two}
+  space: \strong{one \space‹›\[=[two}
+\list{⏎\item{one ‹›[[two}⏎}
+  space: \list{⏎\item{one \space‹›\[[two}⏎}
+\page-number‹› one
+  bracket: \page-number()[‹› one
+  brackets: \page-number\[[‹› one
+\page-number()[‹› one
+  bracket: \page-number()\[[‹› one
+\page-number()[=‹›one
+  bracket: \page-number()\[=[‹›one
+\page-number()‹one›[[two
+  selection: \page-number()‹›\[[two
+  key: \page-number()‹›\[[two
+  enter: \page-number()¶‹›[[two
+\page-number‹›¶[[one
+  delete: \page-number‹›\[[one
+one¶\page-number¶‹›[[two
+  backspace: one¶\page-number‹›\[[two
+
+-- A range that starts in a table's cell joins nothing to it: what it leaves after the table keeps its own blocks
+\table{\row{one | ‹two}}¶\quote{three› four}
+  selection: \table{\row{one | \cell{‹›}}}¶\quote{four}
+  key: \table{\row{one | \cell{‹›}}}¶\quote{\space()four}
+  typed: \table{\row{one | x‹›}}¶\quote{ four}
+  enter: \table{\row{one | \newline‹›}}¶\quote{\space()four}
+\table{\row{one | ‹two}}¶zero¶\heading{three› four}
+  selection: \table{\row{one | \cell{‹›}}}¶\heading{four}
+  key: \table{\row{one | \cell{‹›}}}¶\heading{\space()four}
+  enter: \table{\row{one | \newline‹›}}¶\heading{\space()four}
+\table{\row{one | ‹two}}¶\list{⏎\item{three}⏎\item{fo›ur}⏎\item{five}⏎}
+  selection: \table{\row{one | \cell{‹›}}}¶\list{⏎\item{ur}⏎\item{five}⏎}
+  key: \table{\row{one | \cell{‹›}}}¶\list{⏎\item{ur}⏎\item{five}⏎}
+  enter: \table{\row{one | \newline‹›}}¶\list{⏎\item{ur}⏎\item{five}⏎}
+\table{\row{one | ‹two}}¶\quote{⏎three›⏎}¶four
+  selection: \table{\row{one | \cell{‹›}}}¶\quote{}¶four
+  key: \table{\row{one | \cell{‹›}}}¶\quote{}¶four
+\table{\row{one | ‹two}}¶\heading{⏎-- note⏎three› four⏎}
+  selection: \table{\row{one | \cell{‹›}}}¶\heading{⏎-- note⏎four⏎}
+  key: \table{\row{one | \cell{‹›}}}¶\heading{⏎-- note⏎\space()four⏎}
+\table{\row{one | ‹two}}¶three¶\table{\row{fo›ur | five}}
+  selection: \table{\row{one | \cell{‹›}}}¶\table{\row{ur | five}}
+  key: \table{\row{one | \cell{‹›}}}¶\table{\row{ur | five}}
+  typed: \table{\row{one | x‹›}}¶\table{\row{ur | five}}
+\list{⏎  \item{\table{\row{o‹ne | two}}¶three}⏎  \item{\table{\row{four› five | six}}}⏎}
+  selection: \list{⏎  \item{\table{\row{o‹› | \cell{}}}}⏎  \item{\table{\row{five | six}}}⏎}
+\list{\item{\table{\row{o‹ne | two}}¶three}\item{\table{\row{four› five | six}}}}
+  selection: \list{\item{\table{\row{o‹› | \cell{}}}}\item{\table{\row{five | six}}}}
+\table{\row{o‹ne | two}}¶\list{\item{three}\item{\table{\row{four› five | six}}}}
+  selection: \table{\row{o‹› | \cell{}}}¶\list{\item{\table{\row{five | six}}}}
+
+-- A listing takes plain text alone: any other stays apart from it, and one left with no text goes
+\verbatim{⏎on‹e⏎}¶\strong{t›wo}¶three
+  selection: \verbatim{⏎on‹›⏎}¶\strong{wo}¶three
+  key: \verbatim{⏎on‹›⏎}¶\strong{wo}¶three
+  typed: \verbatim{⏎onx‹›⏎}¶\strong{wo}¶three
+  enter: \verbatim{⏎on⏎}¶\strong{‹›wo}¶three
+\verbatim{⏎on‹e⏎}¶\strong{two›}¶three
+  selection: \verbatim{⏎on‹›⏎}¶three
+  key: \verbatim{⏎on‹›⏎}¶three
+  typed: \verbatim{⏎onx‹›⏎}¶three
+  enter: \verbatim{⏎on⏎}¶‹›\blankline¶three
+\verbatim{⏎‹one⏎}¶\strong{t›wo}¶three
+  selection: \strong{‹›wo}¶three
+  key: \strong{‹›wo}¶three
+  typed: \verbatim{⏎x‹›⏎}¶\strong{wo}¶three
+  enter: \blankline¶\strong{‹›wo}¶three
+\verbatim{⏎‹one⏎}¶\strong{two›}¶three
+  selection: ‹›\blankline¶three
+  key: ‹›\blankline¶three
+  typed: \verbatim{⏎x‹›⏎}¶three
+  enter: \blankline¶‹›\blankline¶three
+\verbatim{⏎a⏎‹b⏎}¶\emph{o›ne}
+  selection: \verbatim{⏎a⏎‹›⏎}¶\emph{ne}
+  enter: \verbatim{⏎a¶}¶\emph{‹›ne}
+\verbatim{⏎a⏎‹b⏎}¶o›ne
+  selection: \verbatim{⏎a⏎‹›ne⏎}
+  enter: \verbatim{⏎a¶}¶‹›ne
+
+-- A line of a listing takes the indentation its lines share once it holds anything, and one left with nothing keeps none of it
+\verbatim{⏎  two‹›⏎  }¶three
+  enter: \verbatim{⏎  two⏎‹›⏎  }¶three
+\verbatim{⏎  two⏎‹›⏎  }¶three
+  enter: \verbatim{⏎  two¶‹›⏎  }¶three
+  typed: \verbatim{⏎  two⏎  x‹›⏎  }¶three
+  space: \verbatim{⏎  two⏎   ‹›⏎  }¶three
+\verbatim{⏎  ‹›two⏎  }
+  enter: \verbatim{¶  ‹›two⏎  }
+\verbatim{⏎  two⏎  ‹three›⏎  }¶four
+  selection: \verbatim{⏎  two⏎‹›⏎  }¶four
+  key: \verbatim{⏎  two⏎‹›⏎  }¶four
+  typed: \verbatim{⏎  two⏎  x‹›⏎  }¶four
+  enter: \verbatim{⏎  two¶‹›⏎  }¶four
+\verbatim{⏎  ‹two›⏎  }¶three
+  selection: ‹›\blankline¶three
+  key: ‹›\blankline¶three
+  enter: \verbatim{¶‹›⏎  }¶three
+\verbatim(font-weight: 700){⏎  two⏎    ‹›three⏎  }
+  enter: \verbatim(font-weight: 700){⏎  two⏎    ⏎  ‹›three⏎  }
+
+-- A listing's closer gets a line of its own, as its opener does, where the text is left with a blank last line
+\verbatim{two‹›}
+  enter: \verbatim{⏎two⏎‹›⏎}
+\verbatim{two⏎  ‹three›}
+  selection: \verbatim{⏎two⏎  ‹›⏎}
+  key: \verbatim{⏎two⏎  ‹›⏎}
+  enter: \verbatim{⏎two⏎  ⏎‹›⏎}
+\verbatim[[two‹›]]¶three
+  enter: \verbatim[[⏎two⏎‹›⏎]]¶three
+\verbatim{⏎two‹›  }
+  enter: \verbatim{⏎two⏎‹›  ⏎}
+\verbatim{⏎  two⏎    ‹›⏎  }
+  enter: \verbatim{⏎  two⏎    ⏎‹›⏎  }
+
+-- The comments Enter's selection held stay, on lines of their own after the text before it
+one ‹two⏎  -- note⏎three› four
+  enter: one\space⏎  -- note¶‹›\space()four
+\block{⏎  one ‹two⏎  -- note⏎  three› four⏎}
+  enter: \block{⏎  one\space⏎  -- note¶  ‹›\space()four⏎}
+\block{⏎  one ‹two¶  -- note⏎  three› four⏎}
+  enter: \block{⏎  one\space⏎  -- note¶  ‹›\space()four⏎}
+\list{⏎  \item{⏎    one ‹two⏎    -- note⏎  }⏎  \item{⏎    three› four⏎  }⏎}
+  selection: \list{⏎  \item{⏎    one ‹›four⏎    -- note⏎  }⏎}
+  key: \list{⏎  \item{⏎    one ‹›\space()four⏎    -- note⏎  }⏎}
+  enter: \list{⏎  \item{⏎    one\space⏎    -- note⏎  }⏎  \item{⏎    ‹›\space()four⏎  }⏎}
+\heading{one ‹two⏎-- note⏎three› four}
+  enter: \heading{one\space}⏎-- note¶\heading{‹›\space()four}
+
+-- Enter parts code in a line as it does any command there, each half with the delimiters it needs; over all of it the code goes
+Run \verb{npm‹›}
+  enter: Run \verb{npm}¶‹›\blankline
+  and back: Run \verb{npm‹›}
+Run \verb{n‹›pm} now
+  enter: Run \verb{n}¶\verb{‹›pm} now
+Run \verb{n‹p›m} now
+  enter: Run \verb{n}¶\verb{‹›m} now
+Run \verb{npm‹›} now
+  enter: Run \verb{npm}¶ ‹›now
+  and back: Run \verb{npm} ‹›now
+\verb{one‹›}two
+  enter: \verb{one}¶‹›two
+one\verb{‹›two}
+  enter: one¶\verb{‹›two}
+  and back: one‹›\verb{two}
+one \strong{\verb{two‹›} }three
+  enter: one \strong{\verb{two} }¶‹›three
+one \verb[[⏎two‹›⏎]] three
+  enter: one \verb[[⏎two⏎]]¶ ‹›three
+\verb{‹›npm} now
+  enter: \blankline¶\verb{‹›npm} now
+\strong{Run \verb{n‹›pm}} now
+  enter: \strong{Run \verb{n}}¶\strong{\verb{‹›pm}} now
+\list{⏎\item{\verb{npm‹›}}⏎}
+  enter: \list{⏎\item{\verb{npm}}⏎\item{‹›}⏎}
+one \verb{a {b‹›} c}
+  enter: one \verb[[a {b]]¶\verb[[‹›} c]]
+one \verb[[⏎a‹›b⏎]] two
+  enter: one \verb[[⏎a]]¶\verb[[⏎‹›b⏎]] two
+one \verb[[⏎‹ab›⏎]] two
+  enter: one\space¶‹›\space()two
+
+-- What Enter parted is one again where its paragraphs join, code with the plainest delimiters that hold it; two links, two with a space of their own between and two written otherwise stay two
+Run \verb{n‹›pm} now
+  and back: Run \verb{n‹›pm} now
+\strong{Run \verb{n‹›pm}} now
+  and back: \strong{Run \verb{n‹›pm}} now
+one \verb{a {b‹›} c}
+  and back: one \verb{a {b‹›} c}
+one \verb[[⏎a‹›b⏎]] two
+  and back: one \verb[[⏎a‹›b⏎]] two
+\heading{one \verb{tw‹›o}}
+  and back: \heading{one \verb{tw‹›o}}
+\verb{one}¶\verb{‹›two}
+  backspace: \verb{one‹›two}
+\verb{one‹›}¶\verb{two}
+  delete: \verb{one‹›two}
+\strong{one \verb{two}}¶\strong{‹›three}
+  backspace: \strong{one \verb{two}‹›three}
+\verb[[a {]]¶\verb[[‹›} b]]
+  backspace: \verb{a {‹›} b}
+\verb{a}¶\verb[[‹›} b]]
+  backspace: \verb[[a‹›} b]]
+\verb[[a]]¶\verb{‹›b}
+  backspace: \verb{a‹›b}
+\verb[=[a]]=]¶\verb[[‹›b]]
+  backspace: \verb[[a]‹›b]]
+\verb[=[a]]=]¶\verb{‹›]b}
+  backspace: \verb{a]‹›]b}
+\verb[=[a]]=]¶\verb[=[‹›=]b]=]
+  backspace: \verb[==[a]‹›=]b]==]
+\verb{one}¶\verb(color: red){‹›two}
+  backspace: \verb{one‹›}\verb(color: red){two}
+\verb{one} ¶\verb{‹›two}
+  backspace: \verb{one} ‹›\verb{two}
+\link("https://a.example"){\verb{one}}¶\link("https://a.example"){\verb{‹›two}}
+  backspace: \link("https://a.example"){\verb{one‹›}}\link("https://a.example"){\verb{two}}
+\quote{\emph{\strong{on‹›e} two}}
+  and back: \quote{\emph{\strong{on‹›e} two}}
+
+-- What is typed over cells is written as its place takes it: code as it is, its delimiters written again where it holds them, a bare cell's `|` escaped where a format there goes, and a space that ends the cell or the paragraph before a table
+\table{\row{\verb{ko‹ne} | d›ef}}
+  typed: \table{\row{\verb{kox‹›} | ef}}
+  enter: \table{\row{\verb{ko‹›⏎} | ef}}
+  pasted A⏎B: \table{\row{\verb{koA⏎B‹›} | ef}}
+  pasted a|{: \table{\row{\verb[[koa|{‹›]] | ef}}
+\table{\row{\verb[[ko‹ne]] | two}}¶t›hree
+  pasted a]]: \table{\row{\verb[=[koa]]‹›]=] | \cell{}}}¶hree
+\table{\row{\verb[[⏎ko‹ne⏎]] | d›ef}}
+  pasted A⏎: \table{\row{\verb[[⏎koA‹›⏎⏎]] | ef}}
+\table{\row{\verb[[⏎ko‹ne]] | d›ef}}
+  pasted A⏎: \table{\row{\verb[[⏎koA‹›⏎⏎]] | ef}}
+\table{\row{\strong{‹one} | t›wo}}
+  pasted a|b: \table{\row{a\|b‹› | wo}}
+\table{\row{\cell{\strong{‹one}} | t›wo}}
+  pasted a|b: \table{\row{\cell{a|b‹›} | wo}}
+\table{\row{one | \strong{‹two}}}¶t›hree
+  pasted a|b: \table{\row{one | a\|b‹›}}¶hree
+\table{\row{A‹a | B›b}}
+  space: \table{\row{A\space‹› | b}}
+o‹ne¶\table{\row{two | t›hree}}
+  space: o\space‹›¶\table{\row{\cell{} | hree}}
+  pasted A : oA\space‹›¶\table{\row{\cell{} | hree}}
+
+-- A line ending typed at the end of a `\verb`'s text is a space, which may show nothing there: it stays in the text, written twice where its closer would take it, and the caret stands before it
+one \verb{ko‹›}
+  pasted A⏎: one \verb{koA‹›⏎}
+one \verb{ko‹›ne}
+  pasted A⏎: one \verb{koA⏎‹›ne}
+\table{\row{one \verb{two‹›} | three}}
+  enter: \table{\row{one \verb{two‹›⏎} | three}}
+\table{\row{one \verb{‹two›} | three}}
+  enter: \table{\row{one\space\newline‹› | three}}
+one \verb{ko‹ne} t›wo
+  pasted A⏎: one \verb{koA‹›⏎}wo
+one \verb[[⏎ko‹ne⏎]] t›wo
+  pasted A⏎: one \verb[[⏎koA‹›⏎⏎]]wo
+
+-- Hyphens of the text that come to stand first on their line are no comment: the first is written so that it stays text
+one¶\strong{‹x}¶y›-- b
+  selection: one¶‹›\-- b
+  hyphen: one¶\strong{-‹›}-- b
+one¶-‹\(x\)›- b
+  selection: one¶\-‹›- b
+  hyphen: one¶--‹›- b
+one¶-‹\(x\)¶two› b
+  hyphen: one¶\--‹› b
+one¶-‹\(x\)›\strong{- b}
+  hyphen: one¶--‹›\strong{- b}
+one¶\quote{⏎  -‹one¶two›- b⏎}
+  selection: one¶\quote{⏎  \-‹›- b⏎}
+  hyphen: one¶\quote{⏎  --‹›- b⏎}
+one⏎‹\(x\)›-- b
+  selection: one⏎‹›\-- b
+  hyphen: one⏎-‹›-- b
+‹one¶two›-- b
+  selection: ‹›\-- b
+  enter: \blankline¶‹›\-- b
+
+-- Hyphens that come to stand first on their line, and a key beside those that do
+--‹›keep
+  enter: \--¶‹›keep
+--‹›-- keep
+  enter: \--¶‹›\-- keep
+one¶--‹x›-- keep
+  enter: one¶\--¶‹›\-- keep
+one ‹›--keep
+  enter: one ¶‹›--keep
+one‹›¶--keep
+  delete: one‹›--keep
+\blankline¶‹›--keep
+  backspace: ‹›--keep
+one⏎‹two› --keep
+  selection: one⏎‹›--keep
+
+-- The line a call written over several ends on is not that of what goes on after it: that stands as far in as the call
+\table{\row{one | two}⏎  \caption{three ‹four}}¶five› six
+  selection: \table{\row{one | two}⏎  \caption{three‹›}}¶six
+  key: \table{\row{one | two}⏎  \caption{three\space‹›}}¶\space()six
+one \figure{⏎  \rectangle(width: 1in, height: 0.2in, fill: red)⏎  \caption{two}} three ‹four¶five› six
+  enter: one \figure{⏎  \rectangle(width: 1in, height: 0.2in, fill: red)⏎  \caption{two}} three\space¶‹›\space()six
+
+-- Enter at a paragraph's end: the empty paragraph stands right after the text, before the line endings, the spaces and the comments that followed it
+one‹›⏎⏎⏎two
+  enter: one¶‹›\blankline⏎⏎⏎two
+  and back: one‹›⏎⏎⏎two
+one‹› ⏎¶two
+  enter: one¶‹›\blankline ⏎⏎⏎two
+one‹›⏎-- note⏎two
+  enter: one¶-- note⏎‹›two
+  and back: one⏎-- note⏎‹›two
+\block{⏎  one‹›⏎  -- note⏎  three⏎}
+  enter: \block{⏎  one¶  -- note⏎  ‹›three⏎}
+  and back: \block{⏎  one⏎  -- note⏎  ‹›three⏎}
+\strong{one‹›}⏎\quote{two}
+  enter: \strong{one}¶‹›\blankline⏎\quote{two}
+  and back: \strong{one‹›}⏎\quote{two}
+one ‹›\equation{x} two
+  enter: one ¶‹›\blankline⏎\equation{x} two
+\title{‹›}
+  enter: \title{}¶‹›\blankline
+\author{‹one›}¶two
+  enter: \author{}¶‹›\blankline¶two
+\heading{‹›\space}
+  enter: \heading{\space}¶‹›\blankline
+
+-- What Enter begins stands as far in as the line it comes from, and a heading or an item written over lines parts into two
+one¶  t‹›wo
+  enter: one¶  t¶  ‹›wo
+  and back: one¶  t‹›wo
+\block{⏎  o‹›ne⏎}
+  enter: \block{⏎  o¶  ‹›ne⏎}
+  and back: \block{⏎  o‹›ne⏎}
+\block{⏎  one‹›⏎}
+  enter: \block{⏎  one¶  ‹›\blankline⏎}
+  and back: \block{⏎  one‹›⏎}
+\block{⏎  ‹›one⏎}
+  enter: \block{⏎  \blankline¶  ‹›one⏎}
+  and back: \block{⏎  ‹›one⏎}
+\block{⏎  \strong{one two⏎  three‹›} four⏎}
+  enter: \block{⏎  \strong{one two⏎  three}¶   ‹›four⏎}
+  and back: \block{⏎  \strong{one two⏎  three} ‹›four⏎}
+\block{⏎  \emph⏎    {o‹›ne} two⏎}
+  enter: \block{⏎  \emph⏎    {o}¶  \emph⏎    {‹›ne} two⏎}
+  and back: \block{⏎  \emph⏎    {o‹›ne} two⏎}
+\heading{⏎  o‹›ne⏎}
+  enter: \heading{⏎  o⏎}¶\heading{⏎  ‹›ne⏎}
+  and back: \heading{⏎  o‹›ne⏎}
+\heading(a, level: 2){‹o›ne}
+  enter: \blankline¶\heading(a, level: 2){‹›ne}
+\heading[[one‹› two]]
+  enter: \heading{one}¶\heading{ ‹›two}
+\list{⏎  \item{⏎    o‹›ne⏎  }⏎}
+  enter: \list{⏎  \item{⏎    o⏎  }⏎  \item{⏎    ‹›ne⏎  }⏎}
+\list{⏎  \item{o‹›ne⏎    \list{⏎      \item{two}⏎    }⏎  }⏎}
+  enter: \list{⏎  \item{o}⏎  \item{‹›ne⏎    \list{⏎      \item{two}⏎    }⏎  }⏎}
+
+-- A command that Enter leaves whole keeps its spelling, and one it parts is opened again as it was
+\strong {o‹›ne}
+  enter: \strong {o}¶\strong {‹›ne}
+  and back: \strong {o‹›ne}
+\emph⏎  {wo} t‹›hree
+  enter: \emph⏎  {wo} t¶‹›hree
+  and back: \emph⏎  {wo} t‹›hree
+\heading[[one -- {two}‹›]]
+  enter: \heading[[one -- {two}]]¶‹›\blankline
+  and back: \heading[[one -- {two}‹›]]
+\list{\item[[one‹›]]}
+  enter: \list{\item[[one]]⏎\item{‹›}}
+one\strong[[two‹›]] three
+  enter: one\strong[[two]]¶ ‹›three
+\heading{\space‹\(x\)›wo}
+  enter: \blankline¶\heading{\space()‹›wo}
+\heading{\space()‹\emph{\strong{x}}›wo}
+  enter: \blankline¶\heading{\space()‹›wo}
+\list{\item{\space‹\(x\)›bc}}
+  enter: \list{\item{}⏎\item{\space()‹›bc}}
+
+-- A line ending beside the caret is a space: it stays one, for a deletion of the break to give back
+one⏎  ‹›two
+  enter: one⏎⏎⏎  ‹›two
+  and back: one⏎  ‹›two
+one‹›⏎  two
+  enter: one⏎⏎⏎  ‹›two
+  and back: one⏎  ‹›two
+\block{⏎  one⏎  ‹›two⏎}
+  enter: \block{⏎  one⏎⏎⏎  ‹›two⏎}
+  and back: \block{⏎  one⏎  ‹›two⏎}
+\heading{one⏎‹›two}
+  enter: \heading{one }¶\heading{‹›two}
+  and back: \heading{one ‹›two}
+\strong{one⏎‹›two}
+  enter: \strong{one }¶\strong{‹›two}
+  and back: \strong{one ‹›two}
+one⏎-- note⏎‹›two
+  enter: one⏎-- note¶‹›two
+  and back: one⏎-- note⏎‹›two
+
+-- Spaces beside a format where Enter parts it and a deletion joins it
+\block{⏎  \strong{one‹›} four⏎}
+  enter: \block{⏎  \strong{one}¶   ‹›four⏎}
+  and back: \block{⏎  \strong{one} ‹›four⏎}
+\emph{word‹›} \emph{last}
+  enter: \emph{word}¶ \emph{‹›last}
+  and back: \emph{word} ‹›\emph{last}
+\block{⏎  \emph{word} \emph{‹›last}.⏎}
+  enter: \block{⏎  \emph{word} ¶  \emph{‹›last}.⏎}
+  and back: \block{⏎  \emph{word} ‹›\emph{last}.⏎}
+one\strong{ ‹›two}
+  enter: one¶\strong{ ‹›two}
+  and back: one\strong{ ‹›two}
+
+-- Enter in formats and Backspace: the bytes from before, one format of each kind
+\heading{\strong{on‹›e}}
+  enter: \heading{\strong{on}}¶\heading{\strong{‹›e}}
+  and back: \heading{\strong{on‹›e}}
+\heading{a \color(red){on‹›e} b}
+  enter: \heading{a \color(red){on}}¶\heading{\color(red){‹›e} b}
+  and back: \heading{a \color(red){on‹›e} b}
+one \strong{two \emph{th‹›ree} four} five
+  enter: one \strong{two \emph{th}}¶\strong{\emph{‹›ree} four} five
+  and back: one \strong{two \emph{th‹›ree} four} five
+said Mrs.‹›\nobreak{ }Halvorsen
+  and back: said Mrs.\nobreak{ }‹›Halvorsen
+said Mrs.\nobreak{ }‹›Halvorsen
+  enter: said Mrs.\nobreak{ }¶‹›Halvorsen
+  and back: said Mrs.\nobreak{ }‹›Halvorsen
+one\strong{\nobreak{ }‹›two} three
+  enter: one\strong{\nobreak{ }}¶\strong{‹›two} three
+  and back: one\strong{\nobreak{ }‹›two} three
+\list{⏎  \item{\strong{on‹›e} two}⏎}
+  enter: \list{⏎  \item{\strong{on}}⏎  \item{\strong{‹›e} two}⏎}
+  and back: \list{⏎  \item{\strong{on}}⏎}¶\strong{‹›e} two
+
+-- Enter where nothing is left of a list or an item
+\block{\list{\item{‹›}}}
+  enter: \block{‹›}
+one\list{\item{‹›}}two
+  enter: one¶‹›\blankline¶two
+\list{⏎\item{⏎-- note⏎‹›}⏎}
+  enter: -- note⏎‹›\blankline
+\list{⏎\item{one}⏎\item{\list{⏎\item{‹›}⏎}}⏎}
+  enter: \list{⏎\item{one}⏎\item{‹›}⏎}
+\list{⏎\item{one‹›¶\list{⏎\item{two}⏎}}⏎}
+  enter: \list{⏎\item{one}⏎\item{‹›\blankline¶\list{⏎\item{two}⏎}}⏎}
+  and back: \list{⏎\item{one‹›¶\list{⏎\item{two}⏎}}⏎}
+
+-- Enter beside objects that take no room, standing free or in the margin, and beside one in the line
+one⏎\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹›two
+  enter: one⏎\ellipse(anchor: free, width: 9mm, height: 6mm)⏎⏎⏎‹›two
+  and back: one⏎\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹›two
+one‹›⏎\ellipse(anchor: free, width: 9mm, height: 6mm)⏎two
+  enter: one⏎⏎⏎\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹›two
+  and back: one⏎‹›\ellipse(anchor: free, width: 9mm, height: 6mm)⏎two
+one‹›\ellipse(anchor: free, width: 9mm, height: 6mm)⏎two
+  enter: one⏎⏎⏎\ellipse(anchor: free, width: 9mm, height: 6mm)‹›two
+  and back: one⏎‹›\ellipse(anchor: free, width: 9mm, height: 6mm)two
+one‹› \group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)} two
+  enter: one¶ \group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)} ‹›two
+  and back: one ‹›\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)} two
+one \figure(anchor: outside){\rectangle(width: 0.2in, height: 0.2in)}‹›two
+  enter: one \figure(anchor: outside){\rectangle(width: 0.2in, height: 0.2in)}¶‹›two
+  and back: one \figure(anchor: outside){\rectangle(width: 0.2in, height: 0.2in)}‹›two
+\ellipse(anchor: free, width: 9mm, height: 6mm)‹›two
+  enter: \ellipse(anchor: free, width: 9mm, height: 6mm)\blankline¶‹›two
+\heading{one‹›\ellipse(anchor: free, width: 9mm, height: 6mm) two}
+  enter: \heading{one }¶\ellipse(anchor: free, width: 9mm, height: 6mm)⏎\heading{‹›two}
+  and back: \heading{one ‹›\ellipse(anchor: free, width: 9mm, height: 6mm)two}
+one¶\strong{two‹›}\ellipse(anchor: free, width: 9mm, height: 6mm)
+  enter: one¶\strong{two}\ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›\blankline
+one¶\strong{\ellipse(anchor: free, width: 9mm, height: 6mm)‹›two}
+  enter: one¶\blankline¶\strong{\ellipse(anchor: free, width: 9mm, height: 6mm)‹›two}
+\list{\item{\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}‹›one}}
+  enter: \list{\item{\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}\blankline}⏎\item{‹›one}}
+\list{⏎\item{\ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›\blankline}⏎}
+  enter: \ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹›\blankline
+\list{⏎\item{\ellipse(anchor: free, width: 9mm, height: 6mm)}⏎\item{‹›\blankline⏎\ellipse(anchor: free, width: 9mm, height: 6mm)}⏎}
+  enter: \list{⏎\item{\ellipse(anchor: free, width: 9mm, height: 6mm)}⏎}¶‹›\blankline⏎\ellipse(anchor: free, width: 9mm, height: 6mm)
+one⏎\rectangle(width: 3mm, height: 2mm)⏎‹›two
+  enter: one⏎\rectangle(width: 3mm, height: 2mm)⏎⏎⏎‹›two
+one‹›⏎\rectangle(width: 3mm, height: 2mm)⏎two
+  enter: one⏎⏎⏎‹›\rectangle(width: 3mm, height: 2mm)⏎two
+  and back: one⏎‹›\rectangle(width: 3mm, height: 2mm)⏎two
+
+-- Objects that take no room beside what Enter takes stay: those after it with the text before it, or else in the empty paragraph that follows; so do the spaces a heading or an item ends with
+o‹ne›\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+  enter: o\ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›\blankline¶two
+o‹ne›⏎\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+  enter: o\ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›\blankline¶two
+o‹ne¶2›\figure(anchor: outside){\rectangle(width: 0.2in, height: 0.2in)}¶three
+  enter: o\figure(anchor: outside){\rectangle(width: 0.2in, height: 0.2in)}¶‹›\blankline¶three
+‹one›\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+  enter: \blankline¶‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+\ellipse(anchor: free, width: 9mm, height: 6mm)‹two›\ellipse(anchor: free, width: 9mm, height: 6mm)
+  enter: \ellipse(anchor: free, width: 9mm, height: 6mm)\blankline¶‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)
+\strong{\ellipse(anchor: free, width: 9mm, height: 6mm)‹t›wo}
+  enter: \blankline¶\strong{\ellipse(anchor: free, width: 9mm, height: 6mm)‹›wo}
+\strong{o‹ne} \emph{two›\ellipse(anchor: free, width: 9mm, height: 6mm)}¶three
+  enter: \strong{o}\ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›\blankline¶three
+\heading{o‹ne› \ellipse(anchor: free, width: 9mm, height: 6mm)}¶two
+  enter: \heading{o \ellipse(anchor: free, width: 9mm, height: 6mm)}¶‹›\blankline¶two
+\heading{\strong{o‹ne} \emph{two›\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}}}¶three
+  enter: \heading{\strong{o}\emph{\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}}}¶‹›\blankline¶three
+\heading{o‹ne}¶two›\ellipse(anchor: free, width: 9mm, height: 6mm)¶three
+  enter: \heading{o\ellipse(anchor: free, width: 9mm, height: 6mm)}¶‹›\blankline¶three
+\heading{T‹itle› \space}
+  enter: \heading{T \space}¶‹›\blankline
+\list{⏎\item{o‹ne› \group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}}⏎\item{two}⏎}
+  enter: \list{⏎\item{o \group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}}⏎\item{‹›}⏎\item{two}⏎}
+\list{⏎\item{‹one›\ellipse(anchor: free, width: 9mm, height: 6mm)}⏎\item{two}⏎}
+  enter: \list{⏎\item{\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)}⏎\item{‹›}⏎\item{two}⏎}
+\list{⏎\item{o‹ne}⏎\item{two›\ellipse(anchor: free, width: 9mm, height: 6mm)}⏎}
+  enter: \list{⏎\item{o\ellipse(anchor: free, width: 9mm, height: 6mm)}⏎\item{‹›}⏎}
+\figure{\rectangle(width: 1in, height: 3mm)\caption{o‹ne›\ellipse(anchor: free, width: 9mm, height: 6mm)}}¶three
+  enter: \figure{\rectangle(width: 1in, height: 3mm)\caption{o\ellipse(anchor: free, width: 9mm, height: 6mm)}}¶‹›\blankline¶three
+\verbatim{⏎  o‹ne⏎}¶two›\ellipse(anchor: free, width: 9mm, height: 6mm)¶three
+  enter: \verbatim{⏎  o⏎}¶‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)¶three
+one⏎-- note⏎‹two›\ellipse(anchor: free, width: 9mm, height: 6mm)¶three
+  enter: one\space⏎-- note⏎\ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›\blankline¶three
+
+-- Comments a heading or an item begins with stay in it where Enter takes all its words
+\heading{⏎-- note⏎‹two›}
+  enter: \heading{⏎-- note⏎}¶‹›\blankline
+\list{⏎\item{one}⏎\item{⏎-- note⏎‹two›}⏎\item{three}⏎}
+  enter: \list{⏎\item{one}⏎\item{⏎-- note⏎}⏎\item{‹›}⏎\item{three}⏎}
+
+-- The empty paragraph Enter leaves before a formula of a format stands before that format, one of a list is an item
+o‹ne \strong{›\equation{x}} two
+  enter: o¶‹›\blankline¶\strong{\equation{x}} two
+\list{⏎\item{o‹ne}⏎\item{⏎  \table{\row{a | b›c}}⏎}⏎}
+  enter: \list{⏎\item{o}⏎\item{‹›}⏎\item{⏎  \table{\row{\cell{} | c}}⏎}⏎}
+t‹en¶\quote{⏎\list{⏎\item{one}⏎\item{⏎  \table{\row{sea f›ir}}⏎}⏎}⏎}
+  enter: t¶\quote{⏎\list{⏎\item{‹›}⏎\item{⏎  \table{\row{ir}}⏎}⏎}⏎}
+one¶\ellipse(anchor: free, width: 9mm, height: 6mm) ‹›\equation{x}¶two
+  enter: one¶\ellipse(anchor: free, width: 9mm, height: 6mm) \blankline¶‹›\equation{x}¶two
+one¶-- note⏎‹›\equation{x}¶two
+  enter: one¶-- note⏎\blankline¶‹›\equation{x}¶two
+one¶\list{\item{\ellipse(anchor: free, width: 9mm, height: 6mm) ‹›\equation{x}}}
+  enter: one¶\list{\item{\ellipse(anchor: free, width: 9mm, height: 6mm) \blankline}⏎\item{‹›\equation{x}}}
+one \strong{\equation{x}‹›} two
+  enter: one \strong{\equation{x}}⏎\blankline¶ ‹›two
+one \emph{\strong{\equation{x}‹›two}} end.
+  enter: one \emph{\strong{\equation{x}}}⏎\blankline¶\emph{\strong{‹›two}} end.
+
+-- Before an object alone on its line the caret stands where that line begins
+one‹›⏎  \rectangle(width: 3mm, height: 2mm)⏎two
+  enter: one⏎⏎⏎‹›  \rectangle(width: 3mm, height: 2mm)⏎two
+\quote{⏎  one ‹›\rectangle(width: 3mm, height: 2mm)⏎  three⏎}
+  enter: \quote{⏎  one ¶‹›  \rectangle(width: 3mm, height: 2mm)⏎  three⏎}
+o‹ne›⏎  \rectangle(width: 3mm, height: 2mm)¶two
+  enter: o¶⏎‹›  \rectangle(width: 3mm, height: 2mm)¶two
+\list{⏎  \item{a‹b›⏎  \rectangle(width: 3mm, height: 2mm)⏎  cd}⏎}
+  enter: \list{⏎  \item{a}⏎  \item{⏎‹›  \rectangle(width: 3mm, height: 2mm)⏎  cd}⏎}
+
+-- Enter in text on the line under a heading
+\block{⏎  \heading{one}⏎  ‹›two three⏎}
+  enter: \block{⏎  \heading{one}⏎  \blankline¶  ‹›two three⏎}
+  and back: \block{⏎  \heading{one}⏎  ‹›two three⏎}
+\quote{\heading{one}⏎‹›two three}
+  enter: \quote{\heading{one}⏎\blankline¶‹›two three}
+\heading{one}⏎-- note⏎‹›two three
+  enter: \heading{one}⏎-- note⏎\blankline¶‹›two three
+\heading{one}⏎‹two› three
+  enter: \heading{one}⏎\blankline¶‹›\space()three
+
+-- Enter in a caption takes what follows out of the figure; before a caption's first word it has nothing to leave there, and is refused
+\figure{\rectangle(width: 3mm, height: 2mm)\caption{\space ‹›one two}}
+  enter: \figure{\rectangle(width: 3mm, height: 2mm)\caption{\space }}¶‹›one two
+\figure{\rectangle(width: 3mm, height: 2mm)\caption{one \strong{t‹›wo}}}¶three
+  enter: \figure{\rectangle(width: 3mm, height: 2mm)\caption{one \strong{t}}}¶\strong{‹›wo}¶three
+\figure{\rectangle(width: 3mm, height: 2mm)\caption{‹›one two}}
+  no enter: caption
+\figure{\rectangle(width: 3mm, height: 2mm)\caption{‹one› two}}
+  no enter: caption
+\table{\row{one | two}\caption{\ellipse(anchor: free, width: 9mm, height: 6mm)‹›three}}¶four
+  enter: \table{\row{one | two}\caption{\ellipse(anchor: free, width: 9mm, height: 6mm)}}¶‹›three¶four
+\table{\row{one | two}\caption{\strong{‹›three}}}¶four
+  no enter: caption
+\figure{\rectangle(width: 3mm, height: 2mm)\caption{on‹›-- e}}¶two
+  enter: \figure{\rectangle(width: 3mm, height: 2mm)\caption{on}}¶‹›\-- e¶two
+
+-- Enter over all of a paragraph of a title leaves the title its others; over all of its last the text goes on behind it
+\title{‹One›¶Two}¶three
+  enter: \title{\blankline¶‹›\blankline¶Two}¶three
+\title{One¶‹Two›¶Three}¶four
+  enter: \title{One¶\blankline¶‹›\blankline¶Three}¶four
+\title{One¶‹Two›}¶three
+  enter: \title{One}¶‹›\blankline¶three
+
+-- A paragraph break in pasted text parts the text it comes to stand in as Enter over it does, the caret after the last
+on‹›e two
+  pasted A¶B: onA¶B‹›e two
+  pasted ¶A: on¶A‹›e two
+  pasted A¶: onA¶‹›e two
+  pasted ¶: on¶‹›e two
+  pasted A⏎B¶C: onA\newline()B¶C‹›e two
+one‹› two
+  pasted A¶B: oneA¶B‹› two
+one‹›¶two
+  pasted A¶B: oneA¶B‹›¶two
+o‹ne¶tw›o
+  pasted A¶B: oA¶B‹›o
+one¶‹›\blankline¶two
+  pasted A¶B: one¶A¶B‹›¶two
+one¶--‹›-- two
+  pasted ¶: one¶\--¶‹›\-- two
+\strong{one‹›} two
+  pasted A¶B: \strong{oneA}¶\strong{B‹›} two
+one \verb{tw‹›o}
+  pasted A¶B: one \verb{twA}¶\verb{B‹›o}
+\link("https://a.example"){on‹›e}
+  pasted A¶B: \link("https://a.example"){onA}¶\link("https://a.example"){B‹›e}
+\heading{on‹›e}¶two
+  pasted A¶B: \heading{onA}¶\heading{B‹›e}¶two
+\heading{‹›one}¶two
+  pasted ¶A: \blankline¶\heading{A‹›one}¶two
+\title{on‹›e}¶two
+  pasted A¶B: \title{onA¶B‹›e}¶two
+\list{⏎\item{on‹›e}⏎\item{two}⏎}
+  pasted A¶B: \list{⏎\item{onA}⏎\item{B‹›e}⏎\item{two}⏎}
+\list{⏎\item{one}⏎\item{‹›}⏎}
+  pasted A¶B: \list{⏎\item{one}⏎\item{A}⏎\item{B‹›}⏎}
+  pasted ¶A: \list{⏎\item{one}⏎\item{}⏎\item{A‹›}⏎}
+\quote{on‹›e}
+  pasted A¶B: \quote{onA¶B‹›e}
+one\footnote{tw‹›o} three
+  pasted A¶B: one\footnote{twA¶B‹›o} three
+o‹ne¶\table{\row{tw›o | three}}
+  pasted A¶B: oA¶B‹›¶\table{\row{o | three}}
+\figure{\rectangle(width: 3mm, height: 2mm)\caption{on‹›e}}
+  pasted A¶B: \figure{\rectangle(width: 3mm, height: 2mm)\caption{onA}}¶B‹›e
+
+-- Blank lines beside a paragraph's end are part of it, and blanks before it show nothing; those that begin a paragraph stay
+on‹›e two
+  pasted A¶¶B: onA¶B‹›e two
+  pasted A  ¶ ¶¶  B: onA¶\space\space()B‹›e two
+  pasted ¶ ¶A: on¶A‹›e two
+  pasted A¶ ¶: onA¶‹›e two
+  pasted  ¶¶: on¶‹›e two
+  pasted A¶⏎¶B: onA¶\newline¶B‹›e two
+\heading{‹›one}¶two
+  pasted ¶¶A: \blankline¶\heading{A‹›one}¶two
+\list{⏎\item{on‹›e}⏎\item{two}⏎}
+  pasted A¶¶B: \list{⏎\item{onA}⏎\item{B‹›e}⏎\item{two}⏎}
+one \verb{tw‹›o}
+  pasted A¶¶B: one \verb{twA}¶\verb{B‹›o}
+\table{\row{on‹›e | two}}
+  pasted A¶¶B: \table{\row{onA\newline()B‹›e | two}}
+\figure{\rectangle(width: 3mm, height: 2mm)\caption{‹›one}}
+  pasted ¶¶A: \figure{\rectangle(width: 3mm, height: 2mm)\caption{\newline()A‹›one}}
+
+-- In a listing each is a line, blank ones too
+\verbatim{⏎  on‹›e⏎}
+  pasted A¶¶B: \verbatim{⏎  onA⏎⏎  B‹›e⏎}
+  pasted A ¶ B: \verbatim{⏎  onA ⏎   B‹›e⏎}
+
+-- A combining mark after what is typed is one with it, at a caret as after a selection, the caret behind the two
+‹›́one
+  typed: x́‹›one
+  pasted A¶B: A¶B́‹›one
+  pasted A¶: A¶‹›́one
+o‹ne¶›́two
+  typed: ox́‹›two
+  pasted A¶e: oA¶é‹›two
+\strong{o‹ne}¶›́two
+  typed: \strong{ox}́‹›two
+
+-- Where no second paragraph stands, in a cell, in a listing, in the words given to a command or before a caption's, it is a line break
+\table{\row{on‹›e | two}}
+  pasted A¶B: \table{\row{onA\newline()B‹›e | two}}
+\table{\row{\cell{on‹›e¶two} | three}}
+  pasted A¶B: \table{\row{\cell{onA\newline()B‹›e¶two} | three}}
+\table{\row{o‹ne | tw›o}}
+  pasted A¶B: \table{\row{oA\newline()B‹› | o}}
+\verbatim{⏎  on‹›e⏎}
+  pasted A¶B: \verbatim{⏎  onA⏎  B‹›e⏎}
+\figure{\rectangle(width: 3mm, height: 2mm)\caption{‹›one}}
+  pasted ¶A: \figure{\rectangle(width: 3mm, height: 2mm)\caption{\newline()A‹›one}}
+
+-- Two paragraphs join without the indentation of the second, and with the spaces of their texts
+\block{⏎  one¶  ‹›two⏎}
+  backspace: \block{⏎  one‹›two⏎}
+\block{⏎  one‹›¶  two⏎}
+  delete: \block{⏎  one‹›two⏎}
+\quote{⏎  one¶  \strong{‹›two}⏎}
+  backspace: \quote{⏎  one‹›\strong{two}⏎}
+\list{⏎  \item{⏎    a⏎    \list{⏎      \item{⏎        ‹›b⏎      }⏎    }⏎  }⏎}
+  backspace: \list{⏎  \item{⏎    a¶    ‹›b⏎  }⏎}
+\block{⏎  \strong{one} ¶  ‹›four⏎}
+  backspace: \block{⏎  \strong{one} ‹›four⏎}
+\block{⏎  \strong{one }¶  \strong{‹›four}⏎}
+  backspace: \block{⏎  \strong{one ‹›four}⏎}
+\block{⏎  \strong{one}⏎⏎⏎  \emph{‹›four}⏎}
+  backspace: \block{⏎  \strong{one}⏎  ‹›\emph{four}⏎}
+  one¶  \emph{ ‹›four}
+  backspace:   one\emph{ ‹›four}
+one⏎⏎⏎‹›two
+  backspace: one⏎‹›two
+\heading{⏎  one⏎}¶\heading(level: 2){⏎  ‹›two⏎}
+  backspace: \heading{⏎  one‹›two⏎}
+\heading{⏎  one⏎}¶  ‹›two⏎three
+  backspace: \heading{⏎  one‹›two⏎three⏎}
+\block{⏎  \heading{⏎    one⏎  }¶  \heading{⏎    ‹›two⏎  }⏎}
+  backspace: \block{⏎  \heading{⏎    one‹›two⏎  }⏎}
+\list{⏎  \item{⏎    a¶    \quote{⏎      ‹›b⏎    }⏎  }⏎}
+  backspace: \list{⏎  \item{⏎    a‹›b⏎  }⏎}
+\verbatim{⏎a⏎}¶\quote{⏎  ‹›two⏎}
+  backspace: \verbatim{⏎a‹›two⏎}
+\verbatim{⏎a‹›⏎}¶\quote{⏎  one⏎}
+  delete: \verbatim{⏎a‹›one⏎}
+\list{⏎  \item{red¶    ‹›green}⏎}
+  backspace: \list{⏎  \item{red‹›green}⏎}
+\list{⏎  \item{red⏎pine‹›¶    green}⏎}
+  delete: \list{⏎  \item{red⏎pine‹›green}⏎}
+\list{⏎\item{red⏎pine‹›}⏎\item{⏎  green⏎}⏎}
+  delete: \list{⏎\item{red⏎pine‹›green}⏎}
+\block{red¶  \emph{‹›green}}
+  backspace: \block{red  ‹›\emph{green}}
+
+-- Two paragraphs join by a key with the spaces that end the first and not those the second starts with; formats of one kind go on
+\strong{a }¶\strong{‹›b}
+  backspace: \strong{a ‹›b}
+x \emph{a}¶\emph{‹›b} y
+  backspace: x \emph{a‹›b} y
+a \strong{b \emph{c}}¶\strong{\emph{‹›d} e}
+  backspace: a \strong{b \emph{c‹›d} e}
+a \strong{b}¶\emph{‹›c} d
+  backspace: a \strong{b‹›}\emph{c} d
+a \format(font-weight: 620){ b}¶\format(font-weight: 620){‹›c} d
+  backspace: a \format(font-weight: 620){ b‹›c} d
+a \format(font-weight: 700){b}¶\format(font-weight:700){‹›c} d
+  backspace: a \format(font-weight: 700){b‹›}\format(font-weight:700){c} d
+\block{x \strong{ab }¶\emph{‹›cd} y}
+  backspace: \block{x \strong{ab ‹›}\emph{cd} y}
+\block{x \strong{\emph{ab }}¶\strong{\strike{‹›cd}} y}
+  backspace: \block{x \strong{\emph{ab ‹›}\strike{cd}} y}
+\block{ab¶\strong{}‹›cd}
+  backspace: \block{ab‹›cd}
+\block{ab¶\strong{ }‹›cd}
+  backspace: \block{ab\strong{ }‹›cd}
+\strong{A  }¶\emph{  ‹›B}
+  backspace: \strong{A  ‹›}\emph{B}
+\heading{\strong{one} }¶\heading{‹›four}
+  backspace: \heading{\strong{one} ‹›four}
+1¶‹›. item
+  backspace: 1‹›. item
+a \space() ¶ ‹›b
+  backspace: a \space() ‹›b
+a‹›¶ b
+  delete: a‹› b
+\strong{A‹›  }¶\emph{  B}
+  delete: \strong{A‹›  }\emph{B}
+\block{x \strong{ab‹›}¶\emph{ cd} y}
+  delete: \block{x \strong{ab‹›}\emph{ cd} y}
+\block{ab‹›¶\strong{ }cd}
+  delete: \block{ab‹›\strong{ }cd}
+one‹›¶\strong[[two]]
+  delete: one‹›\strong{two}
+first.‹›¶\newline two
+  delete: first.‹›\newline two
+\list{⏎  \item{A}⏎}¶‹›two¶\list{⏎  \item{three}⏎}
+  backspace: \list{⏎  \item{A‹›two}⏎  \item{three}⏎}
+
+-- Text that joins displayed maths goes on below its line, as far in as it stood
+\equation{x}⏎‹›¶two
+  delete: \equation{x}⏎‹›two
+\quote{⏎  \equation{x}⏎‹›⏎  two⏎}
+  delete: \quote{⏎  \equation{x}⏎‹›  two⏎}
+
+-- Of two listings and of a listing and text one is left, which is code or text as its first line was
+\verbatim{⏎  d e⏎  f‹›⏎}¶four
+  delete: \verbatim{⏎  d e⏎  f‹›four⏎}
+two¶\verbatim{⏎‹›one⏎}
+  backspace: two‹›one
+one two¶\verbatim{⏎  ‹›three⏎   four⏎  }
+  backspace: one two‹›three\newline\space()four
+\block{\verbatim{one‹›}¶\blankline}
+  delete: \block{\verbatim{one‹›}}
+\verbatim{one‹›}¶\heading{two}
+  delete: \verbatim{one‹›two}
+\verbatim{one‹›}¶\verbatim{two}
+  delete: \verbatim{one‹›two}
+\verbatim{one‹›}¶\list{⏎  \item{two}⏎}
+  delete: \verbatim{one‹›two}
+\verb{one ‹›}¶two
+  delete: \verb{one ‹›}two
+one¶\verb{‹› two}
+  backspace: one‹›\verb{ two}
+
+-- Comments between two paragraphs that join keep their lines, the second going on below them
+\block{⏎  one¶  -- a¶  -- b⏎  ‹›two⏎}
+  backspace: \block{⏎  one⏎  -- a⏎  -- b⏎  ‹›two⏎}
+one⏎-- note¶‹›two⏎three
+  backspace: one⏎-- note⏎‹›two⏎three
+\strong{one}¶-- note⏎\strong{‹›two}
+  backspace: \strong{one}⏎-- note⏎\strong{‹›two}
+\list{⏎  \item{⏎    one¶    -- note⏎    \emph{‹›two}⏎  }⏎}
+  backspace: \list{⏎  \item{⏎    one⏎    -- note⏎    \emph{‹›two}⏎  }⏎}
+one‹›¶-- note⏎\ellipse(anchor: free, width: 9mm, height: 6mm)⏎two
+  delete: one‹›⏎-- note⏎\ellipse(anchor: free, width: 9mm, height: 6mm)⏎two
+
+-- A block that a join would leave with comments alone goes, and they stand below the text that took its words; in two headings or items that become one they stay
+\heading{⏎  o‹›ne⏎  -- note⏎}¶\heading{⏎  two⏎}
+  enter: \heading{⏎  o⏎}¶\heading{⏎  ‹›ne⏎  -- note⏎}¶\heading{⏎  two⏎}
+  and back: \heading{⏎  o‹›ne⏎  -- note⏎}¶\heading{⏎  two⏎}
+\heading{one}¶\heading{⏎  ‹›two⏎  -- note⏎}¶three
+  backspace: \heading{one‹›two⏎  -- note⏎}¶three
+\heading{⏎  one⏎}¶\heading{‹›two⏎-- note⏎}¶three
+  backspace: \heading{⏎  one‹›two⏎-- note⏎}¶three
+\heading{⏎  one⏎  -- a⏎}¶\heading{⏎  ‹›two⏎  -- b⏎}¶three
+  backspace: \heading{⏎  one‹›two⏎  -- a⏎  -- b⏎}¶three
+\heading{one⏎-- a⏎}¶\heading{⏎  ‹›two⏎}¶three
+  backspace: \heading{one‹›two⏎-- a⏎}¶three
+\heading{⏎  one‹›⏎  -- a⏎}¶\heading{⏎  two⏎}¶three
+  delete: \heading{⏎  one‹›two⏎  -- a⏎}¶three
+\title{⏎  one⏎}¶\heading{⏎  ‹›two⏎  -- note⏎}¶three
+  backspace: \title{⏎  one‹›two⏎  -- note⏎}¶three
+\heading{o‹ne}¶\heading{⏎  tw›o⏎  -- note⏎}¶three
+  selection: \heading{o‹›o⏎  -- note⏎}¶three
+  enter: \heading{o}¶\heading{⏎  ‹›o⏎  -- note⏎}¶three
+\heading{‹one}¶\heading{⏎  two›⏎  -- note⏎}¶three
+  selection: \heading{‹›}⏎-- note¶three
+o‹ne¶\heading{⏎  tw›o⏎  -- note⏎}¶three
+  selection: o‹›o⏎-- note¶three
+o‹ne¶\heading{two›⏎-- note⏎}¶three
+  selection: o‹›⏎-- note¶three
+‹one¶\heading{⏎  two›⏎  -- note⏎}¶three
+  selection: ‹›\blankline⏎-- note¶three
+\block{⏎  o‹ne⏎}¶\heading{⏎  tw›o⏎  -- note⏎}¶three
+  selection: \block{⏎  o‹›o⏎  -- note⏎}¶three
+o‹ne¶\quote{⏎  tw›o⏎  -- note⏎}¶three
+  selection: o‹›o⏎-- note¶three
+o‹ne¶\quote{⏎  tw›o⏎  -- note⏎¶  three⏎}
+  selection: o‹›o¶\quote{⏎  -- note¶⏎  three⏎}
+o‹ne¶\block{⏎  \quote{⏎    tw›o⏎    -- a⏎  }⏎  -- b⏎}¶three
+  selection: o‹›o⏎-- a⏎-- b¶three
+o‹ne¶\list{⏎  \item{tw›o⏎    -- note⏎  }⏎  \item{three}⏎}
+  selection: o‹›o⏎-- note¶\list{⏎  \item{three}⏎}
+\list{⏎  \item{o‹ne}⏎  \item{tw›o⏎    -- note⏎  }⏎}¶three
+  selection: \list{⏎  \item{o‹›o⏎    -- note⏎  }⏎}¶three
+\list{⏎  \item{o‹ne⏎    -- a⏎  }⏎  \item{tw›o⏎    -- b⏎  }⏎}¶three
+  selection: \list{⏎  \item{o‹›o⏎    -- a⏎    -- b⏎  }⏎}¶three
+\list{⏎  \item{‹one}⏎  \item{two›⏎    -- note⏎  }⏎}¶three
+  selection: \list{⏎  \item{‹›}⏎  -- note⏎}¶three
+\list{⏎  \item{o‹ne}⏎  \item{⏎    \quote{⏎      tw›o⏎      -- a⏎    }⏎    -- b⏎  }⏎}¶three
+  selection: \list{⏎  \item{o‹›o}⏎  -- a⏎  -- b⏎}¶three
+
+-- An empty paragraph beside the caret goes by itself, with the blank line that parted it
+\block{⏎  \blankline¶  \strong{‹›one two} four⏎}
+  backspace: \block{⏎  \strong{‹›one two} four⏎}
+\block{⏎  \strong{one‹›}¶  \blankline¶  \emph{two}⏎}
+  delete: \block{⏎  \strong{one‹›}¶  \emph{two}⏎}
+one¶\ellipse(anchor: free, width: 9mm, height: 6mm)\blankline¶‹›two
+  backspace: one¶\ellipse(anchor: free, width: 9mm, height: 6mm)‹›two
+one‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)\blankline¶two
+  delete: one‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)two
+\list{⏎\item{one}⏎\item{‹›\blankline⏎\ellipse(anchor: free, width: 9mm, height: 6mm)}⏎}
+  backspace: \list{⏎\item{one}⏎}¶‹›\blankline⏎\ellipse(anchor: free, width: 9mm, height: 6mm)
+\list{⏎\item{one}⏎\item{⏎  ‹›\blankline¶  two⏎}⏎}
+  backspace: \list{⏎\item{one‹›¶  two⏎}⏎}
+\list{⏎\item{one‹›}⏎\item{\blankline¶two}⏎}
+  delete: \list{⏎\item{one‹›¶two}⏎}
+\list{⏎  \item{⏎    ‹›\blankline⏎  }⏎}¶Two
+  delete: ‹›Two
+\nobreak[[one‹›]]¶\blankline⏎\rectangle(width: 3mm, height: 2mm)¶two
+  delete: \nobreak[[one‹›]]¶\rectangle(width: 3mm, height: 2mm)¶two
+one \nobreak[[one‹›]]¶\blankline⏎\equation{x}¶two
+  delete: one \nobreak[[one‹›]]⏎\equation{x}¶two
+\equation{x}⏎‹›⏎\heading{}⏎⏎\list{⏎  \item{two}⏎}
+  delete: \equation{x}⏎‹›⏎\list{⏎  \item{two}⏎}
+
+-- An empty paragraph goes alone, what stands free in it stays by the text after it
+one‹›¶\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+  delete: one‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+one¶‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+  backspace: one‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+\heading{one‹›}¶\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+  delete: \heading{one‹›}¶\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+\list{⏎  \item{one‹›¶\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)}⏎}
+  delete: \list{⏎  \item{one‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)}⏎}
+‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+  delete: \ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›two
+\block{⏎  ‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)¶  two⏎}
+  delete: \block{⏎  \ellipse(anchor: free, width: 9mm, height: 6mm)¶  ‹›two⏎}
+one¶\ellipse(anchor: free, width: 9mm, height: 6mm)‹›\blankline
+  backspace: one‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)
+one¶\ellipse(anchor: free, width: 9mm, height: 6mm)‹›\blankline⏎\heading{two}
+  backspace: one‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)⏎\heading{two}
+  delete: one¶\ellipse(anchor: free, width: 9mm, height: 6mm)⏎\heading{‹›two}
+one‹›¶\heading{}¶two
+  delete: one‹›¶two
+one¶\quote{}¶‹›two
+  backspace: one¶‹›two
+\heading{‹›}¶two
+  backspace: ‹›two
+  delete: ‹›two
+one¶\block(align: center){⏎  ‹›\blankline⏎}¶two
+  backspace: one‹›¶two
+  delete: one¶‹›two
+
+-- Objects that take no room stay where they stand at a join, with the spaces and the comments beside them
+one¶\ellipse(anchor: free, width: 9mm, height: 6mm) ‹›two
+  backspace: one‹›\ellipse(anchor: free, width: 9mm, height: 6mm) two
+one¶\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹›two
+  backspace: one‹›\ellipse(anchor: free, width: 9mm, height: 6mm)two
+one¶\ellipse(anchor: free, width: 9mm, height: 6mm)⏎-- note⏎‹›two
+  backspace: one‹›\ellipse(anchor: free, width: 9mm, height: 6mm)⏎-- note⏎two
+one‹›¶\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)} two
+  delete: one‹›\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)} two
+one¶\figure(anchor: outside){\rectangle(width: 0.2in, height: 0.2in)}⏎‹›two
+  backspace: one‹›\figure(anchor: outside){\rectangle(width: 0.2in, height: 0.2in)}two
+\block{⏎  one⏎⏎⏎  \ellipse(anchor: free, width: 9mm, height: 6mm)⏎  ‹›two⏎}
+  backspace: \block{⏎  one⏎‹›  \ellipse(anchor: free, width: 9mm, height: 6mm)⏎  two⏎}
+one\ellipse(anchor: free, width: 9mm, height: 6mm)¶\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹›two
+  backspace: one\ellipse(anchor: free, width: 9mm, height: 6mm)‹›\ellipse(anchor: free, width: 9mm, height: 6mm)two
+one‹›\ellipse(anchor: free, width: 9mm, height: 6mm)¶\ellipse(anchor: free, width: 9mm, height: 6mm)⏎two
+  delete: one\ellipse(anchor: free, width: 9mm, height: 6mm)‹›\ellipse(anchor: free, width: 9mm, height: 6mm)two
+one\rectangle(width: 3mm, height: 2mm)¶\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹›two
+  backspace: one\rectangle(width: 3mm, height: 2mm)‹›\ellipse(anchor: free, width: 9mm, height: 6mm)two
+one\page-number¶\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹›two
+  backspace: one\page-number‹›\ellipse(anchor: free, width: 9mm, height: 6mm)two
+one \(x\)¶\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹›two
+  backspace: one \(x\)‹›\ellipse(anchor: free, width: 9mm, height: 6mm)two
+one‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)⏎\(x\) two
+  delete: one‹›\ellipse(anchor: free, width: 9mm, height: 6mm)\(x\) two
+\heading{one}¶\ellipse(anchor: free, width: 9mm, height: 6mm) ‹›two
+  backspace: \heading{one‹›\ellipse(anchor: free, width: 9mm, height: 6mm) two}
+\list{⏎\item{one}⏎\item{\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}‹›two}⏎}
+  backspace: \list{⏎\item{one}⏎}¶\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}‹›two
+
+-- The paragraph a selection empties keeps an empty line beside the objects that take no room there; a text's own caret needs none beside those standing free
+\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹two›
+  selection: \ellipse(anchor: free, width: 9mm, height: 6mm)‹›
+\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹one¶two›
+  selection: \ellipse(anchor: free, width: 9mm, height: 6mm)‹›
+\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹one¶two›⏎\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}
+  selection: \ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹›\blankline⏎\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}
+\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}⏎‹two›
+  selection: \group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}⏎‹›\blankline
+\figure(anchor: outside){\rectangle(width: 0.2in, height: 0.2in)}‹two›
+  selection: \figure(anchor: outside){\rectangle(width: 0.2in, height: 0.2in)}‹›\blankline
+zero¶‹one¶two›⏎\ellipse(anchor: free, width: 9mm, height: 6mm)¶three
+  selection: zero¶‹›\blankline⏎\ellipse(anchor: free, width: 9mm, height: 6mm)¶three
+\list{⏎\item{‹one}⏎\item{›\blankline⏎\ellipse(anchor: free, width: 9mm, height: 6mm)}⏎}
+  selection: \list{⏎\item{‹›\blankline⏎\ellipse(anchor: free, width: 9mm, height: 6mm)}⏎}
+\list{⏎\item{‹one}⏎\item{two›⏎\ellipse(anchor: free, width: 9mm, height: 6mm)}⏎\item{three}⏎}
+  selection: \list{⏎\item{‹›\blankline⏎\ellipse(anchor: free, width: 9mm, height: 6mm)}⏎\item{three}⏎}
+\list{⏎\item{\ellipse(anchor: free, width: 9mm, height: 6mm)‹one}⏎\item{two›}⏎}
+  selection: \list{⏎\item{\ellipse(anchor: free, width: 9mm, height: 6mm)‹›\blankline}⏎}
+\quote{⏎‹one⏎}¶two›⏎\ellipse(anchor: free, width: 9mm, height: 6mm)¶three
+  selection: \quote{⏎‹›\blankline⏎\ellipse(anchor: free, width: 9mm, height: 6mm)⏎}¶three
+\quote{⏎\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹one⏎}¶two›¶three
+  selection: \quote{⏎\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹›\blankline⏎}¶three
+\ellipse(anchor: free, width: 9mm, height: 6mm)¶‹\equation{x}¶two›
+  selection: \ellipse(anchor: free, width: 9mm, height: 6mm)‹›
+‹\equation{x}¶two›¶\ellipse(anchor: free, width: 9mm, height: 6mm)
+  selection: \ellipse(anchor: free, width: 9mm, height: 6mm)‹›
+One.¶‹\equation(e){x}⏎›⏎Two
+  selection: One.¶‹›\blankline¶Two
+‹one¶two›⏎-- note⏎\ellipse(anchor: free, width: 9mm, height: 6mm)
+  selection: ‹›\blankline⏎-- note⏎\ellipse(anchor: free, width: 9mm, height: 6mm)
+‹one¶\heading{two›\ellipse(anchor: free, width: 9mm, height: 6mm)}¶three
+  selection: ‹›\blankline\ellipse(anchor: free, width: 9mm, height: 6mm)¶three
+
+-- An empty paragraph that goes leaves the caret where the key goes, before the objects that take no room beside it, and below the comments that are all the text holds
+one⏎\ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›\blankline¶two
+  backspace: one‹›⏎\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+one \group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}¶‹›\blankline¶two
+  backspace: one ‹›\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}¶two
+\heading{one⏎\ellipse(anchor: free, width: 9mm, height: 6mm)}¶‹›\blankline¶two
+  backspace: \heading{one⏎‹›\ellipse(anchor: free, width: 9mm, height: 6mm)}¶two
+\block{⏎  one⏎  \ellipse(anchor: free, width: 9mm, height: 6mm)¶  ‹›\blankline¶  two⏎}
+  backspace: \block{⏎  one‹›⏎  \ellipse(anchor: free, width: 9mm, height: 6mm)¶  two⏎}
+\equation{a}⏎\ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›\blankline
+  backspace: \equation{a}⏎‹›\ellipse(anchor: free, width: 9mm, height: 6mm)
+⏎-- note⏎‹›\blankline¶\list{⏎\item{two}⏎}
+  backspace: ⏎-- note⏎\list{⏎\item{‹›two}⏎}
+⏎-- note⏎‹›\blankline¶\equation{x}
+  backspace: ⏎-- note⏎‹›\equation{x}
+  delete: ⏎-- note⏎‹›\equation{x}
+⏎-- before⏎‹›\blankline⏎-- after⏎
+  backspace: ⏎-- before⏎-- after⏎‹›
+  delete: ⏎-- before⏎-- after⏎‹›
+one‹›⏎\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+  and back: one‹›⏎\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+\block{⏎  one‹›⏎  \group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}⏎⏎⏎  two⏎}
+  and back: \block{⏎  one‹›⏎  \group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}⏎⏎⏎  two⏎}
+
+-- A key beside an object standing free passes it: the letter beyond goes
+one\ellipse(anchor: free, width: 9mm, height: 6mm)‹›two
+  backspace: on‹›\ellipse(anchor: free, width: 9mm, height: 6mm)two
+one‹›\ellipse(anchor: free, width: 9mm, height: 6mm) two
+  delete: one\ellipse(anchor: free, width: 9mm, height: 6mm)‹›two
+\heading{one \ellipse(anchor: free, width: 9mm, height: 6mm)‹›two}
+  backspace: \heading{one‹›\ellipse(anchor: free, width: 9mm, height: 6mm)two}
+
+-- Backspace cannot make the next word a command or its backslash part of an escape
+A \¶‹›After.
+  no backspace: problem
+A \¶\strong{‹›After.}
+  no backspace: problem
+A \\\¶‹›After.
+  no backspace: problem
+-- Delete beside the unfinished escape takes that one character, leaving the paragraphs apart
+A ‹›\¶After.
+  delete: A\space‹›¶After.
+-- A complete pair stays intact and a problem in another paragraph leaves the join alone
+A \\‹¶›After.
+  key: A \\‹›After.
+A \\‹¶\strong{›After.}
+  key: A \\‹›\strong{After.}
+A‹¶›After.¶B \¶C
+  key: A‹›After.¶B \¶C
+
+-- A margin note in its line goes with the key beside it, as a character does
+one\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}‹›two
+  backspace: one‹›two
+one‹›\figure(anchor: outside){\rectangle(width: 0.2in, height: 0.2in)} two
+  delete: one‹› two
+\heading{one \group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}‹›}
+  backspace: \heading{one\space‹›}
+\strong{one\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}‹›two}
+  backspace: \strong{one‹›two}
+ab \emph{\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}‹› cd}
+  backspace: ab \emph{‹›\space()cd}
+one\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}‹›\figure(anchor: outside){\rectangle(width: 0.2in, height: 0.2in)}⏎two
+  backspace: one‹›\figure(anchor: outside){\rectangle(width: 0.2in, height: 0.2in)}⏎two
+
+-- A call that shows its own words, which hold no place for the caret, goes whole with the key beside it, the space there staying
+\heading{one \figure(anchor: outside){\rectangle(width: 3mm, height: 2mm)}‹› two}
+  backspace: \heading{one ‹›\space()two}
+\heading{one ‹›\figure(anchor: outside){\rectangle(width: 3mm, height: 2mm)} two}
+  delete: \heading{one ‹›\space()two}
+\strong{one \figure(anchor: line){\rectangle(width: 3mm, height: 2mm)}‹› two}
+  backspace: \strong{one ‹›\space()two}
+one¶\figure(anchor: line){\rectangle(width: 3mm, height: 2mm)}‹› two
+  backspace: one¶‹›\space()two
+one ‹›\figure(anchor: line){\rectangle(width: 3mm, height: 2mm)}¶two
+  delete: one\space‹›¶two
+one¶\nosuch(a: 1)‹› two
+  backspace: one¶‹›\space()two
+one ‹›\nosuch(a: 1)¶two
+  delete: one\space‹›¶two
+one \nosuch(a: 1)‹› two
+  backspace: one ‹›\space()two
+one ‹›\nosuch(a: 1) two
+  delete: one ‹›\space()two
+
+-- Beside one on a line of its own a key takes the space that shows there
+one⏎\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}⏎‹›two
+  backspace: one⏎\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}‹›two
+\heading{one⏎\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}⏎‹›two}
+  backspace: \heading{one⏎\group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}‹›two}
+one‹›⏎\figure(anchor: outside){\rectangle(width: 0.2in, height: 0.2in)}⏎two
+  delete: one‹›\figure(anchor: outside){\rectangle(width: 0.2in, height: 0.2in)}⏎two
+
+-- A key at displayed maths takes the letter beyond what parts the two, which shows nothing and stays
+one⏎‹›\equation{x}⏎two
+  backspace: on‹›⏎\equation{x}⏎two
+one c ‹›\equation{x} two
+  backspace: one\space‹› \equation{x} two
+o⏎‹›\equation{x}⏎two
+  backspace: ‹›\blankline⏎\equation{x}⏎two
+one \equation{x}‹› two
+  delete: one \equation{x} ‹›wo
+one \strong{\equation{x}‹›} two
+  delete: one \strong{\equation{x}} ‹›wo
+
+-- The line ending beside an object that takes no room, or beside one in the line, is a space
+\block{⏎  ab‹›⏎  \ellipse(anchor: free, width: 9mm, height: 6mm)⏎  cd⏎}
+  delete: \block{⏎  ab‹›\ellipse(anchor: free, width: 9mm, height: 6mm)⏎  cd⏎}
+ab‹›⏎  \rectangle(width: 3mm, height: 2mm)⏎  cd
+  delete: ab‹›\rectangle(width: 3mm, height: 2mm)⏎  cd
+\block{⏎  one⏎‹›  \rectangle(width: 3mm, height: 2mm)¶  two⏎}
+  delete: \block{⏎  one\space‹›¶  two⏎}
+\block{⏎  one ‹›\ellipse(anchor: free, width: 9mm, height: 6mm) ¶  two⏎}
+  delete: \block{⏎  one \ellipse(anchor: free, width: 9mm, height: 6mm)‹› two⏎}
+one \group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}‹› ¶  two
+  delete: one \group(anchor: outside, width: 0.2in, height: 0.2in){\rectangle(width: 0.1in, height: 0.1in)}‹› two
+one¶\rectangle(width: 3mm, height: 2mm)⏎‹›⏎two
+  delete: one¶\rectangle(width: 3mm, height: 2mm)‹›two
+A⏎\rectangle(width: 3mm, height: 2mm)⏎‹›⏎B
+  delete: A⏎\rectangle(width: 3mm, height: 2mm)‹›B
+\equation{x}⏎‹›⏎two
+  delete: \equation{x}⏎‹›two
+ab⏎‹›\ellipse(anchor: free, width: 9mm, height: 6mm)¶cd
+  delete: ab⏎\ellipse(anchor: free, width: 9mm, height: 6mm)‹›cd
+one¶\ellipse(anchor: free, width: 9mm, height: 6mm)\strong{‹›two} x
+  delete: one¶\ellipse(anchor: free, width: 9mm, height: 6mm)\strong{‹›wo} x
+\strong{one }¶\ellipse(anchor: free, width: 9mm, height: 6mm)\emph{t‹›wo}
+  backspace: \strong{one }¶\ellipse(anchor: free, width: 9mm, height: 6mm)\emph{‹›wo}
+ab ‹›\emph{\rectangle(width: 3mm, height: 2mm) cd}
+  delete: ab ‹›\emph{\space()cd}
+one¶\ellipse(anchor: free, width: 9mm, height: 6mm) ‹›t two
+  delete: one¶\ellipse(anchor: free, width: 9mm, height: 6mm) ‹›\space()two
+
+-- Two cells of a table never join, where the selection reaches into a block of one of them
+\table{\row{\cell{\block{o‹ne}} | tw›o}}
+  no enter: cell boundary
+
+-- The line break a caption begins with goes with the key beside it, whatever the cell before it ends with
+\table{\row{one | two}⏎  \caption{\newline ‹›green}}
+  backspace: \table{\row{one | two}⏎  \caption{‹›green}}
+\table{\row{one | two\newline{}}⏎  \caption{\newline ‹›green}}
+  backspace: \table{\row{one | two\newline{}}⏎  \caption{‹›green}}
+
+-- A tab that ends its line has a caret behind it, and one alone in its paragraph is text
+one\tab‹›¶two
+  typed: one\tab()x‹›¶two
+  backspace: one‹›¶two
+  delete: one\tab()‹›two
+  enter: one\tab¶‹›\blankline¶two
+  and back: one\tab‹›¶two
+one‹›\tab¶two
+  delete: one‹›¶two
+one\tab‹›\page-number
+  delete: one\tab‹›
+\table{\row{\cell{one\tab‹›\tab} | two}}
+  delete: \table{\row{\cell{one\tab‹›} | two}}
+\table{\row{one\tab‹› | two}}
+  backspace: \table{\row{one‹› | two}}
+\tab‹›¶two
+  typed: \tab()x‹›¶two
+  enter: \tab¶‹›\blankline¶two
+one¶‹›\tab¶two
+  backspace: one‹›\tab¶two
+
+-- A space that a deletion leaves alone in a format goes with it, and one the page shows beside it stays
+a‹› \strong{ X}b
+  delete: a‹›\strong{X}b
+a \strong{ ‹›X}b
+  backspace: a‹›\strong{X}b
+one \strong{two‹› } four
+  delete: one \strong{two‹›}four
+\emph{one‹› }\strong{ two}
+  delete: \emph{one‹›}\strong{two}
+one‹› \link("https://a.b"){ two}
+  delete: one‹›\link("https://a.b"){two}
+one‹› \strong {} two
+  delete: one‹›two
+\heading{one \strong{two‹› ⏎} three⏎}
+  delete: \heading{one \strong{two‹›}three⏎}
+\strong{one‹›⏎-- note⏎} two
+  delete: \strong{one‹›}two⏎-- note
+one ‹›\strong{\(x\) two}
+  delete: one ‹›\strong{\space()two}
+one ‹›\strong[[two]]
+  delete: one ‹›\strong{wo}
+one ‹›\verb{a b}
+  delete: one ‹›\verb{ b}
+\heading{a ‹›\verb{one}}
+  delete: \heading{a ‹›\verb{ne}}
+one \verb{a b‹›} two
+  backspace: one \verb{a ‹›} two
+  delete: one \verb{a b‹›}two
+\verb[[one‹›]] b
+  delete: \verb[[one‹›]]b
+\heading{a \strong[[ ‹›X]]b}
+  backspace: \heading{a‹›\strong{X}b}
+one\strong{two‹› }\newline three
+  delete: one\strong{two‹›}three
+\strong{Two.‹›}\newline three
+  delete: \strong{Two.‹›}three
+\strong{Two.}\newline‹›
+  backspace: \strong{Two.‹›}
+one‹›\newline\strong{ two}three
+  delete: one‹›\strong{two}three
+\newline()\strong{Hello‹›}\newline()
+  delete: \newline()\strong{Hello‹›}
+
+-- The first key chooses the formula, past an object that takes no room too, the next takes it alone
+\equation{x}¶\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹›two
+  backspace twice: \ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹›two
+one¶\equation{x}¶\ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›two
+  backspace twice: one¶\ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›two
+one‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)¶\equation{x}¶two
+  delete twice: one‹›¶\ellipse(anchor: free, width: 9mm, height: 6mm)¶two
+one¶\equation{x}¶‹›two
+  backspace twice: one¶‹›two
+\equation{x}¶\heading{⏎  ‹›two⏎}
+  backspace twice: \heading{⏎  ‹›two⏎}
+\equation{x}¶\quote{⏎  \nobreak{‹›two }⏎}
+  backspace twice: \quote{⏎  \nobreak{‹›two }⏎}
+
+-- The second key takes the chosen object alone: the blocks beside it stay what they are, and one it was all of goes with it
+\equation{x}¶‹›two
+  backspace twice: ‹›two
+one¶\equation{x}¶\quote{‹›two¶three}
+  backspace twice: one¶\quote{‹›two¶three}
+\quote{a¶\equation{x}}¶‹›two
+  backspace twice: \quote{a}¶‹›two
+\list{⏎  \item{a¶    \equation{x}⏎  }⏎}¶‹›two
+  backspace twice: \list{⏎  \item{a⏎  }⏎}¶‹›two
+one¶\block{⏎  \equation{x}⏎}¶‹›two
+  backspace twice: one¶‹›two
+one¶\block{⏎  \ellipse(anchor: free, width: 9mm, height: 6mm)¶  \equation{x}⏎}¶‹›two
+  backspace twice: one¶\ellipse(anchor: free, width: 9mm, height: 6mm)¶‹›two
+\block{⏎  one¶  \equation{x}¶  ‹›two⏎}
+  backspace twice: \block{⏎  one¶  ‹›two⏎}
+one¶\ellipse(anchor: free, width: 9mm, height: 6mm)⏎\equation{x}¶‹›two
+  backspace twice: one¶\ellipse(anchor: free, width: 9mm, height: 6mm)⏎‹›two
+one¶-- a⏎\equation{x}⏎-- b¶‹›two
+  backspace twice: one¶-- a⏎-- b¶‹›two
+\heading{A}¶one⏎\contents⏎‹›two
+  backspace twice: \heading{A}¶one¶‹›two
+one \equation{x} ‹›two
+  backspace twice: one ‹›two
+one‹›¶\quote{\equation{x}¶b}¶two
+  delete twice: one‹›¶\quote{b}¶two
+\heading{one‹›}¶\equation{x}¶\heading{two}
+  delete twice: \heading{one‹›}¶\heading{two}
+\block{⏎  one‹›¶  \equation{x}⏎}¶two
+  delete twice: \block{⏎  one‹›⏎}¶two
+one‹›¶\list{⏎  \item{\equation{x}¶    two}⏎}
+  delete twice: one‹›¶\list{⏎  \item{two}⏎}
+\heading{A}¶one‹›⏎\contents⏎two
+  delete twice: \heading{A}¶one‹›¶two
+one¶\image("a.png", height: 5mm)¶\heading{‹›two}
+  backspace: one¶\heading{‹›two}
+
+-- A comment stays in the block it stands in, one behind an item on its line behind that item
+\list{⏎\item{O‹ne} -- a⏎\item{T›wo} -- b⏎\item{Three} -- c⏎}
+  selection: \list{⏎\item{O‹›wo} -- a⏎-- b⏎\item{Three} -- c⏎}
+  enter: \list{⏎\item{O} -- a⏎\item{‹›wo} -- b⏎\item{Three} -- c⏎}
+\list{⏎  \item{O‹ne} -- a⏎  -- x⏎  \item{⏎    T›wo⏎    -- n⏎  } -- b⏎}
+  selection: \list{⏎  \item{O‹›wo} -- a⏎  -- x⏎  -- n⏎  -- b⏎}
+  enter: \list{⏎  \item{O} -- a⏎  -- x⏎  \item{⏎    ‹›wo⏎    -- n⏎  } -- b⏎}
+Bef‹ore.¶\list{ -- z⏎\item{O›ne} -- a⏎\item{Two} -- b⏎}
+  selection: Bef‹›ne⏎-- a¶\list{ -- z⏎\item{Two} -- b⏎}
+  enter: Bef¶\list{ -- z⏎\item{‹›ne} -- a⏎\item{Two} -- b⏎}
+Bef‹ore.¶\list{⏎\item{O›ne} --a⏎}¶After.
+  selection: Bef‹›ne⏎-- a¶After.
+  enter: Bef¶\list{⏎\item{‹›ne} --a⏎}¶After.
+\list{⏎\item{One}⏎\item{T‹wo} --a⏎}¶Af›ter.
+  selection: \list{⏎\item{One}⏎\item{T‹›ter.} --a⏎}
+  enter: \list{⏎\item{One}⏎\item{T} --a⏎}¶‹›ter.
+\list{⏎\item{One} -- a⏎\item{Tw‹o} -- b⏎}¶\heading{T›hree}
+  selection: \list{⏎\item{One} -- a⏎\item{Tw‹›hree} -- b⏎}
+\figure{⏎  \rectangle(width: 3mm, height: 2mm)⏎  \caption{On‹›e} -- a⏎  -- b⏎}¶After.
+  enter: \figure{⏎  \rectangle(width: 3mm, height: 2mm)⏎  \caption{On} -- a⏎  -- b⏎}¶‹›e¶After.
+\figure{⏎  \rectangle(width: 3mm, height: 2mm)⏎  \caption{O‹ne} -- a⏎}¶Af›ter.
+  selection: \figure{⏎  \rectangle(width: 3mm, height: 2mm)⏎  \caption{O‹›ter.} -- a⏎}
+\list{⏎\item{One} -- a⏎}¶‹›Two
+  backspace: \list{⏎\item{One‹›Two} -- a⏎}
+\list{⏎\item{One‹›} -- a⏎\item{Two} -- b⏎}
+  delete: \list{⏎\item{One‹›Two} -- a⏎-- b⏎}
+\quote{⏎  One⏎  -- a⏎}¶\quote{⏎  ‹›Two⏎  -- b⏎}
+  backspace: \quote{⏎  One‹›Two⏎  -- a⏎  -- b⏎}
+
+-- An item leaves its list by Backspace, or by Enter where it shows nothing, with its comments, its own options and all it holds
+\list{⏎\item{One} -- a⏎\item{‹›Two} -- b⏎\item{Three} -- c⏎}
+  backspace: \list{⏎\item{One} -- a⏎}¶‹›Two⏎-- b¶\list{⏎\item{Three} -- c⏎}
+\list{ -- z⏎\item{‹›One}⏎\item{Two}⏎}
+  backspace: ‹›One¶\list{ -- z⏎\item{Two}⏎}
+\list{⏎  \item{One}⏎  -- x⏎  \item{‹›Two}⏎  -- y⏎  \item{Three}⏎}
+  backspace: \list{⏎  \item{One}⏎}¶-- x⏎‹›Two¶\list{⏎  -- y⏎  \item{Three}⏎}
+\list{⏎  \item{One}⏎  \item{‹›Two} --y⏎  -- z⏎}¶After.
+  backspace: \list{⏎  \item{One}⏎}¶‹›Two⏎-- y⏎-- z¶After.
+\list(kind: numbered){⏎  \item{One}⏎  \item(align: end){‹›Two}⏎  \item{Three}⏎}
+  backspace: \list(kind: numbered){⏎  \item{One}⏎}¶\block(align: end){‹›Two}¶\list(kind: numbered){⏎  \item{Three}⏎}
+\list{⏎\item{One}⏎\item{‹›Two¶More⏎\list{⏎\item{a}⏎}}⏎\item{Three}⏎}
+  backspace: \list{⏎\item{One}⏎}¶‹›Two¶More⏎\list{⏎\item{a}⏎}¶\list{⏎\item{Three}⏎}
+\list{⏎  \item{⏎    A⏎    \list{⏎      \item{a}⏎      \item{‹›b} -- y⏎    }⏎  }⏎  \item{B}⏎}
+  backspace: \list{⏎  \item{⏎    A⏎    \list{⏎      \item{a}⏎    }¶    ‹›b⏎    -- y⏎  }⏎  \item{B}⏎}
+\list{⏎\item{One}⏎\item{\heading{‹›Two}}⏎\item{Three}⏎}
+  backspace: \list{⏎\item{One}⏎}¶\heading{‹›Two}¶\list{⏎\item{Three}⏎}
+\list{\item{One}\item{‹›Two} -- a⏎}
+  backspace: \list{\item{One}}¶‹›Two⏎-- a
+\list{⏎\item{One}⏎\item{‹›} -- a⏎\item{Three}⏎}
+  backspace: \list{⏎\item{One}⏎}¶‹›\blankline⏎-- a¶\list{⏎\item{Three}⏎}
+  enter: \list{⏎\item{One}⏎}¶‹›\blankline⏎-- a¶\list{⏎\item{Three}⏎}
+\list{\item{‹›One}} -- two
+  backspace: ‹›One¶\-- two
+\list{⏎  \item{⏎    -- a⏎    ‹›One⏎    -- b⏎  }⏎  \item{Two}⏎}
+  backspace:     -- a⏎    ‹›One⏎    -- b¶\list{⏎  \item{Two}⏎}
+\list{⏎  \item{⏎⏎  }⏎  \item{⏎    ‹›two⏎  }⏎}
+  backspace: \list{⏎  \item{¶  }⏎}¶‹›two
+
+-- The paragraph behind a list goes into its last item, an empty one too, with the spaces past the list's indentation: Enter and Backspace twice give the bytes back
+\list{⏎  \item{One‹›}⏎  \item{ two.}⏎}
+  delete: \list{⏎  \item{One‹› two.}⏎}
+x¶\list{⏎  \item{One}⏎}¶ ‹›two.
+  backspace: x¶\list{⏎  \item{One ‹›two.}⏎}
+\block{⏎  \list{⏎    \item{One}⏎  }¶  ‹›two.⏎}
+  backspace: \block{⏎  \list{⏎    \item{One‹›two.}⏎  }⏎}
+\block{⏎  \list{⏎    \item{One}⏎  }¶   ‹›two.⏎}
+  backspace: \block{⏎  \list{⏎    \item{One ‹›two.}⏎  }⏎}
+\list{⏎  \item{⏎    One⏎  }⏎}¶ ‹›two.
+  backspace: \list{⏎  \item{⏎    One ‹›two.⏎  }⏎}
+\list{⏎  \item{A¶    \list{⏎      \item{One}⏎    }¶     ‹›two⏎  }⏎}
+  backspace: \list{⏎  \item{A¶    \list{⏎      \item{One ‹›two}⏎    }⏎  }⏎}
+\list{⏎  \item{⏎    One⏎  }⏎  \item{⏎     ‹›two⏎  }⏎}
+  backspace: \list{⏎  \item{⏎    One⏎  }⏎}¶ ‹›two
+\list{\item{A}⏎\item{}}¶‹›two
+  backspace: \list{\item{A}⏎\item{‹›two}}
+\list{\item{A}⏎\item{\blankline}}¶‹›two¶\list{\item{B}}
+  backspace: \list{\item{A}⏎\item{‹›two}⏎\item{B}}
+\list{\item{A}⏎\item{B¶\blankline}}¶‹›two
+  backspace: \list{\item{A}⏎\item{B}}¶‹›two
+\list{\item{A}⏎\item{\ellipse(anchor: free, width: 9mm, height: 6mm)}}¶‹›two
+  backspace: \list{\item{A}⏎\item{\ellipse(anchor: free, width: 9mm, height: 6mm)‹›two}}
+\list{\item{A}⏎\item{}}¶\heading{‹›two}
+  backspace: \list{\item{A}}¶\heading{‹›two}
+\list{\item{A}⏎\item{‹›}}¶two
+  delete: \list{\item{A}}¶‹›two
+\list{\item{A}⏎\item{‹›}⏎\item{B}}
+  backspace: \list{\item{A}}¶‹›\blankline¶\list{\item{B}}
+  delete: \list{\item{A}⏎\item{‹›B}}
+
+-- Formats of one kind go on over the seam a deletion or typed text leaves; two kinds, and two links, stay apart
+\strong{on‹e}¶\strong{t›wo}
+  selection: \strong{on‹›wo}
+  typed: \strong{onx‹›wo}
+\block{⏎  \strong{‹one }¶  \strong{f›our}⏎}
+  selection: \block{⏎  \strong{‹›our}⏎}
+  typed: \block{⏎  \strong{x‹›our}⏎}
+\strong{\emph{o‹ne}}¶\strong{\emph{t›wo}}
+  selection: \strong{\emph{o‹›wo}}
+\strong{o‹ne} two \strong{th›ree}
+  selection: \strong{o‹›ree}
+\list{⏎\item{\strong{on‹e}}⏎\item{\strong{t›wo}}⏎}
+  selection: \list{⏎\item{\strong{on‹›wo}}⏎}
+\quote{\strong{on‹e}}¶\strong{t›wo}
+  selection: \quote{\strong{on‹›wo}}
+\strong{on‹e} \emph{t›wo}
+  selection: \strong{on‹›}\emph{wo}
+  typed: \strong{onx‹›}\emph{wo}
+\color(red){on‹e}¶\color(red){t›wo}
+  selection: \color(red){on‹›wo}
+\color(red){on‹e}¶\color(blue){t›wo}
+  selection: \color(red){on‹›}\color(blue){wo}
+\link("https://a.b"){on‹e} \link("https://a.b"){t›wo}
+  selection: \link("https://a.b"){on‹›}\link("https://a.b"){wo}
+
+-- What is typed after a deletion has the formats of what it took, where text of theirs goes on beside it
+\strong{ko}‹n›ne
+  selection: \strong{ko}‹›ne
+  at once: \strong{ko}x‹›ne
+\strong{ko}‹n› ne
+  selection: \strong{ko}‹› ne
+  at once: \strong{ko}x‹› ne
+x^{2}‹n›e
+  selection: x^{2}‹›e
+  key: x^{2}‹›e
+  at once: x^{2}x‹›e
+\emph{a \strong{ko}‹n›e}f
+  selection: \emph{a \strong{ko}‹›e}f
+  at once: \emph{a \strong{ko}x‹›e}f
+\strong{ko}‹n¶m›e
+  selection: \strong{ko}‹›e
+  at once: \strong{ko}x‹›e
+\strong{ko}‹n¶m›\emph{e}
+  selection: \strong{ko‹›}\emph{e}
+  at once: \strong{kox‹›}\emph{e}
+a\strong{‹b›c}d
+  selection: a\strong{‹›c}d
+  key: a\strong{‹›c}d
+  at once: a\strong{x‹›c}d
+a\strong{\emph{‹b›c} d}e
+  selection: a\strong{\emph{‹›c} d}e
+  at once: a\strong{\emph{x‹›c} d}e
+a\strong{\emph{‹b›}c}d
+  selection: a\strong{‹›c}d
+  at once: a\strong{\emph{x‹›}c}d
+alpha \strong{‹one› two three} gamma
+  selection: alpha \strong{‹›two three} gamma
+  key: alpha \strong{‹›\space()two three} gamma
+  at once: alpha \strong{x‹›two three} gamma
+a\link("https://a.b"){‹b›c}d
+  selection: a\link("https://a.b"){‹›c}d
+  at once: a\link("https://a.b"){x‹›c}d
+\verb{ko}‹n›e
+  selection: \verb{ko}‹›e
+  at once: \verb{ko}x‹›e
+\verb{ko}‹n›\strong{e}
+  selection: \verb{ko}\strong{‹›e}
+  at once: \verb{ko}\strong{x‹›e}
+\heading{\strong{‹b›c}d}
+  selection: \heading{\strong{‹›c}d}
+  at once: \heading{\strong{x‹›c}d}
+
+-- What is typed over a selection takes the format it starts in, and the comments in it stay as where it is deleted
+\strong{on‹e}¶t›wo
+  typed: \strong{onx‹›}wo
+on‹e¶\strong{t›wo}
+  typed: onx‹›\strong{wo}
+one‹⏎-- note⏎t›wo
+  selection: one‹›wo⏎-- note
+  typed: onex‹›wo⏎-- note
+o‹ne⏎-- note⏎two›⏎-- also⏎three
+  typed: ox‹›⏎-- note⏎-- also⏎three
+\heading{o‹ne⏎-- note⏎t›wo}
+  typed: \heading{ox‹›wo⏎-- note⏎}
+\block{⏎  one⏎  -- note⏎  t‹wo⏎  -- also⏎  thr›ee⏎}
+  typed: \block{⏎  one⏎  -- note⏎  tx‹›ee⏎  -- also⏎}
+\list{⏎  \item{o‹ne⏎    -- note⏎    ›two}⏎}
+  typed: \list{⏎  \item{ox‹›two⏎    -- note⏎}⏎}
+one \strong{‹two⏎-- note⏎three›} four
+  selection: one ‹›four⏎-- note
+  typed: one \strong{x‹›} four⏎-- note
+
+-- The spaces beside a cell's bar are not the text's, those a selection leaves in it are
+\table{\row{one tw‹o\(x\) th›ree | four}}
+  selection: \table{\row{one tw‹›ree | four}}
+\table{\row{‹ab \rectangle(width: 0.2in, height: 0.1in) ›cd | ef}}
+  selection: \table{\row{‹›cd | ef}}
+\table{\row{ab | ‹i\strong{j›k}l}}
+  selection: \table{\row{ab | \strong{‹›k}l}}
+  enter: \table{\row{ab | \newline\strong{‹›k}l}}
+\table{\row{ab | g‹h› | i}}
+  enter: \table{\row{ab | g\newline‹› | i}}
+
+-- The empty line a selection leaves before what stands apart stands before its formats
+‹one \strong{›\equation{x}} two
+  selection: ‹›\blankline\strong{\equation{x}} two
+  typed: x‹› \strong{\equation{x}} two
+one¶‹two \strong{›\equation{x}} three
+  selection: one¶‹›\blankline\strong{\equation{x}} three
+
+-- What parts text from displayed maths in its paragraph shows nothing and stays: a selection that ends beside the maths takes the text alone, and what is typed stands in its place
+o‹ne⏎›\equation{x}⏎two
+  selection: o‹›⏎\equation{x}⏎two
+  typed: ox‹›⏎\equation{x}⏎two
+one ‹two ›\equation{x} three
+  selection: one‹› \equation{x} three
+  typed: one x‹› \equation{x} three
+one \equation{x}‹ two› three
+  selection: one \equation{x} ‹›three
+  typed: one \equation{x} x‹› three
+o‹ne \strong{›\equation{x}} two
+  selection: o‹› \strong{\equation{x}} two
+\block{⏎  o‹ne⏎›  \equation{x}⏎  two⏎}
+  selection: \block{⏎  o‹›⏎  \equation{x}⏎  two⏎}
+‹one⏎›\equation{x}⏎two
+  typed: x‹›⏎\equation{x}⏎two
+
+-- The text behind a block that a selection takes stays a paragraph of its own
+one‹⏎\quote{›two}⏎three
+  selection: one‹›two¶three
+  typed: onex‹›two¶three
+o‹ne⏎\heading{t›wo} three
+  selection: o‹›wo¶three
+\block{⏎  o‹ne⏎  \quote{t›wo} three⏎}
+  selection: \block{⏎  o‹›wo¶  three⏎}
+o‹ne⏎\list{⏎  \item{t›wo}⏎}⏎three
+  selection: o‹›wo¶three
+o‹ne⏎\quote{t›wo}⏎-- note⏎three
+  selection: o‹›wo¶-- note⏎three
+o‹ne⏎-- note⏎\quote{t›wo} three
+  selection: o‹›wo⏎-- note¶three
+o‹ne⏎\verbatim{⏎t›wo⏎}⏎three
+  selection: o‹›wo¶three
+o‹ne⏎\quote{two›}⏎three
+  selection: o‹›¶three
+‹one⏎\quote{two›}⏎three
+  selection: ‹›\blankline¶three
+o‹ne⏎\quote{t›wo}⏎\heading{three}
+  selection: o‹›wo⏎\heading{three}
+
+-- Letters a deletion brings together that make one are one, the caret behind it
+🇩‹x¶y›🇰
+  selection: 🇩🇰‹›
+  typed: 🇩x‹›🇰
+
+-- All the text a declared command is given deleted: in a line its braces stay empty, and in a paragraph of its own they hold an empty line, the caret in it; one that is all of a heading's or a note's text goes with it
+before \marking{‹one two›} after
+  selection: before \marking{} ‹›after
+  key: before \marking{}‹›\space()after
+  typed: before \marking{x‹›} after
+before \marking{‹one two›}
+  selection: before‹› \marking{}
+  key: before\space‹›\marking{}
+before¶x \strong{a \marking{‹one two›}} y¶after
+  selection: before¶x \strong{a \marking{}} ‹›y¶after
+  key: before¶x \strong{a \marking{}}‹›\space()y¶after
+before¶\marking{\strong{‹one two›}} y¶after
+  selection: before¶\marking{} ‹›y¶after
+  typed: before¶\marking{\strong{x‹›}} y¶after
+before¶\marking{‹one two›}¶after
+  selection: before¶\marking{‹›\blankline}¶after
+  key: before¶\marking{‹›\blankline}¶after
+  at once: before¶\marking{x‹›}¶after
+before¶\boxed{‹one¶two›}¶after
+  selection: before¶\boxed{‹›\blankline}¶after
+  key: before¶\boxed{‹›\blankline}¶after
+  at once: before¶\boxed{x‹›}¶after
+\table{\row{\marking{‹one two›} | x}}
+  selection: \table{\row{\marking{‹›\blankline} | x}}
+before¶\heading{\marking{‹one two›}}¶after
+  selection: before¶\heading{‹›}¶after
+before \footnote{\marking{‹one two›}} after
+  key: before \footnote{‹›} after
+
+-- The spaces and the line endings beside its text in such braces stay as far as they show
+before\marking{⏎  ‹one two›⏎}after
+  selection: before\marking{⏎}‹›after
+  key: before\marking{\space‹›⏎}after
+before\marking{⏎  ‹one two› }after
+  selection: before\marking{⏎  }‹›after
+  key: before\marking{⏎  ‹›\space}after
+before\marking{⏎  ‹one two›⏎  -- note⏎}after
+  selection: before\marking{⏎  -- note⏎}‹›after
+  key: before\marking{\space‹›⏎  -- note⏎}after
+\marking{ ‹one two› } after
+  selection: \marking{} ‹›after
+  key: \marking{}‹›\space()after
+\marking{⏎  ‹one two›⏎}
+  selection: \marking{⏎  ‹›\blankline⏎}
+
+-- An empty line that is all the call of a declared command shows goes with the call, by a key at it or beside it
+before¶\marking{‹›\blankline}¶after
+  backspace: before‹›¶after
+  delete: before¶‹›after
+before‹›¶\marking{\blankline}¶after
+  delete: before‹›¶after
+before¶\marking{\blankline}¶‹›after
+  backspace: before¶‹›after
+before \marking{‹›\blankline} after
+  backspace: before‹›¶after
+  delete: before¶‹›after
+before¶\strong{\marking{‹›\blankline}}¶after
+  backspace: before‹›¶after
+before¶\quote{\marking{‹›\blankline}}¶after
+  backspace: before‹›¶after
+before¶\boxed{\quote{‹›}}¶after
+  backspace: before‹›¶after
+  delete: before¶‹›after
+before¶\boxed{⏎  -- note⏎  ‹›\blankline⏎}¶after
+  backspace: before‹›¶-- note¶after
+  delete: before¶-- note¶‹›after
+before¶\boxed{a¶‹›\blankline}¶after
+  backspace: before¶\boxed{a‹›}¶after
+  delete: before¶\boxed{a}¶‹›after
+\list{⏎  \item{one}⏎  \item{\marking{‹›\blankline}}⏎}
+  backspace: \list{⏎  \item{one‹›}⏎}
+\list{⏎  \item{one}⏎  \item{\marking{‹›\blankline}¶two}⏎}
+  backspace: \list{⏎  \item{one‹›¶two}⏎}
+  delete: \list{⏎  \item{one}⏎  \item{‹›two}⏎}
+
+-- An empty paragraph goes where its text has another place for the caret, which stays in the cell or the note it stood in
+\marking{x}¶‹›\blankline
+  backspace: \marking{x‹›}
+  delete: \marking{x‹›}
+\quote{\rectangle(width: 3mm, height: 2mm)¶‹›\blankline}
+  backspace: \quote{\rectangle(width: 3mm, height: 2mm)‹›}
+  delete: \quote{\rectangle(width: 3mm, height: 2mm)‹›}
+\footnote{x}¶‹›\blankline
+  backspace: \footnote{x}‹›
+  delete: \footnote{x}‹›
+one\footnote{‹›\blankline¶two} three
+  backspace: one\footnote{‹›two} three
+  delete: one\footnote{‹›two} three
+one\footnote{two¶‹›\blankline} three
+  backspace: one\footnote{two‹›} three
+  delete: one\footnote{two‹›} three
+\table{\row{\cell{one} | \cell{‹›\blankline¶two}}}
+  backspace: \table{\row{\cell{one} | \cell{‹›two}}}
+  delete: \table{\row{\cell{one} | \cell{‹›two}}}
+\table{\row{\cell{one¶‹›\blankline} | \cell{two}}}
+  backspace: \table{\row{\cell{one‹›} | \cell{two}}}
+  delete: \table{\row{\cell{one‹›} | \cell{two}}}
+
+-- Enter leaves what is typed next in the paragraph it begins the formats of the text it ends, as they are written, a literal body in braces
+\strong{One‹›}
+  enter and type: \strong{One}¶\strong{x‹›}
+One \strong{\emph{two‹›}}¶three
+  enter and type: One \strong{\emph{two}}¶\strong{\emph{x‹›}}¶three
+\strong[[One‹›]]
+  enter and type: \strong[[One]]¶\strong{x‹›}
+\color(red){One \format(font-size: 20pt){two‹›}}
+  enter and type: \color(red){One \format(font-size: 20pt){two}}¶\color(red){\format(font-size: 20pt){x‹›}}
+one \strong{two ‹three›}
+  enter and type: one \strong{two\space}¶\strong{x‹›}
+x^{2‹›}
+  enter and type: x^{2}¶^{x‹›}
+\strong{One} two‹›
+  enter and type: \strong{One} two¶x‹›
+\strong{On‹›e}
+  enter and type: \strong{On}¶\strong{x‹›e}
+\strong{‹›One}
+  enter and type: \blankline¶\strong{x‹›One}
+
+-- Not those of a link, of \nobreak or of code, which end with it
+\strong{\link("https://a.example"){One‹›}}
+  enter and type: \strong{\link("https://a.example"){One}}¶\strong{x‹›}
+\nobreak{\emph{One‹›}}
+  enter and type: \nobreak{\emph{One}}¶\emph{x‹›}
+\strong{\verb{one‹›}}
+  enter and type: \strong{\verb{one}}¶\strong{x‹›}
+
+-- In an item, a quote, a call's text and a note
+\list{⏎\item{\strong{one‹›}}⏎}
+  enter and type: \list{⏎\item{\strong{one}}⏎\item{\strong{x‹›}}⏎}
+\quote{\strong{one‹›}}¶two
+  enter and type: \quote{\strong{one}¶\strong{x‹›}}¶two
+\boxed{\strong{one‹›}}¶two
+  enter and type: \boxed{\strong{one}¶\strong{x‹›}}¶two
+one\footnote{\strong{two‹›}} three
+  enter and type: one\footnote{\strong{two}¶\strong{x‹›}} three
+
+-- None in a heading, a title, an author and a caption, whose look ends with them
+\heading{\emph{One‹›}}¶two
+  enter and type: \heading{\emph{One}}¶x‹›¶two
+\title{\emph{One‹›}}
+  enter and type: \title{\emph{One}}¶x‹›
+\figure{⏎\rectangle(width: 3mm, height: 2mm)⏎\caption{\emph{One‹›}}⏎}¶two
+  enter and type: \figure{⏎\rectangle(width: 3mm, height: 2mm)⏎\caption{\emph{One}}⏎}¶x‹›¶two
+
+-- What a deletion took is typed in again, a link's apart, a literal body in braces; where the paragraph's text ends, too
+a\strong{\link("https://a.example"){‹b›}}d
+  at once: a\strong{x‹›}d
+a\strong[[‹b›]]d
+  at once: a\strong{x‹›}d
+one \strong{‹two›} three
+  at once: one \strong{x‹›}three
+one¶\strong{\emph{‹two›}}¶three
+  at once: one¶\strong{\emph{x‹›}}¶three
+\strong{‹one›}
+  at once: \strong{x‹›}
+\list{⏎\item{\strong{‹one›}}⏎}
+  at once: \list{⏎\item{\strong{x‹›}}⏎}
+\heading{\emph{‹One›}}¶two
+  at once: \heading{\emph{x‹›}}¶two
+\table{\row{\strong{‹one›} | two}}
+  at once: \table{\row{\cell{\strong{x‹›}} | two}}
+
+-- Enter over a selection, as at its end, leaves neither a heading's formats nor a \nobreak
+\heading{\emph{‹One›}}¶two
+  enter and type: \heading{}¶x‹›¶two
+\heading{\strong{‹One›}}
+  enter and type: \heading{}¶x‹›
+\nobreak{‹One›}¶two
+  enter and type: \blankline¶x‹›¶two
