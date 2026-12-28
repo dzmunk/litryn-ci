@@ -1,0 +1,28 @@
+{
+  "upstream": "Android Open Source Project",
+  "tag": "android-4.0.1_r1",
+  "purpose": "Static monochrome Japanese-only real-font IME acceptance; no Latin fallback or font discovery.",
+  "files": [
+    {
+      "file": "DroidSansJapanese.ttf",
+      "url": "https://android.googlesource.com/platform/frameworks/base/+/fd1d05a01a704db47f6e60425c0ac3e1bd4cffbf/data/fonts/DroidSansJapanese.ttf?format=TEXT",
+      "sha256": "935867c21b8484c959170e62879460ae9363eae91f9b35e4519d24080e2eac30"
+    },
+    {
+      "file": "NOTICE",
+      "url": "https://android.googlesource.com/platform/frameworks/base/+/fd1d05a01a704db47f6e60425c0ac3e1bd4cffbf/data/fonts/NOTICE?format=TEXT",
+      "sha256": "38751245389e1e23f73e6f5384b5cbe7fa972cc4410c5adc9c04b082a0b9561a"
+    },
+    {
+      "file": "README.txt",
+      "url": "https://android.googlesource.com/platform/frameworks/base/+/fd1d05a01a704db47f6e60425c0ac3e1bd4cffbf/data/fonts/README.txt?format=TEXT",
+      "sha256": "c8b88077052fed912b3f724c0ed230c501cf4e18833af7ca44338d3cd0b093e2"
+    }
+  ],
+  "revision": "fd1d05a01a704db47f6e60425c0ac3e1bd4cffbf",
+  "sha256": {
+    "DroidSansJapanese.ttf": "935867c21b8484c959170e62879460ae9363eae91f9b35e4519d24080e2eac30",
+    "NOTICE": "38751245389e1e23f73e6f5384b5cbe7fa972cc4410c5adc9c04b082a0b9561a",
+    "README.txt": "c8b88077052fed912b3f724c0ed230c501cf4e18833af7ca44338d3cd0b093e2"
+  }
+}
