@@ -1,0 +1,80 @@
+-- A modern CV: your name, a line about you, then experience, education and skills. Click any
+-- line to type over it; press Enter for a new bullet. Dates sit at the right on a tab stop.
+\document(font-family: "Inter", font-size: 9.5pt, leading: 14pt, space-after: 4pt,
+  margin: (top: 18mm, bottom: 18mm, left: 22mm, right: 22mm))
+\let(ink: (r: 28, g: 32, b: 40), accent: (r: 0, g: 112, b: 120), muted: (r: 104, g: 112, b: 122))
+
+\style(name, font-size: 30pt, leading: 34pt, font-weight: 650, color: ink, tracking: -0.01em,
+  space-after: 2pt)
+\style(role, font-size: 12pt, leading: 16pt, color: accent, font-weight: 500, space-after: 6pt)
+\style(contact, font-size: 8.5pt, color: muted, space-after: 14pt)
+\style(summary, font-size: 10.5pt, leading: 16pt, color: ink, space-after: 6pt)
+\style(for: \heading, font-size: 8.5pt, leading: 12pt, font-weight: 700, caps: all,
+  tracking: 0.14em, color: accent, stroke: (bottom: (paint: (gray: 25%), width: 0.5pt)),
+  inset: (bottom: 4pt), space-before: 16pt, space-after: 8pt)
+\style(entry, font-weight: 600, color: ink, space-before: 6pt, space-after: 1pt,
+  tab-stops: (at: end, align: end))
+\style(place, color: muted, space-after: 3pt)
+\style(for: \list, marker: "–", marker-gap: 6pt, start-indent: 10pt, space-after: 2pt)
+
+\paginate(cv){
+\block(name){Maya Lindqvist}
+
+\block(role){Product designer}
+
+\block(contact){maya@lindqvist.example · +46 70 555 01 23 · Gothenburg, Sweden · lindqvist.example}
+
+\block(summary){Designer with nine years of experience turning complicated services into simple, well-made products. I lead small teams from research to launch and care about the details people notice.}
+
+\heading{Experience}
+
+\block(entry){Lead product designer \tab 2022 – present}
+
+\block(place){Northwind Studio, Gothenburg}
+
+\list{
+\item{Led the redesign of a booking app used by 400,000 people a month; completed bookings rose by 18%.}
+\item{Built and ran the studio's design system, shared by four product teams.}
+}
+
+\block(entry){Product designer \tab 2018 – 2022}
+
+\block(place){Harbour Bank, Stockholm}
+
+\list{
+\item{Designed the bank's first mobile onboarding, cutting sign-up time from twelve minutes to four.}
+\item{Ran fortnightly research sessions with customers and shared findings across the company.}
+}
+
+\heading{Selected projects}
+
+\block(entry){Ferry tickets on your phone \tab 2023}
+
+\block(place){Västtrafik with Northwind Studio}
+
+A ticketing app for the archipelago ferries, designed with islanders and crews, now used for most journeys.
+
+\block(entry){Accessible banking \tab 2020}
+
+\block(place){Harbour Bank}
+
+Rebuilt the bank’s web app to meet WCAG 2.1 AA, working with screen-reader users from the first sketch.
+
+\heading{Education}
+
+\block(entry){MA Interaction Design \tab 2016 – 2018}
+
+\block(place){Umeå Institute of Design}
+
+\block(entry){BA Graphic Design \tab 2013 – 2016}
+
+\block(place){HDK-Valand, University of Gothenburg}
+
+\heading{Skills}
+
+Product strategy · User research · Prototyping · Design systems · Accessibility · Figma · HTML and CSS
+
+\heading{Languages}
+
+Swedish (native) · English (fluent) · German (good)
+}
