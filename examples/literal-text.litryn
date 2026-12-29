@@ -1,0 +1,24 @@
+-- Exact text: \verb{...} for inline code, \verbatim{...} for blocks. Inside their
+-- braces nothing is markup and braces only nest. For text whose braces do not
+-- balance, use a literal group [[...]], or [=[...]=] when the text contains ]].
+-- A \verbatim may be indented as the source around it is: the indentation its
+-- lines share, and its closing brace's own line, are not shown.
+
+\paginate(text){
+\heading[[Literal text]]
+Run \verb{tool --help} to list options, or \verb[[grep -n "\strong{" *.litryn]] to
+find formatting. Inside inline code, spaces are kept exactly: \verb{a  b   c}.
+
+  \verbatim{
+    -- This line is data, not a comment.
+    local function greet(name)
+        return "Hello, " .. name
+
+    end
+  }
+
+A level-one group can hold double brackets: \verb[=[t[i[j]]]=].
+
+\format(font-size: 10pt)[[Any command input accepts a literal group: {braces}, \commands
+and backslashes stay as typed, and the line ending inside it is an ordinary space.]]
+}
