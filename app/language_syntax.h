@@ -1,0 +1,56 @@
+#ifndef LITRYN_LANGUAGE_SYNTAX_H
+#define LITRYN_LANGUAGE_SYNTAX_H
+#include "command_names.h"
+#include "litryn/source.h"
+#include "litryn/syntax.h"
+#include <stdbool.h>
+#include <stddef.h>
+
+/* The calls of a text, read from its syntax tree as they are written. */
+
+/* Bytes of the text; none when `length` is zero. */
+typedef struct litryn_language_bytes
+{
+    size_t start, length;
+} litryn_language_bytes;
+
+typedef struct litryn_language_call
+{
+    size_t node;
+    litryn_language_bytes whole, name; /* The name without its backslash. */
+    size_t arguments, body; /* The nodes of its option list and its body, or LITRYN_SYNTAX_NONE. */
+} litryn_language_call;
+
+/* The first child of a node and the one after another: LITRYN_SYNTAX_NONE for none, and of none. */
+size_t litryn_language_child(const litryn_syntax_tree *, size_t node);
+size_t litryn_language_after(const litryn_syntax_tree *, size_t node);
+/* The call that `node` is; false when it is none. */
+bool litryn_language_call_of(const litryn_syntax_tree *, size_t node, litryn_language_call *out);
+
+/* The calls directly in a body or at the root, those of its paragraphs with them. */
+typedef struct litryn_language_calls
+{
+    const litryn_syntax_tree *syntax;
+    size_t child, held; /* The next child of the body, and the next one of its paragraph's. */
+} litryn_language_calls;
+
+litryn_language_calls litryn_language_calls_in(const litryn_syntax_tree *, size_t owner);
+bool litryn_language_next_call(litryn_language_calls *, litryn_language_call *out);
+/* The entry called `name` in an option list, or in a record in one, but for one whose name begins
+ * at byte `but`: LITRYN_SYNTAX_NONE for none. */
+size_t litryn_language_entry(const litryn_source *, const litryn_syntax_tree *, size_t list,
+                             const char *name, size_t but);
+/* The value of a call's option `name`, its quotes with it; NULL: of its subject, written first
+ * without a name or under the subject's own (LANGUAGE §2). No bytes when it is not written. */
+litryn_language_bytes litryn_language_value(const litryn_source *, const litryn_syntax_tree *,
+                                            const litryn_language_call *, const char *name);
+/* A string without its quotes, and any other value as it is. */
+litryn_language_bytes litryn_language_unquoted(const litryn_source *, litryn_language_bytes value);
+/* The built-in command those bytes of the text name; NULL for none. */
+const litryn_built_in_command *litryn_language_built_in(const litryn_source *,
+                                                        litryn_language_bytes name);
+/* Whether `bytes` of the text spell `word`. */
+bool litryn_language_spells(const litryn_source *, litryn_language_bytes, const char *word);
+/* Whether a colon follows them, so that they are an option's name. */
+bool litryn_language_labelled(const litryn_source *, litryn_language_bytes);
+#endif
