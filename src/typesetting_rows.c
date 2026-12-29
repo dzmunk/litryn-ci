@@ -1,0 +1,971 @@
+#include "typesetting_rows.h"
+#include "typesetting_analysis.h"
+
+#include <string.h>
+
+#define TRY(expression) \
+    do \
+    { \
+        const litryn_result status_ = (expression); \
+        if (status_ != LITRYN_OK) \
+        { \
+            return status_; \
+        } \
+    } while (0)
+
+/* A paragraph of more clusters than ROW_MOST is cut into rows of ROW_CLUSTERS or a little more,
+ * the last one of ROW_LEAST or more. */
+#define ROW_CLUSTERS 512u
+#define ROW_LEAST 256u
+#define ROW_MOST 1024u
+
+/* A row owns its four arrays together. Their record numbers remain the shaping's, so the
+ * arrays can be copied without visiting individual records. */
+struct litryn_shape_chunk
+{
+    litryn_allocator allocator;
+    size_t references;
+    size_t size; /* Of the allocation. */
+    litryn_typesetting_scalar *scalars;
+    litryn_typesetting_grapheme *graphemes;
+    litryn_typesetting_glyph *glyphs;
+    litryn_typesetting_cluster *clusters;
+};
+
+/* The largest alignment of the chunk and its records. */
+#define LARGER(a, b) ((a) > (b) ? (a) : (b))
+#define CHUNK_ALIGN \
+    LARGER( \
+        LARGER(_Alignof(litryn_shape_chunk), _Alignof(litryn_typesetting_scalar)), \
+        LARGER(LARGER(_Alignof(litryn_typesetting_grapheme), _Alignof(litryn_typesetting_glyph)), \
+               _Alignof(litryn_typesetting_cluster)))
+
+static void chunk_drop(litryn_shape_chunk *c)
+{
+    if (c && !--c->references)
+    {
+        litryn_deallocate(c->allocator, c, c->size, CHUNK_ALIGN);
+    }
+}
+
+void litryn_typesetting_chunk_hold(const void *held)
+{
+    ++((litryn_shape_chunk *)held)->references;
+}
+
+void litryn_typesetting_chunk_let_go(const void *held)
+{
+    chunk_drop((litryn_shape_chunk *)held);
+}
+
+/* Room for `count` records of `size` bytes aligned to `align`, after `*at` bytes. */
+static bool chunk_room(size_t *at, size_t count, size_t size, size_t align, size_t *place)
+{
+    const size_t start = (*at + align - 1) / align * align;
+    if (start < *at || (size && count > (SIZE_MAX - start) / size))
+    {
+        return false;
+    }
+    *place = start;
+    *at = start + count * size;
+    return true;
+}
+
+static litryn_result append_row(litryn_blocks *rows, const litryn_typesetting_piece *from,
+                                litryn_shape_row *row)
+{
+    const litryn_allocator allocator = rows->allocator;
+    const litryn_u32 *lengths = row->count;
+    size_t at = sizeof(litryn_shape_chunk);
+    size_t place[LITRYN_TYPESETTING_KINDS];
+    if (!chunk_room(&at, lengths[LITRYN_TYPESETTING_SCALARS], sizeof(litryn_typesetting_scalar),
+                    _Alignof(litryn_typesetting_scalar), &place[LITRYN_TYPESETTING_SCALARS]) ||
+        !chunk_room(&at, lengths[LITRYN_TYPESETTING_GRAPHEMES], sizeof(litryn_typesetting_grapheme),
+                    _Alignof(litryn_typesetting_grapheme), &place[LITRYN_TYPESETTING_GRAPHEMES]) ||
+        !chunk_room(&at, lengths[LITRYN_TYPESETTING_GLYPHS], sizeof(litryn_typesetting_glyph),
+                    _Alignof(litryn_typesetting_glyph), &place[LITRYN_TYPESETTING_GLYPHS]) ||
+        !chunk_room(&at, lengths[LITRYN_TYPESETTING_CLUSTERS], sizeof(litryn_typesetting_cluster),
+                    _Alignof(litryn_typesetting_cluster), &place[LITRYN_TYPESETTING_CLUSTERS]))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    void *block = NULL;
+    TRY(litryn_allocate(allocator, at, CHUNK_ALIGN, &block));
+    unsigned char *bytes = block;
+    litryn_shape_chunk *c = block;
+    *c = (litryn_shape_chunk){
+        .allocator = allocator,
+        .references = 1,
+        .size = at,
+        .scalars = (litryn_typesetting_scalar *)(void *)(bytes + place[LITRYN_TYPESETTING_SCALARS]),
+        .graphemes =
+            (litryn_typesetting_grapheme *)(void *)(bytes + place[LITRYN_TYPESETTING_GRAPHEMES]),
+        .glyphs = (litryn_typesetting_glyph *)(void *)(bytes + place[LITRYN_TYPESETTING_GLYPHS]),
+        .clusters =
+            (litryn_typesetting_cluster *)(void *)(bytes + place[LITRYN_TYPESETTING_CLUSTERS])};
+    const void *sources[] = {from->scalars, from->graphemes, from->glyphs, from->clusters};
+    const size_t widths[] = {sizeof(*c->scalars), sizeof(*c->graphemes), sizeof(*c->glyphs),
+                             sizeof(*c->clusters)};
+    for (size_t k = 0; k < LITRYN_TYPESETTING_KINDS; ++k)
+    {
+        if (lengths[k])
+        {
+            const unsigned char *source = sources[k];
+            memcpy(bytes + place[k], source + row->first[k] * widths[k], lengths[k] * widths[k]);
+        }
+    }
+    row->chunk = c;
+    const litryn_result result = litryn_blocks_append(rows, row);
+    chunk_drop(c);
+    return result;
+}
+
+litryn_result litryn_shape_take_runs(litryn_vector *runs, litryn_shape_run_block **out)
+{
+    if (!runs->length)
+    {
+        *out = NULL;
+        return LITRYN_OK;
+    }
+    litryn_shape_run_block *block = NULL;
+    TRY(litryn_allocate(runs->allocator, sizeof(*block), _Alignof(litryn_shape_run_block),
+                        (void **)&block));
+    *block = (litryn_shape_run_block){.records = *runs, .references = 1};
+    *runs = (litryn_vector){0};
+    *out = block;
+    return LITRYN_OK;
+}
+
+void litryn_shape_drop_runs(litryn_shape_run_block *block)
+{
+    if (block && !--block->references)
+    {
+        const litryn_allocator allocator = block->records.allocator;
+        litryn_vector_destroy(&block->records);
+        litryn_deallocate(allocator, block, sizeof(*block), _Alignof(litryn_shape_run_block));
+    }
+}
+
+static litryn_block_metric measure(const void *entry)
+{
+    const litryn_shape_row *r = entry;
+    litryn_block_metric m = {.flags = r->flags | r->faces << LITRYN_SHAPE_FACE_SHIFT};
+    for (size_t k = 0; k < LITRYN_TYPESETTING_KINDS; ++k)
+    {
+        m.sum[k] = r->count[k];
+    }
+    m.sum[LITRYN_SHAPE_RUNS] = r->run_count;
+    m.sum[LITRYN_SHAPE_BYTES] = r->bytes;
+    m.sum[LITRYN_SHAPE_PARAGRAPHS] = r->flags & LITRYN_SHAPE_ROW_BEGINS;
+    m.sum[LITRYN_SHAPE_ITEMS] = r->step;
+    return m;
+}
+
+static void hold(void *entry)
+{
+    const litryn_shape_row *r = entry;
+    ++r->chunk->references;
+    if (r->runs)
+    {
+        ++r->runs->references;
+    }
+}
+
+static void let_go(void *entry)
+{
+    const litryn_shape_row *r = entry;
+    chunk_drop(r->chunk);
+    litryn_shape_drop_runs(r->runs);
+}
+
+litryn_result litryn_shape_rows_init(litryn_blocks *rows, litryn_allocator allocator)
+{
+    return litryn_blocks_init_held(rows, allocator, sizeof(litryn_shape_row), measure, hold,
+                                   let_go);
+}
+
+/* ---- Rows made. ---- */
+
+/* Whether cluster j starts a grapheme, and with which of the scalars [from, to). */
+static bool starts_grapheme(const litryn_typesetting_piece *c, size_t j, size_t from, size_t to,
+                            size_t *scalar)
+{
+    const size_t byte = c->clusters[j].logical_start;
+    size_t lo = from;
+    while (lo < to)
+    {
+        const size_t mid = lo + (to - lo) / 2;
+        if (c->scalars[mid].logical_start < byte)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            to = mid;
+        }
+    }
+    *scalar = lo;
+    return c->scalars[lo].logical_start == byte &&
+           c->graphemes[c->scalars[lo].grapheme].first_scalar == lo;
+}
+
+/* Whether scalars are plain text (litryn_shape_plain) at level zero, all of one script. */
+static bool plain(const litryn_typesetting_scalar *s, size_t count)
+{
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (s[i].level || memcmp(s[i].script.tag, s[0].script.tag, sizeof(s[0].script.tag)) != 0 ||
+            (litryn_shape_directed(s[i].value) && s[i].kind != LITRYN_TEXT_ITEM_HARD_BREAK))
+        {
+            return false;
+        }
+    }
+    return count != 0;
+}
+
+/* A run reaching into a row: the bit of its face, which joins the list when it is new. */
+static litryn_result reach(litryn_vector *faces, const litryn_typesetting_run *run,
+                           litryn_shape_row *row)
+{
+    const litryn_u64 *known = faces->data;
+    size_t i = 0;
+    while (i < faces->length && known[i] != run->face.value)
+    {
+        ++i;
+    }
+    if (i == faces->length)
+    {
+        TRY(litryn_vector_append(faces, &run->face.value, 1));
+    }
+    row->faces |= UINT64_C(1) << i % LITRYN_SHAPE_FACES;
+    row->flags |=
+        run->face.value & LITRYN_TYPESETTING_FACE_REGION_DEFAULT ? LITRYN_SHAPE_ROW_REGIONAL : 0;
+    return LITRYN_OK;
+}
+
+/* The rows of a part's records made. */
+static litryn_result add_made(litryn_blocks *rows, const litryn_typesetting_piece *c,
+                              litryn_shape_run_block *block, const litryn_shape_part *part,
+                              litryn_vector *faces)
+{
+    const litryn_typesetting_paragraph *p = &part->made;
+    const litryn_typesetting_run *runs = block ? block->records.data : NULL;
+    const size_t runs_end = p->first_run + p->run_count;
+    const size_t scalars_end = p->first_scalar + p->scalar_count;
+    const size_t graphemes_end = p->first_grapheme + p->grapheme_count;
+    const size_t clusters_end = p->first_cluster + p->cluster_count;
+    const size_t glyphs_end = p->first_glyph + p->glyph_count;
+    size_t scalar = p->first_scalar;
+    size_t grapheme = p->first_grapheme;
+    size_t run = p->first_run;
+    size_t cluster = p->first_cluster;
+    size_t glyph = p->first_glyph;
+    size_t logical = p->logical_start;
+    /* Rows follow one another without a gap, and records made have their runs. */
+    if (logical != rows->total[LITRYN_SHAPE_BYTES] || (p->run_count && !runs))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    bool begins = part->before.from == part->before.to;
+    for (bool last = false; !last;)
+    {
+        size_t next = clusters_end;
+        size_t scalar_end = scalars_end;
+        for (size_t j = cluster + ROW_CLUSTERS;
+             clusters_end - cluster > ROW_MOST && j + ROW_LEAST <= clusters_end; ++j)
+        {
+            if (starts_grapheme(c, j, scalar, scalars_end, &scalar_end))
+            {
+                next = j;
+                break;
+            }
+            scalar_end = scalars_end;
+        }
+        last = next == clusters_end;
+        const size_t grapheme_end = last ? graphemes_end : c->scalars[scalar_end].grapheme;
+        const size_t glyph_end = last ? glyphs_end : c->clusters[next].first_glyph;
+        const size_t end =
+            last ? p->logical_start + p->logical_length : c->scalars[scalar_end].logical_start;
+        const size_t item = begins ? p->first_item : c->scalars[scalar].item;
+        litryn_shape_row row = {
+            .first = {(litryn_u32)scalar, (litryn_u32)grapheme, (litryn_u32)glyph,
+                      (litryn_u32)cluster},
+            .count = {(litryn_u32)(scalar_end - scalar), (litryn_u32)(grapheme_end - grapheme),
+                      (litryn_u32)(glyph_end - glyph), (litryn_u32)(next - cluster)},
+            .run = (litryn_u32)(run + 1),
+            .run_at = (litryn_u32)run,
+            .logical = (litryn_u32)logical,
+            .bytes = (litryn_u32)(end - logical),
+            .item = (litryn_u32)item,
+            .step = (litryn_u32)(item - rows->total[LITRYN_SHAPE_ITEMS]),
+            .first_line = UINT32_MAX,
+            .plain = scalar_end > scalar && plain(c->scalars + scalar, scalar_end - scalar),
+            .policy = (unsigned char)p->policy,
+            .base_level = p->base_level};
+        if (row.plain)
+        {
+            row.script = c->scalars[scalar].script;
+        }
+        if (begins)
+        {
+            row.flags = LITRYN_SHAPE_ROW_BEGINS;
+            row.flags |= p->has_cap ? LITRYN_SHAPE_ROW_CAP : 0;
+            if (p->first_line != LITRYN_TYPESETTING_FIRST_LINE_NONE)
+            {
+                row.first_line = (litryn_u32)p->first_line;
+                row.flags |= LITRYN_SHAPE_ROW_LINED;
+                row.flags |= p->first_line_probe ? LITRYN_SHAPE_ROW_PROBE : 0;
+                row.flags |= p->first_line_face_kept ? LITRYN_SHAPE_ROW_KEPT : 0;
+            }
+        }
+        /* The run going on into it, then those starting in it. */
+        if (next > cluster && c->clusters[cluster].run == run)
+        {
+            const litryn_typesetting_run *on = run > p->first_run ? &runs[run - 1] : part->on;
+            if (!on)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            TRY(reach(faces, on, &row));
+        }
+        for (size_t i = run; i < runs_end && (last || runs[i].first_cluster < next); ++i)
+        {
+            TRY(reach(faces, &runs[i], &row));
+            row.flags |= runs[i].opens ? LITRYN_SHAPE_ROW_OPENS : 0;
+            ++row.run_count;
+        }
+        row.runs = row.run_count ? block : NULL;
+        TRY(append_row(rows, c, &row));
+        scalar = scalar_end;
+        grapheme = grapheme_end;
+        run += row.run_count;
+        cluster = next;
+        glyph = glyph_end;
+        logical = end;
+        begins = false;
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_shape_rows_add(litryn_blocks *rows, const litryn_blocks *old,
+                                    const litryn_typesetting_piece *records,
+                                    litryn_shape_run_block *runs, const litryn_shape_part *part,
+                                    litryn_vector *faces)
+{
+    const litryn_shape_kept *before = &part->before;
+    const litryn_shape_kept *after = &part->after;
+    TRY(litryn_shape_rows_share(rows, old, before->from, before->to, before->item, NULL, 0));
+    if (part->made.scalar_count || (before->from == before->to && after->from == after->to))
+    {
+        TRY(add_made(rows, records, runs, part, faces));
+    }
+    return litryn_shape_rows_share(rows, old, after->from, after->to, after->item, NULL, 0);
+}
+
+litryn_result litryn_shape_rows_share(litryn_blocks *rows, const litryn_blocks *old, size_t from,
+                                      size_t to, size_t item, litryn_shape_run_block *keys,
+                                      size_t at)
+{
+    if (from == to)
+    {
+        return LITRYN_OK;
+    }
+    /* Its rows but the first say what they said, unless every one reads its runs elsewhere. */
+    litryn_shape_row row = *(const litryn_shape_row *)litryn_blocks_get(old, from);
+    const litryn_u32 step = (litryn_u32)(item - rows->total[LITRYN_SHAPE_ITEMS]);
+    const size_t copied = keys ? to : from + (step != row.step);
+    row.step = step;
+    while (from < copied)
+    {
+        if (keys && row.run_count)
+        {
+            row.runs = keys;
+            row.run_at = (litryn_u32)at;
+            at += row.run_count;
+        }
+        TRY(litryn_blocks_append(rows, &row));
+        if (++from < copied)
+        {
+            row = *(const litryn_shape_row *)litryn_blocks_get(old, from);
+        }
+    }
+    return from < to ? litryn_blocks_share(rows, old, from, to - from) : LITRYN_OK;
+}
+
+size_t litryn_shape_rows_paragraph(const litryn_blocks *rows, size_t i)
+{
+    return litryn_blocks_find(rows, LITRYN_SHAPE_PARAGRAPHS, i);
+}
+
+/* ---- Rows read. ---- */
+
+static const litryn_shape_row *row_in(const litryn_blocks_place *p)
+{
+    return (const litryn_shape_row *)p->run + (p->index - p->first);
+}
+
+/* The cut row i starts at, past the last one that where the rows end. */
+static litryn_shape_cut row_cut(const litryn_blocks *rows, size_t i)
+{
+    const size_t *before = rows->total;
+    litryn_blocks_place place;
+    size_t step = 0;
+    if (i < rows->count)
+    {
+        litryn_blocks_place_at(rows, i, &place);
+        before = place.prefix;
+        step = row_in(&place)->step;
+    }
+    litryn_shape_cut cut = {.byte = before[LITRYN_SHAPE_BYTES],
+                            .item = before[LITRYN_SHAPE_ITEMS] + step,
+                            .run = before[LITRYN_SHAPE_RUNS]};
+    for (size_t k = 0; k < LITRYN_TYPESETTING_KINDS; ++k)
+    {
+        cut.record[k] = before[k];
+    }
+    return cut;
+}
+
+void litryn_shape_rows_around(const litryn_blocks *old, const litryn_shape_cut *head, size_t first,
+                              const litryn_shape_cut *tail, size_t last, litryn_shape_part *part,
+                              litryn_shape_cut copied[2])
+{
+    const unsigned kind = LITRYN_TYPESETTING_CLUSTERS;
+    litryn_shape_kept *before = &part->before;
+    litryn_shape_kept *after = &part->after;
+    size_t clusters = 0;
+    if (head)
+    {
+        before->from = litryn_shape_rows_paragraph(old, first);
+        before->to = litryn_blocks_find(old, kind, head->record[kind]);
+        copied[0] = row_cut(old, before->to);
+        clusters += head->record[kind] - copied[0].record[kind];
+    }
+    if (tail)
+    {
+        after->from = litryn_blocks_find(old, kind, tail->record[kind]);
+        after->to = litryn_shape_rows_paragraph(old, last + 1);
+        copied[1] = row_cut(old, after->from);
+        if (copied[1].record[kind] < tail->record[kind])
+        {
+            copied[1] = row_cut(old, ++after->from);
+        }
+        clusters += copied[1].record[kind] - tail->record[kind];
+    }
+    if (clusters < ROW_LEAST && before->from < before->to)
+    {
+        copied[0] = row_cut(old, --before->to);
+    }
+    else if (clusters < ROW_LEAST && after->from < after->to)
+    {
+        copied[1] = row_cut(old, ++after->from);
+    }
+    before->item = head ? row_cut(old, before->from).item : 0;
+    after->item = tail ? copied[1].item : 0;
+}
+
+bool litryn_shape_rows_plain(const litryn_blocks *rows, size_t i, litryn_typesetting_script *out)
+{
+    const size_t end = litryn_shape_rows_paragraph(rows, i + 1);
+    for (size_t k = litryn_shape_rows_paragraph(rows, i), first = k; k < end; ++k)
+    {
+        const litryn_shape_row *r = litryn_blocks_get(rows, k);
+        if (!r->plain || (k > first && memcmp(r->script.tag, out->tag, sizeof(out->tag)) != 0))
+        {
+            return false;
+        }
+        *out = r->script;
+    }
+    return true;
+}
+
+/* Whether a place's row holds `unit` of a sum. */
+static bool holds(const litryn_blocks_place *p, unsigned sum, size_t unit)
+{
+    const litryn_shape_row *r = row_in(p);
+    const size_t count = sum < LITRYN_TYPESETTING_KINDS ? r->count[sum]
+                         : sum == LITRYN_SHAPE_RUNS     ? r->run_count
+                         : sum == LITRYN_SHAPE_BYTES    ? r->bytes
+                                                        : r->flags & LITRYN_SHAPE_ROW_BEGINS;
+    return unit >= p->prefix[sum] && unit - p->prefix[sum] < count;
+}
+
+/* Moves a place by whole rows within the entries lying together with it, towards the row holding
+ * `unit` of a sum, a few at most; false when it is none of those. */
+static bool step_to(litryn_blocks_place *p, unsigned sum, size_t unit)
+{
+    for (unsigned steps = 0; steps < 4; ++steps)
+    {
+        if (holds(p, sum, unit))
+        {
+            return true;
+        }
+        const bool on = unit >= p->prefix[sum];
+        if (p->index == (on ? p->first + p->count - 1 : p->first))
+        {
+            return false;
+        }
+        p->index -= !on;
+        const litryn_block_metric m = measure(row_in(p));
+        p->index += on;
+        for (size_t k = 0; k < LITRYN_BLOCK_METRICS; ++k)
+        {
+            p->prefix[k] += on ? m.sum[k] : 0 - m.sum[k];
+        }
+    }
+    return false;
+}
+
+static void piece_at(litryn_typesetting_stand *s)
+{
+    const litryn_shape_row *r = row_in(&s->place);
+    const size_t *before = s->place.prefix;
+    litryn_typesetting_piece *p = &s->piece;
+    p->scalars = r->chunk->scalars;
+    p->graphemes = r->chunk->graphemes;
+    p->glyphs = r->chunk->glyphs;
+    p->clusters = r->chunk->clusters;
+    p->chunk = r->chunk;
+    for (size_t k = 0; k < LITRYN_TYPESETTING_KINDS; ++k)
+    {
+        p->first[k] = before[k];
+        p->end[k] = before[k] + r->count[k];
+        p->delta[k] = before[k] - r->first[k];
+    }
+    p->runs = before[LITRYN_SHAPE_RUNS] - r->run;
+    p->logical = before[LITRYN_SHAPE_BYTES] - r->logical;
+    p->items = before[LITRYN_SHAPE_ITEMS] + r->step - r->item;
+}
+
+/* Moves `s`, standing anywhere or nowhere (an empty place), to the row holding `unit` of a sum. */
+static void stand_at(const litryn_typesetting_view *v, litryn_typesetting_stand *s, unsigned sum,
+                     size_t unit)
+{
+    if (s->place.run && s->piece.chunk && holds(&s->place, sum, unit))
+    {
+        return;
+    }
+    if (!s->place.run || !step_to(&s->place, sum, unit))
+    {
+        litryn_blocks_place_of(v->rows, sum, unit, &s->place);
+    }
+    piece_at(s);
+}
+
+void litryn_typesetting_stand_at(const litryn_typesetting_view *v, litryn_typesetting_stand *s,
+                                 unsigned kind, size_t i)
+{
+    if (v->only)
+    {
+        s->piece = *v->only;
+        return;
+    }
+    stand_at(v, s, kind, i);
+}
+
+#define RUN_STAND LITRYN_TYPESETTING_KINDS
+#define PARAGRAPH_STAND (LITRYN_TYPESETTING_KINDS + 1u)
+#define STYLED (LITRYN_SHAPE_ROW_CAP | LITRYN_SHAPE_ROW_LINED | LITRYN_SHAPE_ROW_REGIONAL)
+
+/* The paragraph a place's row is of. */
+static size_t paragraph_of(const litryn_blocks_place *p)
+{
+    return p->prefix[LITRYN_SHAPE_PARAGRAPHS] + (row_in(p)->flags & LITRYN_SHAPE_ROW_BEGINS) - 1;
+}
+
+static const litryn_typesetting_run *runs_of(const litryn_shape_row *r)
+{
+    return (const litryn_typesetting_run *)r->runs->records.data + r->run_at;
+}
+
+/* The byte after cluster i, read near `s`, which stays where it is. */
+static size_t cluster_end(const litryn_typesetting_view *v, const litryn_typesetting_stand *s,
+                          size_t i)
+{
+    litryn_typesetting_cluster c;
+    if (litryn_typesetting_piece_holds(&s->piece, LITRYN_TYPESETTING_CLUSTERS, i))
+    {
+        c = litryn_typesetting_cluster_in(&s->piece, i);
+    }
+    else
+    {
+        litryn_typesetting_stand other = {.place = s->place};
+        stand_at(v, &other, LITRYN_TYPESETTING_CLUSTERS, i);
+        c = litryn_typesetting_cluster_in(&other.piece, i);
+    }
+    return (size_t)c.logical_start + c.logical_length;
+}
+
+litryn_typesetting_run_view litryn_typesetting_run_at(const litryn_typesetting_view *v, size_t i)
+{
+    litryn_typesetting_near *near = v->near;
+    for (size_t k = 0; near && k < near->runs; ++k)
+    {
+        if (near->run[k].index == i)
+        {
+            return near->run[k];
+        }
+    }
+    litryn_typesetting_stand own;
+    own.place.run = NULL;
+    litryn_typesetting_stand *s = near ? &near->rows[RUN_STAND] : &own;
+    stand_at(v, s, LITRYN_SHAPE_RUNS, i);
+    const litryn_shape_row *r = row_in(&s->place);
+    const size_t at = i - s->place.prefix[LITRYN_SHAPE_RUNS];
+    const litryn_typesetting_run *record = runs_of(r) + at;
+    litryn_typesetting_run_view run = {
+        .record = record,
+        .index = i,
+        .paragraph = paragraph_of(&s->place),
+        .logical_start = record->logical_start + s->piece.logical,
+        .first_glyph = record->first_glyph + s->piece.delta[LITRYN_TYPESETTING_GLYPHS],
+        .first_cluster = record->first_cluster + s->piece.delta[LITRYN_TYPESETTING_CLUSTERS]};
+    /* It ends where the next one starts, but for a hard break between them, which is in no
+     * cluster. */
+    size_t glyph = v->glyph_count;
+    size_t cluster = v->cluster_count;
+    if (at + 1 < r->run_count)
+    {
+        glyph = record[1].first_glyph + s->piece.delta[LITRYN_TYPESETTING_GLYPHS];
+        cluster = record[1].first_cluster + s->piece.delta[LITRYN_TYPESETTING_CLUSTERS];
+    }
+    else if (i + 1 < v->run_count)
+    {
+        litryn_typesetting_stand after = {.place = s->place};
+        stand_at(v, &after, LITRYN_SHAPE_RUNS, i + 1);
+        const litryn_typesetting_run *next = runs_of(row_in(&after.place));
+        glyph = next->first_glyph + after.piece.delta[LITRYN_TYPESETTING_GLYPHS];
+        cluster = next->first_cluster + after.piece.delta[LITRYN_TYPESETTING_CLUSTERS];
+    }
+    run.glyph_count = glyph - run.first_glyph;
+    run.cluster_count = cluster - run.first_cluster;
+    run.logical_length = cluster_end(v, s, cluster - 1) - run.logical_start;
+    if (near)
+    {
+        near->last_run = near->runs < 2 ? near->runs++ : near->last_run ^ 1u;
+        near->run[near->last_run] = run;
+    }
+    return run;
+}
+
+litryn_typesetting_paragraph litryn_typesetting_paragraph_at(const litryn_typesetting_view *v,
+                                                             size_t i)
+{
+    litryn_typesetting_near *near = v->near;
+    for (size_t k = 0; near && k < near->paragraphs; ++k)
+    {
+        if (near->paragraph[k].input_paragraph == i)
+        {
+            return near->paragraph[k];
+        }
+    }
+    litryn_typesetting_stand own;
+    own.place.run = NULL;
+    litryn_typesetting_stand *s = near ? &near->rows[PARAGRAPH_STAND] : &own;
+    stand_at(v, s, LITRYN_SHAPE_PARAGRAPHS, i);
+    const litryn_shape_row *r = row_in(&s->place);
+    /* The sums before the next paragraph, which most often starts in the next row or two. */
+    litryn_blocks_place next = s->place;
+    const size_t *end = v->rows->total;
+    size_t rows_end = v->rows->count;
+    if (i + 1 < v->paragraph_count)
+    {
+        if (!step_to(&next, LITRYN_SHAPE_PARAGRAPHS, i + 1))
+        {
+            litryn_blocks_place_of(v->rows, LITRYN_SHAPE_PARAGRAPHS, i + 1, &next);
+        }
+        end = next.prefix;
+        rows_end = next.index;
+    }
+    const size_t *start = s->place.prefix;
+    litryn_typesetting_paragraph p = {
+        .input_paragraph = i,
+        .logical_start = start[LITRYN_SHAPE_BYTES],
+        .policy = (litryn_typesetting_direction)r->policy,
+        .base_level = r->base_level,
+        .first_item = start[LITRYN_SHAPE_ITEMS] + r->step,
+        .first_scalar = start[LITRYN_TYPESETTING_SCALARS],
+        .scalar_count = end[LITRYN_TYPESETTING_SCALARS] - start[LITRYN_TYPESETTING_SCALARS],
+        .first_grapheme = start[LITRYN_TYPESETTING_GRAPHEMES],
+        .grapheme_count = end[LITRYN_TYPESETTING_GRAPHEMES] - start[LITRYN_TYPESETTING_GRAPHEMES],
+        .first_run = start[LITRYN_SHAPE_RUNS],
+        .run_count = end[LITRYN_SHAPE_RUNS] - start[LITRYN_SHAPE_RUNS],
+        .first_glyph = start[LITRYN_TYPESETTING_GLYPHS],
+        .glyph_count = end[LITRYN_TYPESETTING_GLYPHS] - start[LITRYN_TYPESETTING_GLYPHS],
+        .first_cluster = start[LITRYN_TYPESETTING_CLUSTERS],
+        .cluster_count = end[LITRYN_TYPESETTING_CLUSTERS] - start[LITRYN_TYPESETTING_CLUSTERS],
+        .first_line =
+            r->flags & LITRYN_SHAPE_ROW_LINED ? r->first_line : LITRYN_TYPESETTING_FIRST_LINE_NONE,
+        .first_line_probe = (r->flags & LITRYN_SHAPE_ROW_PROBE) != 0,
+        .first_line_face_kept = (r->flags & LITRYN_SHAPE_ROW_KEPT) != 0,
+        .has_cap = (r->flags & LITRYN_SHAPE_ROW_CAP) != 0,
+        .regional = (v->rows->flags & LITRYN_SHAPE_ROW_REGIONAL) &&
+                    litryn_blocks_find_flagged(v->rows, s->place.index, LITRYN_SHAPE_ROW_REGIONAL) <
+                        rows_end};
+    p.logical_length = end[LITRYN_SHAPE_BYTES] - p.logical_start;
+    if (near)
+    {
+        near->last_paragraph =
+            near->paragraphs < 2 ? near->paragraphs++ : near->last_paragraph ^ 1u;
+        near->paragraph[near->last_paragraph] = p;
+    }
+    return p;
+}
+
+bool litryn_typesetting_joins_next(const litryn_typesetting_view *v, size_t i)
+{
+    return i + 1 < v->run_count && litryn_typesetting_run_at(v, i + 1).record->joined;
+}
+
+litryn_typesetting_context litryn_typesetting_context_at(const litryn_typesetting_view *v, size_t i)
+{
+    litryn_typesetting_near *near = v->near;
+    if (near && i >= near->context.run && i < near->context.past)
+    {
+        return near->context;
+    }
+    /* Back to the run that opens it, on to the next one that opens another: in their rows by
+     * record, between rows by flag. A paragraph's first run always opens one. */
+    litryn_typesetting_stand s = {.place.run = NULL};
+    stand_at(v, &s, LITRYN_SHAPE_RUNS, i);
+    size_t row = s.place.index;
+    size_t at = i - s.place.prefix[LITRYN_SHAPE_RUNS];
+    size_t past = at + 1;
+    const litryn_shape_row *r = row_in(&s.place);
+    while (past < r->run_count && !runs_of(r)[past].opens)
+    {
+        ++past;
+    }
+    size_t end = s.place.prefix[LITRYN_SHAPE_RUNS] + past;
+    if (past == r->run_count)
+    {
+        const size_t next = litryn_blocks_find_flagged(v->rows, row + 1, LITRYN_SHAPE_ROW_OPENS);
+        end = v->run_count;
+        if (next != SIZE_MAX)
+        {
+            litryn_blocks_place other;
+            litryn_blocks_place_at(v->rows, next, &other);
+            end = other.prefix[LITRYN_SHAPE_RUNS];
+            for (const litryn_typesetting_run *run = runs_of(row_in(&other)); !run->opens; ++run)
+            {
+                ++end;
+            }
+        }
+    }
+    while (at && !runs_of(r)[at].opens)
+    {
+        --at;
+    }
+    if (!runs_of(r)[at].opens)
+    {
+        row = litryn_blocks_find_previous_flagged(v->rows, row, LITRYN_SHAPE_ROW_OPENS);
+        litryn_blocks_place_at(v->rows, row, &s.place);
+        piece_at(&s);
+        r = row_in(&s.place);
+        for (at = r->run_count - 1; !runs_of(r)[at].opens;)
+        {
+            --at;
+        }
+    }
+    litryn_typesetting_context c = {.start = runs_of(r)[at].logical_start + s.piece.logical,
+                                    .run = s.place.prefix[LITRYN_SHAPE_RUNS] + at,
+                                    .past = end};
+    const litryn_typesetting_run_view last = litryn_typesetting_run_at(v, end - 1);
+    c.length = last.logical_start + last.logical_length - c.start;
+    if (near)
+    {
+        near->context = c;
+    }
+    return c;
+}
+
+bool litryn_typesetting_next_face(const litryn_typesetting_view *v, size_t *at,
+                                  litryn_typesetting_face *out)
+{
+    while (*at < v->face_count)
+    {
+        const size_t i = (*at)++;
+        const litryn_u64 bit = UINT64_C(1) << (LITRYN_SHAPE_FACE_SHIFT + i % LITRYN_SHAPE_FACES);
+        bool found = (v->rows->flags & bit) != 0;
+        if (found && v->face_count > LITRYN_SHAPE_FACES)
+        {
+            /* Several faces may have its bit: look for a run of its own. */
+            found = false;
+            for (size_t row = litryn_blocks_find_flagged(v->rows, 0, bit);
+                 !found && row != SIZE_MAX; row = litryn_blocks_find_flagged(v->rows, row + 1, bit))
+            {
+                const litryn_shape_row *r = litryn_blocks_get(v->rows, row);
+                for (size_t k = 0; k < r->run_count; ++k)
+                {
+                    found |= runs_of(r)[k].face.value == v->faces[i];
+                }
+            }
+        }
+        if (found)
+        {
+            *out = (litryn_typesetting_face){v->faces[i]};
+            return true;
+        }
+    }
+    return false;
+}
+
+size_t litryn_shape_rows_styled(const litryn_blocks *rows, size_t from)
+{
+    const size_t row =
+        rows->flags & STYLED ? litryn_blocks_find_flagged(rows, from, STYLED) : SIZE_MAX;
+    if (row == SIZE_MAX)
+    {
+        return SIZE_MAX;
+    }
+    litryn_blocks_place p;
+    litryn_blocks_place_at(rows, row, &p);
+    return paragraph_of(&p);
+}
+
+size_t litryn_typesetting_next_styled(const litryn_typesetting_view *v, size_t i)
+{
+    return i + 1 < v->paragraph_count
+               ? litryn_shape_rows_styled(v->rows, litryn_shape_rows_paragraph(v->rows, i + 1))
+               : SIZE_MAX;
+}
+
+static size_t record_start(const litryn_typesetting_piece *p, unsigned kind, size_t i,
+                           size_t *probes)
+{
+    if (probes)
+    {
+        ++*probes;
+    }
+    if (kind == LITRYN_TYPESETTING_GRAPHEMES)
+    {
+        return litryn_typesetting_grapheme_in(p, i).logical_start;
+    }
+    return kind == LITRYN_TYPESETTING_SCALARS ? litryn_typesetting_scalar_in(p, i).logical_start
+                                              : litryn_typesetting_cluster_in(p, i).logical_start;
+}
+
+/* The first scalar, grapheme or cluster (`kind`) starting at `byte` or later: in the row whose text
+ * holds the byte, or the next row's first. */
+static size_t record_lower(const litryn_typesetting_view *v, unsigned kind, size_t count,
+                           size_t byte, size_t *probes)
+{
+    if (byte >= v->rows->total[LITRYN_SHAPE_BYTES])
+    {
+        return count;
+    }
+    litryn_typesetting_stand own;
+    own.place.run = NULL;
+    litryn_typesetting_stand *s = v->near ? &v->near->rows[kind] : &own;
+    stand_at(v, s, LITRYN_SHAPE_BYTES, byte);
+    size_t lo = s->piece.first[kind];
+    size_t hi = s->piece.end[kind];
+    /* Each record has a byte at least, so no more of them start before `byte` than the row has
+     * bytes there, and in most text as many do: from that many on back, each step twice the last.
+     */
+    const size_t bytes = byte - s->place.prefix[LITRYN_SHAPE_BYTES];
+    hi = bytes < hi - lo ? lo + bytes : hi;
+    for (size_t step = 1; lo < hi; step *= 2)
+    {
+        const size_t back = hi - lo > step ? hi - step : lo;
+        if (record_start(&s->piece, kind, back, probes) < byte)
+        {
+            lo = back + 1;
+            break;
+        }
+        hi = back;
+    }
+    while (lo < hi)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (record_start(&s->piece, kind, mid, probes) < byte)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+size_t litryn_typesetting_cluster_lower(const litryn_typesetting_view *view, size_t byte)
+{
+    return record_lower(view, LITRYN_TYPESETTING_CLUSTERS, view->cluster_count, byte, NULL);
+}
+
+size_t litryn_typesetting_scalar_lower(const litryn_typesetting_view *view, size_t byte)
+{
+    return record_lower(view, LITRYN_TYPESETTING_SCALARS, view->scalar_count, byte, NULL);
+}
+
+size_t litryn_typesetting_reset_start(const litryn_typesetting_view *view, size_t from, size_t to,
+                                      bool *keeps)
+{
+    size_t start = to;
+    *keeps = false;
+    for (size_t i = litryn_typesetting_scalar_lower(view, to); i-- > 0 && !*keeps;)
+    {
+        const litryn_typesetting_scalar s = litryn_typesetting_scalar_at(view, i);
+        if (s.logical_start < from)
+        {
+            break;
+        }
+        const litryn_typesetting_line_end end = s.kind == LITRYN_TEXT_ITEM_HARD_BREAK
+                                                    ? LITRYN_TYPESETTING_END_RESETS
+                                                    : litryn_typesetting_line_end_of(s.value);
+        *keeps = end != LITRYN_TYPESETTING_END_RESETS && end != LITRYN_TYPESETTING_END_FOLLOWS;
+        start = end == LITRYN_TYPESETTING_END_RESETS ? s.logical_start : start;
+    }
+    return start;
+}
+
+bool litryn_typesetting_cluster_whole(const litryn_typesetting_view *view, size_t scalar,
+                                      const litryn_typesetting_cluster *c)
+{
+    const size_t end = (size_t)c->logical_start + c->logical_length;
+    size_t at = c->logical_start;
+    for (size_t i = scalar; i < view->scalar_count && at < end; ++i)
+    {
+        const litryn_typesetting_scalar s = litryn_typesetting_scalar_at(view, i);
+        if (s.logical_start != at ||
+            (s.logical_length != c->logical_length && s.kind != LITRYN_TEXT_ITEM_TEXT))
+        {
+            return false;
+        }
+        at += s.logical_length;
+    }
+    return at == end && c->logical_length;
+}
+
+size_t litryn_typesetting_grapheme_boundary(const litryn_typesetting_view *view, size_t byte,
+                                            size_t *probes)
+{
+    const size_t i =
+        record_lower(view, LITRYN_TYPESETTING_GRAPHEMES, view->grapheme_count, byte, probes);
+    if (i == view->grapheme_count)
+    {
+        return byte == view->rows->total[LITRYN_SHAPE_BYTES] ? i : SIZE_MAX;
+    }
+    if (probes)
+    {
+        ++*probes;
+    }
+    return litryn_typesetting_grapheme_at(view, i).logical_start == byte ? i : SIZE_MAX;
+}
+
+size_t litryn_typesetting_run_lower(const litryn_typesetting_view *view, size_t byte)
+{
+    /* The last cluster starting at or before the byte holds it, or a hard break after it does. */
+    size_t i = litryn_typesetting_cluster_lower(view, byte + 1);
+    if (i)
+    {
+        const litryn_typesetting_cluster c = litryn_typesetting_cluster_at(view, i - 1);
+        if ((size_t)c.logical_start + c.logical_length > byte)
+        {
+            return c.run;
+        }
+    }
+    return i < view->cluster_count ? litryn_typesetting_cluster_at(view, i).run : view->run_count;
+}

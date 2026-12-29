@@ -1,0 +1,43 @@
+-- A bold letter: your name stands in a coloured band across the top of the first page. Click
+-- any line to type over it; the band is a page decoration, under Page → Decorations.
+\document(font-family: "IBM Plex Sans", font-size: 10pt, leading: 15pt, space-after: 9pt,
+  margin: (top: 16mm, bottom: 24mm, left: 24mm, right: 24mm))
+\let(plum: (r: 76, g: 29, b: 90), blush: (r: 247, g: 214, b: 208), ink: (r: 33, g: 30, b: 38),
+  muted: (r: 112, g: 104, b: 118))
+
+\artwork(band){\rectangle(width: 210mm, height: 50mm, fill: plum)}
+
+\style(sender, font-size: 30pt, leading: 34pt, font-weight: 700, color: white, tracking: -0.01em,
+  space-before: 8pt, space-after: 4pt)
+\style(contact, font-size: 8.5pt, leading: 13pt, color: blush, tracking: 0.02em, space-after: 58pt)
+\style(date, font-weight: 600, color: plum, space-after: 18pt)
+\style(address, space-after: 22pt)
+\style(closing, space-before: 14pt, space-after: 30pt)
+\style(signature, font-size: 13pt, font-weight: 700, color: plum, space-after: 0pt)
+\style(signature-title, color: muted)
+
+\paginate(letter, decorations: (first: band, rest: [])){
+\block(sender){Rosa Delgado}
+
+\block(contact){Event photographer · rosa@delgado.example · +34 655 555 210 · delgado.example}
+
+\block(date){21 June 2027}
+
+\block(address){Ben Hartley\newline
+Events Manager, Kingsbridge Hotel\newline
+2 Quay Road, Bristol BS1 4QA}
+
+Dear Ben,
+
+It was a pleasure to meet you at the wedding fair on Saturday. As promised, here are the details of the packages I offer for corporate events, along with a few galleries from recent conferences and summer parties.
+
+For your September launch I would suggest the half-day package: four hours of coverage, a same-evening selection of twenty images for social media, and the full edited gallery within a week.
+
+If you would like to go ahead, I will hold the date for you until the end of the month. I look forward to hearing from you.
+
+\block(closing){Warm regards,}
+
+\block(signature){Rosa Delgado}
+
+\block(signature-title){Delgado Photography}
+}

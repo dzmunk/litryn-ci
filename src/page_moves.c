@@ -1,0 +1,685 @@
+#include "page_moves.h"
+#include "inspection_capture.h"
+#include "item_moves.h"
+#include <stddef.h>
+#include <string.h>
+
+#define TRY(x) \
+    do \
+    { \
+        litryn_result s_ = (x); \
+        if (s_ != LITRYN_OK) \
+            return s_; \
+    } while (0)
+
+/* One capture as the proof reads it. */
+typedef struct side
+{
+    litryn_text_display_view d;
+    litryn_evaluated_snapshot s;
+    litryn_text_near near;  /* Its lines read their paragraphs in order. */
+    litryn_item_walk items; /* Of `s` and its targets. */
+    const litryn_vector *gaps, *bands;
+} side;
+
+/* The evaluated range, narrowed to the chunks whose targets move
+ * together. No movement is known for a row whose targets changed. */
+typedef struct stretch
+{
+    litryn_evaluated_cursor chunks;
+    litryn_text_move move;
+} stretch;
+
+/* Paragraph `now`, made again, beside paragraph `was` of the last view, which a line of it is
+ * matched to: where each one's text stands, the text itself (NULL where it is but the place of a
+ * caret), and whether the one reads as the other, in targets alike. */
+typedef struct pair
+{
+    size_t now, was;
+    size_t start[2], length[2];
+    const unsigned char *text[2];
+    bool same;
+} pair;
+
+typedef struct proof
+{
+    side now, was;
+    size_t origin; /* Reading the rebuilt lines in display order. */
+    const litryn_evaluated_taken *taken;
+    /* Reading another flow on this page leaves each at its stretch for the next page. */
+    stretch flow[LITRYN_PAGE_FLOWS];
+    pair beside; /* The pair last compared. */
+    litryn_page_moves *out;
+    litryn_result status; /* A failure to note a paragraph (reread). */
+} proof;
+
+/* What a chunk's records are numbered from: the text's bytes, the components and the source. */
+static void numbers_at(const side *x, size_t chunk, size_t from[LITRYN_MOVES])
+{
+    litryn_text_cursor at = {0};
+    size_t before[LITRYN_TEXT_CALLED];
+    const litryn_text_place *p = litryn_text_place_at(&at, x->s.records.chunks, chunk);
+    litryn_text_sequence_called_before(x->s.records.chunks, p->base.called, before);
+    from[LITRYN_MOVE_LOGICAL] = p->logical;
+    from[LITRYN_MOVE_COMPONENT] = before[LITRYN_TEXT_COMPONENTS];
+    from[LITRYN_MOVE_SOURCE] = p->base.source;
+}
+
+/* Chunk i must have been kept from this very paragraph of the last view.
+ * Equal paint and logical offsets can name many consecutive empty paragraphs. */
+static const stretch *stretch_of(proof *x, unsigned flow, size_t i, size_t was)
+{
+    stretch *s = &x->flow[flow];
+    litryn_evaluated_cursor *chunks = &s->chunks;
+    if (!x->taken || was == SIZE_MAX)
+    {
+        return NULL;
+    }
+    if (i >= chunks->first && i < chunks->end)
+    {
+        return s->move.known && litryn_evaluated_kept(chunks, i) == was ? s : NULL;
+    }
+    chunks->taken = x->taken;
+    const size_t from = litryn_evaluated_kept(chunks, i);
+    if (from != was)
+    {
+        s->move.known = 0;
+        if (from != SIZE_MAX)
+        {
+            /* The actual supplying paragraph may still be requested. */
+            chunks->end = chunks->first;
+        }
+        return NULL;
+    }
+    const size_t first = chunks->first;
+    litryn_forward_moved targets;
+    if (!litryn_forward_rows_moved(x->now.items.targets, i, x->was.items.targets, was,
+                                   &chunks->first, &chunks->end, &targets))
+    {
+        s->move.known = 0;
+        chunks->first = i;
+        chunks->end = i + 1;
+        chunks->was_first = was;
+        return NULL;
+    }
+    /* The narrower range still names the same supplying paragraphs. */
+    chunks->was_first += chunks->first - first;
+    size_t a[LITRYN_MOVES] = {[LITRYN_MOVE_TARGET] = targets.target,
+                              [LITRYN_MOVE_GROUP] = targets.group};
+    size_t b[LITRYN_MOVES] = {0};
+    numbers_at(&x->now, i, a);
+    numbers_at(&x->was, was, b);
+    for (unsigned k = 0; k < LITRYN_MOVES; ++k)
+    {
+        s->move.known |= 1u << k;
+        s->move.by[k] = a[k] - b[k];
+    }
+    return s;
+}
+
+/* Whether paragraphs [first, last] are the last view's, moved as *move knows, all by one amount. */
+static bool paragraphs_moved(proof *x, unsigned flow, size_t first, size_t last, size_t by,
+                             litryn_text_move *move)
+{
+    for (size_t i = first; i <= last;)
+    {
+        const stretch *s = stretch_of(x, flow, i, i - by);
+        if (!s || !litryn_text_move_join(move, &s->move))
+        {
+            return false;
+        }
+        i = s->chunks.end;
+    }
+    return first <= last;
+}
+
+/* How many of the marks, each on the line at `offset` in it and in line order, stand before
+ * line `line`. */
+static size_t marks_before(const litryn_vector *marks, size_t offset, size_t line)
+{
+    size_t lo = 0;
+    size_t hi = marks ? marks->length : 0;
+    while (lo < hi)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        const unsigned char *mark = (const unsigned char *)marks->data + mid * marks->element_size;
+        if (*(const size_t *)(const void *)(mark + offset) < line)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+#define GAPS_BEFORE(x, at) marks_before((x)->gaps, offsetof(litryn_native_gap_placement, line), at)
+#define BANDS_BEFORE(x, at) marks_before((x)->bands, offsetof(litryn_inspection_band, line), at)
+
+/* Whether a gap or a band stands on line `line`. */
+static bool marked(const side *x, size_t line)
+{
+    return GAPS_BEFORE(x, line) != GAPS_BEFORE(x, line + 1) ||
+           BANDS_BEFORE(x, line) != BANDS_BEFORE(x, line + 1);
+}
+
+/* Whether gap a is gap b of the last capture, `lines` lines before it, moved with its line: where
+ * its paragraph was not made again it stands there as it did, drawn from its line's clusters and
+ * boxes and its page's alone (src/native_gap.c). Only its target and its group are numbered apart
+ * from its paragraph's. */
+static bool gap_moved(proof *x, const litryn_native_gap_placement *a,
+                      const litryn_native_gap_placement *b, size_t lines,
+                      litryn_text_move flow[LITRYN_PAGE_FLOWS])
+{
+    const unsigned f = litryn_text_display_page_flow(&x->now.d, a->page, a->line);
+    litryn_text_move *m = &flow[f];
+    return a->line - b->line == lines &&
+           stretch_of(x, f, litryn_text_display_line_paragraph(&x->now.d, a->line),
+                      litryn_text_display_line_paragraph(&x->was.d, b->line)) &&
+           litryn_text_move_add(m, LITRYN_MOVE_TARGET, a->target, b->target) &&
+           litryn_text_move_add(
+               m, LITRYN_MOVE_GROUP,
+               litryn_forward_target_group(x->now.items.targets, &x->now.items.target, a->target),
+               litryn_forward_target_group(x->was.items.targets, &x->was.items.target, b->target));
+}
+
+/* Whether the gaps on page p are those on that page of the last display, moved with its
+ * lines. */
+static bool gaps_moved(proof *x, size_t p, litryn_text_move flow[LITRYN_PAGE_FLOWS])
+{
+    const litryn_glyph_geometry_page now = litryn_text_display_page_at(&x->now.d, p);
+    const litryn_glyph_geometry_page was = litryn_text_display_page_at(&x->was.d, p);
+    const size_t lines = now.first_line - was.first_line;
+    const size_t g = GAPS_BEFORE(&x->now, now.first_line);
+    const size_t h = GAPS_BEFORE(&x->was, was.first_line);
+    const size_t gaps = GAPS_BEFORE(&x->now, now.first_line + now.line_count) - g;
+    bool same = GAPS_BEFORE(&x->was, was.first_line + was.line_count) - h == gaps;
+    for (size_t k = 0; same && k < gaps; ++k)
+    {
+        same =
+            gap_moved(x, (const litryn_native_gap_placement *)x->now.gaps->data + g + k,
+                      (const litryn_native_gap_placement *)x->was.gaps->data + h + k, lines, flow);
+    }
+    return same;
+}
+
+static void pair_side(pair *g, unsigned k, const side *x, size_t paragraph)
+{
+    const litryn_text_paragraph p = litryn_text_paragraph_get(&x->s.records, paragraph);
+    litryn_text_cursor at = {0};
+    g->start[k] = p.logical_start;
+    g->length[k] = p.logical_length;
+    g->text[k] = p.record->transient
+                     ? NULL
+                     : litryn_text_bytes_at(&x->s.records, &at, p.logical_start, p.logical_length);
+}
+
+static const pair *pair_of(proof *x, size_t now, size_t was)
+{
+    pair *g = &x->beside;
+    if (g->now != now || g->was != was)
+    {
+        *g = (pair){.now = now, .was = was};
+        pair_side(g, 0, &x->now, now);
+        pair_side(g, 1, &x->was, was);
+        size_t first = now;
+        size_t end = now + 1;
+        litryn_forward_moved targets;
+        g->same = g->length[0] == g->length[1] && g->text[0] && g->text[1] &&
+                  !memcmp(g->text[0], g->text[1], g->length[0]) &&
+                  litryn_forward_rows_moved(x->now.items.targets, now, x->was.items.targets, was,
+                                            &first, &end, &targets);
+    }
+    return g;
+}
+
+/* Line li shows what a line of the last display did, the text around it another
+ * (litryn_page_moves.reread). */
+static bool reread(proof *x, size_t li, size_t paragraph)
+{
+    litryn_vector *v = &x->out->reread;
+    litryn_reread *last = v->length ? (litryn_reread *)v->data + v->length - 1 : NULL;
+    if (last && last->paragraph == paragraph && li >= last->first && li <= last->end)
+    {
+        last->end = li == last->end ? li + 1 : last->end;
+        return true;
+    }
+    const litryn_reread one = {paragraph, li, li + 1};
+    x->status = litryn_vector_append(v, &one, 1);
+    return x->status == LITRYN_OK;
+}
+
+/* Whether what line `now`, number li, reads is what line `was` of the last display read, moved as
+ * *move knows, all by one amount a kind. The stretch of its paragraph tells it, or, the paragraph
+ * made again, a comparison: of its bytes, of whether it begins its paragraph, and of who gives its
+ * words (litryn_items_moved). One holding nothing, or an empty body's caret, is not compared: what
+ * it reads is its paragraph's own. */
+static bool records_moved(proof *x, size_t li, const litryn_glyph_geometry_line *now,
+                          const litryn_glyph_geometry_line *was, litryn_text_move *move)
+{
+    const stretch *s = stretch_of(x, now->flow, now->paragraph, was->paragraph);
+    if (s && s->move.by[LITRYN_MOVE_LOGICAL] == now->logical_start - was->logical_start)
+    {
+        return litryn_text_move_join(move, &s->move);
+    }
+    const pair *g = pair_of(x, now->paragraph, was->paragraph);
+    const size_t length = now->logical_length;
+    const size_t before = now->logical_start - g->start[0];
+    const size_t was_before = was->logical_start - g->start[1];
+    if (!length || !g->text[0] || !g->text[1] || (before == 0) != (was_before == 0) ||
+        memcmp(g->text[0] + before, g->text[1] + was_before, length) ||
+        !litryn_text_move_add(move, LITRYN_MOVE_LOGICAL, now->logical_start, was->logical_start))
+    {
+        return false;
+    }
+    ++x->out->work.compared;
+    return litryn_items_moved(&x->now.items, now->logical_start, length, &x->was.items,
+                              was->logical_start, move) &&
+           ((g->same && before == was_before) || reread(x, li, now->paragraph));
+}
+
+/* Whether page p, whose lines are as the last display's page p had them, reads with each what that
+ * line read, all of a flow by one amount a kind. */
+static bool lines_moved(proof *x, size_t p, litryn_text_move flow[LITRYN_PAGE_FLOWS])
+{
+    const litryn_glyph_geometry_page to = litryn_text_display_page_at(&x->now.d, p);
+    const litryn_glyph_geometry_page from = litryn_text_display_page_at(&x->was.d, p);
+    for (unsigned f = 0; f < LITRYN_PAGE_FLOWS; ++f)
+    {
+        flow[f] = (litryn_text_move){0};
+    }
+    for (size_t k = 0; k < to.line_count; ++k)
+    {
+        const litryn_glyph_geometry_line now =
+            litryn_text_display_line_at(&x->now.d, to.first_line + k);
+        const litryn_glyph_geometry_line was =
+            litryn_text_display_line_at(&x->was.d, from.first_line + k);
+        if (!records_moved(x, to.first_line + k, &now, &was, &flow[now.flow]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Whether page p, which has lines, is page p of the last display, which the display matched to it,
+ * moved; and by how much in each flow it has lines of. */
+static bool page_moved(proof *x, size_t p, litryn_text_move flow[LITRYN_PAGE_FLOWS])
+{
+    const litryn_text_display_page_lines *to = &x->now.d.page_lines[p];
+    const litryn_text_display_page_lines *from = &x->was.d.page_lines[p];
+    bool as_one = true; /* No paragraph on it was made again. */
+    for (unsigned f = 0; f < LITRYN_PAGE_FLOWS; ++f)
+    {
+        if (!to->chunk->flows[f].count)
+        {
+            continue;
+        }
+        const litryn_text_display_line_base *a = &to->from[f];
+        const litryn_text_display_line_base *b = &from->from[f];
+        as_one = as_one &&
+                 litryn_text_move_add(&flow[f], LITRYN_MOVE_LOGICAL, a->logical, b->logical) &&
+                 paragraphs_moved(x, f, a->paragraph + to->chunk->flows[f].least,
+                                  a->paragraph + to->chunk->flows[f].greatest,
+                                  a->paragraph - b->paragraph, &flow[f]);
+    }
+    return (as_one || lines_moved(x, p, flow)) && gaps_moved(x, p, flow);
+}
+
+/* Page p, moved, in the last run where that goes on so far. */
+static litryn_result run_add(litryn_page_moves *out, size_t p,
+                             const litryn_text_move flow[LITRYN_PAGE_FLOWS])
+{
+    litryn_page_run *last =
+        out->runs.length ? (litryn_page_run *)out->runs.data + out->runs.length - 1 : NULL;
+    litryn_page_run run = last ? *last : (litryn_page_run){0};
+    bool joins = last && run.end == p;
+    for (unsigned f = 0; joins && f < LITRYN_PAGE_FLOWS; ++f)
+    {
+        joins = litryn_text_move_join(&run.flow[f], &flow[f]);
+    }
+    ++out->pages;
+    if (joins)
+    {
+        ++run.end;
+        *last = run;
+        return LITRYN_OK;
+    }
+    ++out->work.made;
+    run = (litryn_page_run){.first = p, .end = p + 1};
+    memcpy(run.flow, flow, sizeof(run.flow));
+    return litryn_vector_append(&out->runs, &run, 1);
+}
+
+/* How far line li's regions start below line ml's of the last display, *by, where the two are as
+ * high: false where they are not. */
+static bool block_moved(const proof *x, size_t li, const litryn_glyph_geometry_line *a, size_t ml,
+                        const litryn_glyph_geometry_line *b, litryn_i64 *by)
+{
+    *by = (litryn_i64)a->block_start - (litryn_i64)b->block_start;
+    return (litryn_i64)a->baseline - (litryn_i64)b->baseline == *by &&
+           (litryn_i64)a->block_end - (litryn_i64)b->block_end == *by &&
+           litryn_inspection_line_top(&x->now.d, li, a->block_start) -
+                   litryn_inspection_line_top(&x->was.d, ml, b->block_start) ==
+               *by;
+}
+
+/* The proof that line li is line ml of the last display, which has its records, moved: `from`
+ * SIZE_MAX, it is not. */
+static litryn_line_move prove_line(proof *x, size_t li, size_t ml)
+{
+    litryn_line_move m = {.from = SIZE_MAX, .segment = SIZE_MAX};
+    const litryn_glyph_geometry_line now = litryn_text_display_line_at(&x->now.d, li);
+    const litryn_glyph_geometry_line was = litryn_text_display_line_at(&x->was.d, ml);
+    if (now.logical_length != was.logical_length ||
+        !block_moved(x, li, &now, ml, &was, &m.block_by) ||
+        !records_moved(x, li, &now, &was, &m.move))
+    {
+        return m;
+    }
+    m.from = ml;
+    m.inline_by = (litryn_i64)now.inline_origin - (litryn_i64)was.inline_origin;
+    return m;
+}
+
+/* The moves of page p's lines, the page matched to page q (SIZE_MAX: to none): each is proved
+ * against the line at its place on that page, or the origin carried by the glyph runs. One with a
+ * gap or a band is not, but the other may have had them: their regions and cells are of kinds no
+ * line passes on. */
+static litryn_result lines_add(proof *x, size_t p, size_t q)
+{
+    const litryn_text_display_view *d = &x->now.d;
+    litryn_page_moves *out = x->out;
+    const litryn_glyph_geometry_page page = litryn_text_display_page_at(d, p);
+    const litryn_lone_page alone = {.page = p, .at = out->lines.length};
+    TRY(litryn_vector_append(&out->alone, &alone, 1));
+    TRY(litryn_vector_reserve(&out->lines, out->lines.length + page.line_count));
+    /* The first line of the page it matches, which has as many. */
+    const size_t place =
+        q == SIZE_MAX ? SIZE_MAX : litryn_text_display_page_at(&x->was.d, q).first_line;
+    for (size_t k = 0; k < page.line_count; ++k)
+    {
+        const size_t li = page.first_line + k;
+        const size_t ml =
+            place != SIZE_MAX ? place + k : litryn_text_display_read_origin(d, li, &x->origin);
+        litryn_line_move m = {.from = SIZE_MAX, .segment = SIZE_MAX};
+        if (ml != SIZE_MAX && !marked(&x->now, li))
+        {
+            m = prove_line(x, li, ml);
+        }
+        out->proved += m.from != SIZE_MAX;
+        ++out->work.made;
+        TRY(litryn_vector_append(&out->lines, &m, 1));
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result side_init(side *x, const litryn_page_moves_side *q)
+{
+    TRY(litryn_text_display_get(litryn_render_frame_display(q->frame), &x->d));
+    TRY(litryn_evaluated_get(litryn_render_frame_semantics(q->frame), &x->s));
+    x->s.records.near = &x->near;
+    x->items = (litryn_item_walk){.view = &x->s, .targets = q->targets, .last = SIZE_MAX};
+    x->gaps = q->gaps;
+    x->bands = q->bands;
+    return q->targets->view == litryn_render_frame_semantics(q->frame) &&
+                   q->targets->mapping_count == x->s.mapping_count
+               ? LITRYN_OK
+               : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+static litryn_result prove_pages(proof *x)
+{
+    const litryn_text_display_view *d = &x->now.d;
+    litryn_edit_walk pages = {0};
+    for (size_t p = 0; (d->matched_pages || d->matched_lines) && p < d->page_count; ++p)
+    {
+        if (!litryn_text_display_page_exact(d, p))
+        {
+            continue;
+        }
+        ++x->out->work.walked;
+        const size_t q = litryn_text_display_previous_page(d, p, &pages);
+        litryn_text_move flow[LITRYN_PAGE_FLOWS] = {{0}};
+        if (!litryn_text_display_page_at(d, p).line_count)
+        {
+            x->out->pages += q != SIZE_MAX;
+        }
+        else if (q == p && page_moved(x, p, flow))
+        {
+            TRY(run_add(x->out, p, flow));
+        }
+        TRY(x->status);
+    }
+    return LITRYN_OK;
+}
+
+/* A table can use the proof of its lines before its repeated heads and
+ * feet are known. Compare their bands afterwards. Throughout a run the
+ * pages and line counts match, so each line moves by the same amount. */
+static bool bands_moved(const proof *x, size_t first, size_t end)
+{
+    const litryn_text_display_view *d = &x->now.d;
+    const size_t a = litryn_text_display_page_at(d, first).first_line;
+    const size_t b = litryn_text_display_page_at(&x->was.d, first).first_line;
+    const litryn_glyph_geometry_page last = litryn_text_display_page_at(d, end - 1);
+    const size_t count = last.first_line + last.line_count - a;
+    const size_t i = BANDS_BEFORE(&x->now, a);
+    const size_t j = BANDS_BEFORE(&x->was, b);
+    const size_t n = BANDS_BEFORE(&x->now, a + count) - i;
+    if (BANDS_BEFORE(&x->was, b + count) - j != n)
+    {
+        return false;
+    }
+    const litryn_inspection_band *now = x->now.bands->data;
+    const litryn_inspection_band *was = x->was.bands->data;
+    for (size_t k = 0; k < n; ++k)
+    {
+        if (now[i + k].line - was[j + k].line != a - b || now[i + k].top != was[j + k].top ||
+            now[i + k].bottom != was[j + k].bottom)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Split only the runs that contain a page with different bands. */
+static litryn_result check_runs(proof *x, litryn_vector *kept)
+{
+    litryn_page_moves *out = x->out;
+    const litryn_page_run *runs = out->runs.data;
+    const size_t count = out->runs.length;
+    size_t before = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        litryn_page_run run = runs[i];
+        if (bands_moved(x, run.first, run.end))
+        {
+            continue;
+        }
+        TRY(litryn_vector_append(kept, runs + before, i - before));
+        before = i + 1;
+        const size_t end = run.end;
+        for (size_t p = run.first; p < end; ++p)
+        {
+            if (!bands_moved(x, p, p + 1))
+            {
+                if (p > run.first)
+                {
+                    run.end = p;
+                    TRY(litryn_vector_append(kept, &run, 1));
+                }
+                run.first = p + 1;
+                --out->pages;
+            }
+        }
+        if (run.first < end)
+        {
+            run.end = end;
+            TRY(litryn_vector_append(kept, &run, 1));
+        }
+    }
+    if (before)
+    {
+        TRY(litryn_vector_append(kept, runs + before, count - before));
+        out->work.made += kept->length;
+        litryn_vector_destroy(&out->runs);
+        out->runs = *kept;
+        *kept = (litryn_vector){0};
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result prove_lines(proof *x)
+{
+    const litryn_text_display_view *d = &x->now.d;
+    if (!d->matched_pages && !d->matched_lines)
+    {
+        return LITRYN_OK;
+    }
+    litryn_page_moves *out = x->out;
+    if (x->now.bands->length || x->was.bands->length)
+    {
+        litryn_vector kept;
+        TRY(litryn_vector_init(&kept, out->runs.allocator, sizeof(litryn_page_run),
+                               _Alignof(litryn_page_run)));
+        const litryn_result r = check_runs(x, &kept);
+        litryn_vector_destroy(&kept);
+        TRY(r);
+    }
+    /* Every other page takes a proof a line, including the pages a
+     * changed band excluded. Skip a whole run at a time. */
+    const litryn_page_run *runs = out->runs.data;
+    litryn_edit_walk pages = {0};
+    size_t p = 0;
+    for (size_t i = 0; i <= out->runs.length; ++i)
+    {
+        const size_t end = i < out->runs.length ? runs[i].first : d->page_count;
+        for (; p < end; ++p)
+        {
+            if (litryn_text_display_page_exact(d, p) &&
+                litryn_text_display_page_at(d, p).line_count)
+            {
+                TRY(lines_add(x, p, litryn_text_display_previous_page(d, p, &pages)));
+                TRY(x->status);
+            }
+        }
+        if (i < out->runs.length)
+        {
+            p = runs[i].end;
+        }
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result walk(const litryn_page_comparison *q, litryn_page_moves *out, bool lines)
+{
+    proof x = {.out = out, .taken = q->taken, .beside = {.now = SIZE_MAX}};
+    TRY(side_init(&x.now, &q->now));
+    TRY(side_init(&x.was, &q->last));
+    return lines ? prove_lines(&x) : prove_pages(&x);
+}
+
+litryn_result litryn_page_moves_begin(litryn_allocator a, const litryn_page_comparison *q,
+                                      litryn_page_moves *out)
+{
+    if (!q || !out || !q->now.frame || !q->last.frame || !q->now.targets || !q->last.targets ||
+        !q->now.bands || !q->last.bands)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = (litryn_page_moves){0};
+    TRY(litryn_vector_init(&out->runs, a, sizeof(litryn_page_run), _Alignof(litryn_page_run)));
+    TRY(litryn_vector_init(&out->alone, a, sizeof(litryn_lone_page), _Alignof(litryn_lone_page)));
+    TRY(litryn_vector_init(&out->lines, a, sizeof(litryn_line_move), _Alignof(litryn_line_move)));
+    TRY(litryn_vector_init(&out->reread, a, sizeof(litryn_reread), _Alignof(litryn_reread)));
+    return walk(q, out, false);
+}
+
+litryn_result litryn_page_moves_finish(const litryn_page_comparison *q, litryn_page_moves *out)
+{
+    return walk(q, out, true);
+}
+
+void litryn_page_moves_destroy(litryn_page_moves *m)
+{
+    litryn_vector_destroy(&m->runs);
+    litryn_vector_destroy(&m->alone);
+    litryn_vector_destroy(&m->lines);
+    litryn_vector_destroy(&m->reread);
+    *m = (litryn_page_moves){0};
+}
+
+/* The last of `count` things at or before page `page`, each beginning with its first page as a
+ * size_t: tried where the reader stands and at the next one, then searched. `count` for none. */
+static size_t at_page(const void *things, size_t count, size_t size, size_t near, size_t page)
+{
+#define PAGE_OF(i) (*(const size_t *)(const void *)((const unsigned char *)things + (i) * size))
+    for (size_t i = near; i < count && i < near + 2; ++i)
+    {
+        if (PAGE_OF(i) <= page && (i + 1 == count || PAGE_OF(i + 1) > page))
+        {
+            return i;
+        }
+    }
+    size_t lo = 0;
+    size_t hi = count;
+    while (lo < hi)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (PAGE_OF(mid) <= page)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+#undef PAGE_OF
+    return lo ? lo - 1 : count;
+}
+
+const litryn_page_run *litryn_page_moves_run(const litryn_page_moves *m, size_t *near, size_t page)
+{
+    const size_t i = at_page(m->runs.data, m->runs.length, sizeof(litryn_page_run), *near, page);
+    if (i == m->runs.length)
+    {
+        return NULL;
+    }
+    *near = i;
+    const litryn_page_run *run = (const litryn_page_run *)m->runs.data + i;
+    return page < run->end ? run : NULL;
+}
+
+litryn_line_move *litryn_page_moves_lines(const litryn_page_moves *m, size_t *near, size_t page)
+{
+    const size_t i = at_page(m->alone.data, m->alone.length, sizeof(litryn_lone_page), *near, page);
+    if (i == m->alone.length)
+    {
+        return NULL;
+    }
+    *near = i;
+    const litryn_lone_page *alone = (const litryn_lone_page *)m->alone.data + i;
+    return alone->page == page ? (litryn_line_move *)m->lines.data + alone->at : NULL;
+}
+
+const litryn_text_move *litryn_page_run_move(const litryn_page_run *run,
+                                             const litryn_text_display_view *was, size_t page,
+                                             size_t line)
+{
+    if (page < run->first || page >= run->end || page >= was->page_count)
+    {
+        return NULL;
+    }
+    const litryn_glyph_geometry_page lines = litryn_text_display_page_at(was, page);
+    if (line < lines.first_line || line - lines.first_line >= lines.line_count)
+    {
+        return NULL;
+    }
+    const litryn_text_move *move = &run->flow[litryn_text_display_page_flow(was, page, line)];
+    return move->known ? move : NULL;
+}

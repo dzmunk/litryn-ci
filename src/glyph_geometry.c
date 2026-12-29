@@ -1,0 +1,3923 @@
+#include "glyph_geometry.h"
+#include "driver_rows.h"
+#include "fragment_measure.h"
+#include "glyph_inputs.h"
+#include "glyph_order.h"
+#include "glyph_origins.h"
+#include "turn_map.h"
+#include <stdlib.h>
+#include <string.h>
+
+#define TRY(call) \
+    do \
+    { \
+        litryn_result status_ = (call); \
+        if (status_ != LITRYN_OK) \
+            return status_; \
+    } while (0)
+#define REQUIRE(test) \
+    do \
+    { \
+        if (!(test)) \
+            return LITRYN_ERROR_INVALID_ARGUMENT; \
+    } while (0)
+
+/* The block a turned table cell's line turns in (litryn_paragraph_record.cell_turn): its
+ * cell's content edges across and its lines' extent down, and its quarter turns (zero: none). */
+typedef struct cell_block
+{
+    litryn_layout_unit start, end, top, bottom, measure;
+    unsigned char turn;
+} cell_block;
+
+struct litryn_glyph_geometry_result
+{
+    litryn_allocator allocator;
+    litryn_glyph_geometry_view view;
+    size_t glyph_capacity, cluster_capacity; /* The story's: no ordinal passes them. */
+    /* The view's runs, run_capacity of them allocated; line_runs per line. */
+    litryn_glyph_run_use *runs;
+    size_t run_capacity;
+    litryn_glyph_line_run *line_runs;
+    litryn_record_ids *ids;
+    /* The runs' chunks (litryn_glyph_geometry_request.runs), made with run_allocator, which makes
+     * their records too; and view.taken_lines (NULL without the request's runs). */
+    litryn_driver_sequence *sequence;
+    litryn_allocator run_allocator;
+    size_t *taken_lines;
+    /* The request's runs, held while a page is pending: its lines are matched to them when it is
+     * built, and its records asked whether they still hold. */
+    const litryn_driver_sequence *last_runs;
+    /* While a page is pending, what its lines' records are built from besides the request:
+     * builder.line_path, builder.line_cell and builder.turned. */
+    size_t *line_path;
+    cell_block *line_cell;
+    bool turned;
+};
+
+typedef struct cluster_scale
+{
+    litryn_layout_unit size;
+    litryn_u64 numerator, denominator;
+    bool negative; /* The fragment's retained design advance scales to a negative width. */
+} cluster_scale;
+
+typedef struct cluster_fact
+{
+    bool suppressed, word, tracked, visited, display_empty;
+    bool rtl; /* A right-to-left cluster's spacing stands before its glyphs. */
+    litryn_u32 first_glyph, glyph_count;
+    /* Borrowed from the immutable composition for this line's placement. */
+    const litryn_line_compose_run *run;
+    const litryn_typesetting_glyph *glyphs;
+
+    /* A retained cluster takes its checked scale once its adjustment indexes have served.
+     * Suppressed clusters keep their indexes and never use a scale. */
+    union
+    {
+        struct
+        {
+            size_t suppression, expansion, visual;
+        } checks;
+
+        cluster_scale scale;
+    };
+
+    /* Signed design advances from line_facts, then the pen before the cluster in each axis. */
+    int64_t design_x, design_y;
+    litryn_layout_unit shape, word_delta, tracking_delta, boundary;
+    litryn_layout_unit
+        math_delta;           /* Its maths spaces' share of justification (LANGUAGE "Maths"). */
+    litryn_layout_unit fixed; /* Its fixed letter spacing (LANGUAGE §6), never scaled. */
+    /* Its desired word and letter spacing (LANGUAGE §6), never scaled. */
+    litryn_layout_unit desired_word, desired_letter;
+} cluster_fact;
+
+typedef struct builder
+{
+    litryn_glyph_geometry_result *result;
+    litryn_glyph_geometry_work work;
+    litryn_pagination_view pages;
+    litryn_publishing_flow_view flow;
+    litryn_publishing_flow_lines flow_lines;
+    litryn_publishing_view model;
+    litryn_glyph_column_position *order;
+    /* Block layout's paragraphs and lines, read through blocks (blocks_read's). */
+    litryn_block_layout_reader blocks_read, *blocks;
+    litryn_line_geometry_view geometry;
+    /* The current reader of geometry's paragraphs and lines: geometry_read follows the text, and
+     * the block reader's line cursor the notes. */
+    litryn_line_geometry_reader geometry_read, *geometry_reader;
+    litryn_margin_protrusion_view protrusion;
+    litryn_tracking_view tracking;
+    litryn_font_expansion_view expansion;
+    litryn_justification_view spacing;
+    litryn_glyph_inputs inputs;
+    litryn_line_compose_view composed;
+    /* The facts of the line being emitted: its clusters from fact_base, fact_count of them, in
+     * storage for the longest line emitted so far. */
+    cluster_fact *facts;
+    size_t fact_base, fact_count, fact_capacity;
+    litryn_typesetting_view shaped;
+    /* litryn_glyph_geometry_request.record_at, record_user and record_has. */
+    litryn_paragraph_record_fn record_at;
+    void *record_user;
+    unsigned record_has;
+    const unsigned char *placements;
+    size_t placement_count;
+    size_t cap_count;
+    litryn_glyph_geometry_prior prior;  /* The display's unchanged page rows. */
+    litryn_glyph_geometry_stop_fn stop; /* NULL: every page is built. */
+    void *stop_user;
+    litryn_glyph_geometry_places places;
+    /* Per output line, its path frame's flow column, else SIZE_MAX;
+     * NULL when the flow has no path. */
+    size_t *line_path;
+    /* Per output line, the block it turns in (cell_block); NULL when no cell is turned. */
+    cell_block *line_cell;
+    /* The clusters numbered while pages are taken or kept for building (decide_page). */
+    size_t decided_clusters;
+    /* A run's records while it is made, and what they are painted in (request.paint). */
+    litryn_run_scratch scratch;
+    const litryn_run_paint *paint;
+    size_t rules; /* Newly built, charged to the display's quota. */
+    /* The runs (litryn_glyph_geometry_request.runs): the last ones, what the composition no
+     * longer holds of them, where new ones stand, and the oracle. */
+    const litryn_driver_sequence *last_runs;
+    litryn_edit_index changed_lines;
+    /* Per page: whether its lines' runs hold records (built, and taken from no earlier page). */
+    bool *records_page;
+    /* The first line of each run, listed at a walk's first read (run_read), and the value read. */
+    litryn_vector run_starts;
+    litryn_layout_unit read_value[2];
+    const litryn_glyph_placed_range *at_range; /* The range read last (range_at). */
+    const litryn_driver_sequence *walked;      /* The one walked; NULL while every chunk is made. */
+    /* Positions the composition patch names in the previous runs. */
+    size_t *positions;
+    size_t position_count, positions_held;
+    bool threaded;
+    bool logical_start;
+    bool verify_pages;
+    bool check_inputs; /* Every line's inputs checked at once, not where they are read. */
+    /* An index past the 32-bit record width: refused at the end of the build. */
+    bool too_wide;
+    bool verify_runs;
+    bool starts_known;
+    /* Whether the sequence walked is of these lines (use_runs's second walk). */
+    bool same_lines;
+    bool turned; /* A line's glyphs may be turned. */
+} builder;
+
+/* An input paragraph's record (litryn_glyph_geometry_request.record_at), all zero without
+ * records. */
+static const litryn_paragraph_record *record(const builder *b, size_t paragraph)
+{
+    static const litryn_paragraph_record none = {0};
+    return b->record_at ? b->record_at(b->record_user, paragraph) : &none;
+}
+
+/* A record's 32-bit index; at or past UINT32_MAX marks the build for refusal (LITRYN_ERROR_LIMIT)
+ * instead of being truncated into a result. */
+static litryn_u32 narrow(builder *b, size_t value)
+{
+    if (value >= UINT32_MAX)
+    {
+        b->too_wide = true;
+        return 0;
+    }
+    return (litryn_u32)value;
+}
+
+static bool range(size_t first, size_t count, size_t total)
+{
+    return first <= total && count <= total - first;
+}
+
+static litryn_result add(int64_t a, int64_t b, int64_t *out)
+{
+    if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    *out = a + b;
+    return LITRYN_OK;
+}
+
+static litryn_result subtract(int64_t a, int64_t b, int64_t *out)
+{
+    if ((b > 0 && a < INT64_MIN + b) || (b < 0 && a > INT64_MAX + b))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    *out = a - b;
+    return LITRYN_OK;
+}
+
+/* Storage for `count` records; zeroed unless `unset`, for records each written before it is read.
+ */
+static litryn_result allocate_records(litryn_allocator a, size_t count, size_t size,
+                                      size_t alignment, bool unset, void **out)
+{
+    if (count > SIZE_MAX / size)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    if (!count)
+    {
+        *out = NULL;
+        return LITRYN_OK;
+    }
+    TRY(litryn_allocate(a, count * size, alignment, out));
+    if (!unset)
+    {
+        memset(*out, 0, count * size);
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result allocate(litryn_allocator a, size_t count, size_t size, size_t alignment,
+                              void **out)
+{
+    return allocate_records(a, count, size, alignment, false, out);
+}
+
+static litryn_u64 gcd(litryn_u64 a, litryn_u64 b)
+{
+    while (b)
+    {
+        litryn_u64 r = a % b;
+        a = b;
+        b = r;
+    }
+    return a;
+}
+
+static litryn_result retrieve(builder *b, const litryn_glyph_geometry_request *q)
+{
+    const litryn_block_layout_result *layout;
+    b->threaded = q->flow != NULL;
+    if (b->threaded)
+    {
+        TRY(litryn_publishing_flow_get(q->flow, &b->flow));
+        TRY(litryn_publishing_flow_read(q->flow, &b->flow_lines));
+        TRY(litryn_publishing_get(b->flow.publishing, &b->model));
+        layout = b->flow.layout;
+    }
+    else
+    {
+        TRY(litryn_pagination_get(q->pagination, &b->pages));
+        layout = b->pages.layout;
+    }
+    TRY(litryn_block_layout_read(layout, &b->blocks_read));
+    b->blocks = &b->blocks_read;
+    TRY(litryn_line_geometry_get(b->blocks->geometry, &b->geometry));
+    b->geometry_read = (litryn_line_geometry_reader){.view = &b->geometry};
+    b->geometry_reader = &b->geometry_read;
+    TRY(litryn_margin_protrusion_get(b->geometry.protrusion, &b->protrusion));
+    TRY(litryn_tracking_get(b->protrusion.tracking, &b->tracking));
+    TRY(litryn_font_expansion_get(b->tracking.expansion, &b->expansion));
+    b->inputs.expansion = (litryn_font_expansion_reader){.view = &b->expansion};
+    TRY(litryn_justification_get(b->expansion.justification, &b->spacing));
+    b->inputs.spacing = (litryn_justification_reader){.view = &b->spacing};
+    TRY(litryn_line_compose_get(b->spacing.composition, &b->composed));
+    b->inputs.composition = litryn_line_compose_lines_read(&b->composed);
+    b->inputs.protrusion = &b->protrusion;
+    b->inputs.tracking = &b->tracking;
+    litryn_linebreak_view breaks;
+    TRY(litryn_linebreak_get(b->composed.linebreak, &breaks));
+    TRY(litryn_typesetting_get(breaks.typesetting, &b->shaped));
+    size_t n = b->composed.line_count;
+    REQUIRE((b->threaded ? b->flow.line_count : b->pages.line_count) == n &&
+            b->blocks->line_count == n && b->geometry.line_count == n &&
+            b->protrusion.line_count == n && b->tracking.line_count == n &&
+            b->expansion.line_count == n && b->spacing.line_count == n);
+#define STORAGE(view, field, count) REQUIRE(!(view).count || (view).field)
+    STORAGE(b->pages, pages, page_count);
+    STORAGE(b->pages, lines, line_count);
+    REQUIRE(!n || b->tracking.records ||
+            (b->tracking.untracked && b->tracking.untracked->directory == b->expansion.directory &&
+             b->tracking.untracked->line_count == n));
+    STORAGE(b->tracking, adjustments, adjustment_count);
+    STORAGE(b->tracking, opportunities, opportunity_count);
+    STORAGE(b->expansion, directory, line_count);
+    REQUIRE(!b->spacing.line_count || (b->spacing.segment_count && b->spacing.directory));
+#undef STORAGE
+    /* A composition's records are its arrays or its pieces. */
+#define STORAGE(view, field, count) REQUIRE(!(view).count || (view).field || (view).piece_count)
+    STORAGE(b->composed, runs, run_count);
+    STORAGE(b->composed, cluster_array, cluster_count);
+    STORAGE(b->composed, glyph_array, glyph_count);
+    STORAGE(b->composed, visual_clusters, visual_cluster_count);
+#undef STORAGE
+    REQUIRE(b->composed.visual_cluster_count == b->composed.cluster_count);
+    return LITRYN_OK;
+}
+
+/* Establish range ownership a line and a run at a time: the line, run and adjustment partitions
+ * and the page placement. Without check_inputs, only the partitions' totals: each
+ * line geometry reads is checked as it reads it (litryn_glyph_inputs_read), and a page taken reads
+ * none. What a line's clusters and glyphs hold is checked by line_facts, for the lines geometry
+ * emits; a line taken from a previous display reads none of them. All index-based accesses below
+ * use these bounds. Parallel lower builders are required to publish explicit matching input
+ * identities. */
+static litryn_result topology(builder *b)
+{
+    const litryn_line_compose_view *c = &b->composed;
+    TRY(litryn_glyph_inputs_check(&b->inputs, b->check_inputs));
+    b->work.spacing_adjustments = b->spacing.adjustment_count;
+    b->work.expansion_adjustments = b->expansion.adjustment_count;
+    b->work.tracking_adjustments = b->tracking.adjustment_count;
+    if (b->threaded)
+    {
+        return LITRYN_OK; /* Finite placement is checked separately below. */
+    }
+    size_t lines = 0;
+    int64_t flow = 0;
+    litryn_block_layout_stack stack = {0};
+    for (size_t pi = 0; pi < b->pages.page_count; ++pi)
+    {
+        const litryn_pagination_page *p = &b->pages.pages[pi];
+        REQUIRE(p->first_line == lines && range(lines, p->line_count, c->line_count));
+        REQUIRE(p->flow_start == flow && p->flow_end > flow &&
+                p->block_extent == p->flow_end - flow && p->blank == !p->line_count);
+        for (size_t li = lines; li < lines + p->line_count; ++li)
+        {
+            const litryn_pagination_line *pl = &b->pages.lines[li];
+            REQUIRE(pl->page == pi && pl->input_line == li);
+            litryn_block_layout_line bl_at;
+            TRY(litryn_block_layout_stacked_line(b->blocks, &stack, pl->input_line, &bl_at));
+            const litryn_block_layout_line *bl = &bl_at;
+            REQUIRE(bl->input_line == li && bl->paragraph == pl->paragraph &&
+                    bl->paragraph < b->blocks->paragraph_count);
+            const litryn_line_geometry_line glv =
+                litryn_line_geometry_line_at(b->geometry_reader, bl->input_line);
+            const litryn_line_geometry_line *gl = &glv;
+            REQUIRE(gl->input_line == li && gl->paragraph == bl->paragraph &&
+                    gl->paragraph < b->geometry.paragraph_count);
+            const size_t input_paragraph =
+                litryn_line_geometry_read_paragraph(b->geometry_reader, gl->paragraph)
+                    .input_paragraph;
+            REQUIRE(input_paragraph == litryn_line_compose_line_at(c, gl->input_line).paragraph);
+            REQUIRE(bl->block_start >= flow && bl->block_end <= p->flow_end &&
+                    bl->block_start <= bl->baseline && bl->baseline <= bl->block_end);
+            REQUIRE(pl->block_start == bl->block_start - flow &&
+                    pl->baseline == bl->baseline - flow && pl->block_end == bl->block_end - flow);
+            const litryn_block_layout_paragraph bp_at =
+                litryn_block_layout_paragraph_at(b->blocks, bl->paragraph);
+            const litryn_block_layout_paragraph *bp = &bp_at;
+            REQUIRE(bp->input_paragraph == input_paragraph);
+            int64_t translated;
+            int64_t content;
+            TRY(add(stack.start, bp->content_start, &content));
+            TRY(add(content, gl->block_start, &translated));
+            REQUIRE(translated == bl->block_start);
+            TRY(add(content, gl->baseline, &translated));
+            REQUIRE(translated == bl->baseline);
+            TRY(add(content, gl->block_end, &translated));
+            REQUIRE(translated == bl->block_end);
+            const litryn_margin_protrusion_line mv =
+                litryn_margin_protrusion_line_at(&b->protrusion, gl->input_line);
+            const litryn_margin_protrusion_line *m = &mv;
+            REQUIRE(gl->logical_inline_advance == m->logical_final_advance &&
+                    gl->optical_inline_advance == m->optical_advance &&
+                    gl->left_protrusion == m->left_protrusion &&
+                    gl->right_protrusion == m->right_protrusion);
+            REQUIRE(m->logical_final_advance ==
+                    litryn_tracking_line_at(&b->tracking, li).final_advance);
+            REQUIRE(m->left_protrusion >= 0 && m->right_protrusion >= 0);
+            TRY(subtract(m->logical_final_advance, m->left_protrusion, &translated));
+            TRY(subtract(translated, m->right_protrusion, &translated));
+            REQUIRE(translated >= 0 && translated == m->optical_advance);
+        }
+        lines += p->line_count;
+        flow = p->flow_end;
+    }
+    int64_t extent;
+    TRY(litryn_block_layout_extent(b->blocks, &extent));
+    REQUIRE(lines == c->line_count && flow == extent);
+    return LITRYN_OK;
+}
+
+/* A cluster of the line whose facts are current; NULL when the index is outside it. */
+static cluster_fact *fact(builder *b, size_t ci)
+{
+    return ci >= b->fact_base && ci - b->fact_base < b->fact_count ? &b->facts[ci - b->fact_base]
+                                                                   : NULL;
+}
+
+/* One line's clusters, glyphs and spacing, expansion and tracking adjustments, checked against the
+ * ranges topology established and indexed into the facts of that line only. */
+static litryn_result line_facts(builder *b, size_t li)
+{
+    const litryn_line_compose_view *c = &b->composed;
+    litryn_glyph_line_input input;
+    TRY(litryn_glyph_inputs_read(&b->inputs, li, &input));
+    const litryn_line_compose_line *l = &input.line;
+    b->fact_base = l->run_count ? litryn_line_compose_run_at(c, l->first_run).first_cluster : 0;
+    b->fact_count = l->visual_cluster_count;
+    if (b->fact_count > b->fact_capacity)
+    {
+        /* Storage for the longest line emitted so far. */
+        cluster_fact *grown;
+        TRY(allocate(b->result->allocator, b->fact_count, sizeof(*b->facts), _Alignof(cluster_fact),
+                     (void **)&grown));
+        litryn_deallocate(b->result->allocator, b->facts, b->fact_capacity * sizeof(*b->facts),
+                          _Alignof(cluster_fact));
+        b->facts = grown;
+        b->fact_capacity = b->fact_count;
+    }
+    if (b->fact_count)
+    {
+        memset(b->facts, 0, b->fact_count * sizeof(*b->facts));
+    }
+    for (size_t ri = l->first_run; ri < l->first_run + l->run_count; ++ri)
+    {
+        const litryn_line_compose_run_ref r_ref = litryn_line_compose_run_at(c, ri);
+        const litryn_line_compose_run *r = r_ref.record;
+        size_t run_glyphs = 0;
+        litryn_line_compose_reader read = litryn_line_compose_read(c);
+        litryn_line_compose_glyph_reader glyph_reader = litryn_line_compose_read_glyphs(c);
+        for (size_t ci = r_ref.first_cluster; ci < r_ref.first_cluster + r->cluster_count; ++ci)
+        {
+            const litryn_line_compose_cluster cl = litryn_line_compose_read_cluster(&read, ci);
+            ++b->work.cluster_reads;
+            REQUIRE(cl.run == ri && range(cl.first_glyph, cl.glyph_count, c->glyph_count));
+            REQUIRE(cl.first_glyph >= r_ref.first_glyph &&
+                    range(cl.first_glyph - r_ref.first_glyph, cl.glyph_count, r->glyph_count));
+            REQUIRE(range(cl.display_start, cl.display_length, c->display_length));
+            cluster_fact *f = fact(b, ci);
+            REQUIRE(f);
+            f->first_glyph = cl.first_glyph;
+            f->glyph_count = cl.glyph_count;
+            f->display_empty = !cl.display_length;
+            /* The fragment needs both signed advances. Obtain them as each glyph proves
+             * which composition cluster it belongs to. */
+            for (size_t gi = 0; gi < cl.glyph_count; ++gi)
+            {
+                const litryn_typesetting_glyph glyph =
+                    litryn_line_compose_read_glyph(&glyph_reader, cl.first_glyph + gi);
+                REQUIRE(glyph.cluster == ci);
+                TRY(add(f->design_x, glyph.x_advance, &f->design_x));
+                TRY(add(f->design_y, glyph.y_advance, &f->design_y));
+            }
+            REQUIRE(run_glyphs <= r->glyph_count - cl.glyph_count);
+            run_glyphs += cl.glyph_count;
+            b->work.measurement_glyph_reads += cl.glyph_count;
+            f->checks.suppression = SIZE_MAX;
+            f->checks.expansion = SIZE_MAX;
+            f->run = r;
+            f->glyphs = litryn_line_compose_read_cluster_glyphs(&read, &cl);
+        }
+        REQUIRE(run_glyphs == r->glyph_count);
+    }
+    for (size_t vi = 0; vi < l->visual_cluster_count; ++vi)
+    {
+        cluster_fact *f = fact(b, litryn_line_compose_visual_at(c, l->first_visual_cluster + vi));
+        REQUIRE(f && !f->visited);
+        f->visited = true;
+        f->checks.visual = vi;
+    }
+    const litryn_justification_line owner = input.fit;
+    for (size_t i = owner.first_adjustment; i < owner.first_adjustment + owner.adjustment_count;
+         ++i)
+    {
+        const litryn_spacing_adjustment adjustment =
+            litryn_justification_adjustment_at(&b->inputs.spacing, i);
+        const litryn_spacing_adjustment *a = &adjustment;
+        REQUIRE(a->line == li && a->cluster_count &&
+                range(a->cluster, a->cluster_count, c->cluster_count));
+        if (a->kind == LITRYN_SPACING_LINE_END_SUPPRESSION)
+        {
+            REQUIRE(a->opportunity == SIZE_MAX);
+            for (size_t ci = a->cluster; ci < a->cluster + a->cluster_count; ++ci)
+            {
+                cluster_fact *f = fact(b, ci);
+                REQUIRE(f && !f->suppressed && !f->word);
+                f->suppressed = true;
+                f->checks.suppression = i;
+            }
+        }
+        else
+        {
+            const bool maths = a->kind == LITRYN_SPACING_MATH_GLUE_JUSTIFICATION;
+            REQUIRE((maths || a->kind == LITRYN_SPACING_WORD_SPACE_JUSTIFICATION) &&
+                    a->cluster_count == 1);
+            cluster_fact *f = fact(b, a->cluster);
+            REQUIRE(f && !f->word && !f->suppressed &&
+                    a->opportunity < b->spacing.opportunity_count);
+            const litryn_spacing_opportunity opportunity =
+                litryn_justification_opportunity_at(&b->inputs.spacing, a->opportunity);
+            const litryn_spacing_opportunity *o = &opportunity;
+            REQUIRE(o->line == a->line && o->cluster == a->cluster && !o->line_end_suppressed &&
+                    (o->kind == LITRYN_SPACING_MATH_GLUE) == maths);
+            f->word = true;
+            if (maths)
+            {
+                f->math_delta = a->advance_delta;
+            }
+            else
+            {
+                f->word_delta = a->advance_delta;
+            }
+        }
+    }
+    const litryn_font_expansion_line e_line =
+        litryn_font_expansion_line_at(&b->inputs.expansion, li);
+    const litryn_font_expansion_line *e = &e_line;
+    for (size_t i = e->first_adjustment; i < e->first_adjustment + e->adjustment_count; ++i)
+    {
+        const litryn_font_expansion_adjustment adjustment =
+            litryn_font_expansion_adjustment_at(&b->inputs.expansion, i);
+        const litryn_font_expansion_adjustment *a = &adjustment;
+        REQUIRE(a->line == li && a->cluster_count &&
+                range(a->first_cluster, a->cluster_count, c->cluster_count));
+        REQUIRE(a->scale_numerator && a->scale_denominator &&
+                gcd(a->scale_numerator, a->scale_denominator) == 1 &&
+                a->opportunity < b->expansion.opportunity_count);
+        const litryn_font_expansion_opportunity opportunity =
+            litryn_font_expansion_opportunity_at(&b->inputs.expansion, a->opportunity);
+        const litryn_font_expansion_opportunity *o = &opportunity;
+        REQUIRE(o->line == a->line && o->measurement_fragment == a->measurement_fragment &&
+                o->first_cluster == a->first_cluster && o->cluster_count == a->cluster_count &&
+                o->base_advance == a->base_advance);
+        for (size_t ci = a->first_cluster; ci < a->first_cluster + a->cluster_count; ++ci)
+        {
+            cluster_fact *f = fact(b, ci);
+            REQUIRE(f && !f->suppressed && f->checks.expansion == SIZE_MAX);
+            f->checks.expansion = i;
+        }
+    }
+    const litryn_tracking_line t_read = litryn_tracking_read_line(&b->tracking, li, e);
+    const litryn_tracking_line *t = &t_read;
+    for (size_t i = t->first_adjustment; i < t->first_adjustment + t->adjustment_count; ++i)
+    {
+        const litryn_tracking_adjustment *a = &b->tracking.adjustments[i];
+        REQUIRE(a->line == li && a->left_cluster < c->cluster_count &&
+                a->right_cluster < c->cluster_count &&
+                a->opportunity < b->tracking.opportunity_count);
+        const litryn_tracking_opportunity *o = &b->tracking.opportunities[a->opportunity];
+        REQUIRE(o->line == a->line && o->left_cluster == a->left_cluster &&
+                o->right_cluster == a->right_cluster);
+        cluster_fact *left = fact(b, a->left_cluster);
+        cluster_fact *right = fact(b, a->right_cluster);
+        REQUIRE(left && right && !left->tracked && !left->suppressed && !right->suppressed);
+        REQUIRE(!left->display_empty && !right->display_empty &&
+                left->checks.visual + 1 == right->checks.visual);
+        left->tracked = true;
+        left->tracking_delta = a->advance_delta;
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result transform(const cluster_scale *scale, litryn_u32 upem, int64_t design,
+                               int64_t *out)
+{
+    int64_t value;
+    TRY(litryn_layout_scale_design(design, scale->size, upem, &value));
+    if (scale->negative)
+    {
+        TRY(subtract(0, value, &value));
+    }
+    return litryn_layout_scale_ratio(value, scale->numerator, scale->denominator, out);
+}
+
+/* Each cluster belongs to its run (line_facts). Check each adjustment's fragment number with
+ * its exact interval here: expansion covers the retained prefix, suppression the suffix. */
+static litryn_result fragments(builder *b, size_t li, int64_t *natural, int64_t *effective)
+{
+    const litryn_line_compose_view *c = &b->composed;
+    const litryn_line_compose_line l_at = litryn_line_compose_line_at(c, li);
+    const litryn_line_compose_line *l = &l_at;
+    size_t previous = 0;
+    bool have = false;
+    for (size_t ri = l->first_run; ri < l->first_run + l->run_count;)
+    {
+        const litryn_line_compose_run_ref r_ref = litryn_line_compose_run_at(c, ri);
+        const litryn_line_compose_run *r = r_ref.record;
+        REQUIRE(!have || r_ref.measurement_fragment > previous);
+        previous = r_ref.measurement_fragment;
+        have = true;
+        size_t end = ri + 1;
+        size_t count = r->cluster_count;
+        size_t first_glyph = r_ref.first_glyph;
+        size_t glyph_count = r->glyph_count;
+        while (end < l->first_run + l->run_count)
+        {
+            const litryn_line_compose_run_ref run = litryn_line_compose_run_at(c, end);
+            if (run.measurement_fragment != r_ref.measurement_fragment)
+            {
+                break;
+            }
+            REQUIRE(litryn_line_compose_same_face(r, run.record));
+            count += run.record->cluster_count;
+            if (run.first_glyph < first_glyph)
+            {
+                first_glyph = run.first_glyph;
+            }
+            REQUIRE(glyph_count <= c->glyph_count - run.record->glyph_count);
+            glyph_count += run.record->glyph_count;
+            ++end;
+        }
+        REQUIRE(range(first_glyph, glyph_count, c->glyph_count));
+        litryn_fragment_measurement m = {0};
+        const size_t first = r_ref.first_cluster;
+        size_t retained = count;
+        size_t suppression = SIZE_MAX;
+        for (size_t i = 0; i < count; ++i)
+        {
+            cluster_fact *f = fact(b, first + i);
+            REQUIRE(f && f->first_glyph >= first_glyph &&
+                    range(f->first_glyph - first_glyph, f->glyph_count, glyph_count));
+            m.glyphs_inspected += f->glyph_count;
+            const int64_t x = m.design_advance;
+            TRY(add(x, f->design_x, &m.design_advance));
+            f->design_x = x;
+            if (f->suppressed)
+            {
+                if (suppression == SIZE_MAX)
+                {
+                    retained = i;
+                    suppression = f->checks.suppression;
+                }
+                REQUIRE(f->checks.suppression == suppression);
+            }
+            else
+            {
+                REQUIRE(suppression == SIZE_MAX);
+                m.retained_design_advance = m.design_advance;
+            }
+        }
+        REQUIRE(m.glyphs_inspected == glyph_count);
+        /* Keep the last glyph pen even when a tab or object supplies its own width. */
+        const int64_t retained_end = m.retained_design_advance;
+        TRY(litryn_fragment_scale(r, count, retained, &m));
+        TRY(add(*natural, m.advance, natural));
+        TRY(add(*effective, m.retained_advance, effective));
+        if (suppression != SIZE_MAX)
+        {
+            const litryn_spacing_adjustment adjustment =
+                litryn_justification_adjustment_at(&b->inputs.spacing, suppression);
+            const litryn_spacing_adjustment *a = &adjustment;
+            int64_t delta;
+            TRY(subtract(m.retained_advance, m.advance, &delta));
+            REQUIRE(a->measurement_fragment == r_ref.measurement_fragment &&
+                    a->cluster == first + retained && a->cluster_count == count - retained &&
+                    a->advance_delta == delta);
+        }
+        cluster_scale common = {.numerator = 1, .denominator = 1};
+        TRY(litryn_layout_from_length(r->key.size, &common.size));
+        int64_t signed_width;
+        TRY(litryn_layout_scale_design(m.retained_design_advance, common.size, r->units_per_em,
+                                       &signed_width));
+        common.negative = signed_width < 0;
+        size_t expansion = retained ? fact(b, first)->checks.expansion : SIZE_MAX;
+        if (expansion != SIZE_MAX)
+        {
+            const litryn_font_expansion_adjustment adjustment =
+                litryn_font_expansion_adjustment_at(&b->inputs.expansion, expansion);
+            const litryn_font_expansion_adjustment *a = &adjustment;
+            REQUIRE(a->measurement_fragment == r_ref.measurement_fragment &&
+                    a->first_cluster == first && a->cluster_count == retained &&
+                    a->base_advance == m.retained_advance);
+            common.numerator = a->scale_numerator;
+            common.denominator = a->scale_denominator;
+            int64_t endpoint;
+            int64_t expected;
+            TRY(transform(&common, r->units_per_em, m.retained_design_advance, &endpoint));
+            TRY(add(m.retained_advance, a->advance_delta, &expected));
+            REQUIRE(endpoint == expected);
+            ++b->work.expanded_fragments;
+        }
+        /* Vertical pens follow the order the shaper set the fragment in, even when
+         * final runs subdivide it: from its last cluster when it set it right to left. */
+        const bool reversed = r->shaping_direction == LITRYN_TYPESETTING_RTL;
+        int64_t y = 0;
+        int64_t boundary = 0;
+        for (size_t i = 0; i < retained; ++i)
+        {
+            cluster_fact *v = fact(b, first + (reversed ? retained - 1 - i : i));
+            const int64_t before_y = y;
+            TRY(add(y, v->design_y, &y));
+            v->design_y = before_y;
+            cluster_fact *f = fact(b, first + i);
+            REQUIRE(f->checks.expansion == expansion);
+            f->scale = common;
+            f->boundary = boundary;
+            /* Each retained cluster ends at the next one's starting pen. */
+            const int64_t design = i + 1 < retained ? f[1].design_x : retained_end;
+            int64_t next;
+            TRY(transform(&common, r->units_per_em, design, &next));
+            TRY(subtract(next, boundary, &f->shape));
+            boundary = next;
+            if (r->tab)
+            {
+                /* A tab's glyph advances nothing; its line's stop sets it (LANGUAGE §4). */
+                f->shape = r->tab_advance;
+            }
+            else if (r->object)
+            {
+                f->shape = r->object_advance; /* Its width, never its glyph's (LANGUAGE §5). */
+            }
+        }
+        ++b->work.measurement_fragments;
+        ri = end;
+    }
+    return LITRYN_OK;
+}
+
+/* A glyph's paint scale times `scale`, kept in lowest terms. */
+static litryn_result scale_product(litryn_glyph_geometry_glyph *glyph,
+                                   litryn_quantity_rational scale)
+{
+    litryn_u64 n = glyph->horizontal_scale_numerator;
+    litryn_u64 d = glyph->horizontal_scale_denominator;
+    litryn_u64 sn = scale.numerator;
+    litryn_u64 sd = scale.denominator;
+    REQUIRE(n && d && sn && sd && !scale.negative);
+    litryn_u64 k = gcd(n, sd);
+    n /= k;
+    sd /= k;
+    k = gcd(sn, d);
+    sn /= k;
+    d /= k;
+    if (n > UINT64_MAX / sn || d > UINT64_MAX / sd)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    glyph->horizontal_scale_numerator = n * sn;
+    glyph->horizontal_scale_denominator = d * sd;
+    return LITRYN_OK;
+}
+
+typedef struct glyph_pen
+{
+    int64_t design;
+    litryn_layout_unit scaled;
+} glyph_pen;
+
+/* Shaping gives both offsets and advances from the current pen. Only a change of position
+ * needs scaling. Round the new position as a whole, never the displacement alone. */
+static inline litryn_result move_pen(builder *b, const cluster_scale *scale, litryn_u32 upem,
+                                     bool block, glyph_pen pen, int64_t displacement,
+                                     glyph_pen *out)
+{
+    if (displacement)
+    {
+        TRY(add(pen.design, displacement, &pen.design));
+        if (block)
+        {
+            TRY(litryn_layout_scale_design(pen.design, scale->size, upem, &pen.scaled));
+        }
+        else
+        {
+            TRY(transform(scale, upem, pen.design, &pen.scaled));
+        }
+        ++b->work.glyph_position_scales;
+    }
+    *out = pen;
+    return LITRYN_OK;
+}
+
+/* Emit the current visual cluster's glyphs at a baseline relative to the line's. */
+static litryn_result emit_glyphs(builder *b, const cluster_fact *f,
+                                 litryn_glyph_geometry_cluster *out, int64_t baseline)
+{
+    const litryn_line_compose_run *r = f->run;
+    const cluster_scale *scale = &f->scale;
+    glyph_pen x = {.design = f->design_x, .scaled = f->boundary};
+    glyph_pen y;
+    TRY(move_pen(b, scale, r->units_per_em, true, (glyph_pen){0}, f->design_y, &y));
+    size_t emitted = 0;
+    const litryn_typesetting_glyph *cluster_glyphs = f->glyphs;
+    for (size_t g = 0; g < f->glyph_count; ++g)
+    {
+        const size_t gi = f->first_glyph + g;
+        const litryn_typesetting_glyph *in = &cluster_glyphs[g];
+        if (r->object &&
+            (in->flags & (LITRYN_TYPESETTING_GLYPH_MATH_RULE | LITRYN_TYPESETTING_GLYPH_MATH_GLUE)))
+        {
+            /* A maths rule, which text display draws as a rule, or a maths space: never a glyph. */
+            continue;
+        }
+        litryn_glyph_geometry_glyph glyph = {.source_glyph = narrow(b, gi),
+                                             .source_cluster = out->source_cluster,
+                                             .cluster = out->visual_ordinal,
+                                             .glyph = in->glyph,
+                                             .face = r->face,
+                                             .horizontal_scale_numerator = scale->numerator,
+                                             .horizontal_scale_denominator = scale->denominator};
+        if (r->key.horizontal_scale.numerator)
+        {
+            /* `horizontal-scale` (LANGUAGE §6): its advances came scaled from shaping
+             * (litryn_shape_collect); its outline takes the exact ratio, times any expansion. */
+            TRY(scale_product(&glyph, r->key.horizontal_scale));
+        }
+        glyph_pen position;
+        int64_t local;
+        TRY(move_pen(b, scale, r->units_per_em, false, x, in->x_offset, &position));
+        TRY(subtract(position.scaled, f->boundary, &local));
+        TRY(add(out->inline_start, local, &glyph.inline_origin));
+        TRY(move_pen(b, scale, r->units_per_em, true, y, in->y_offset, &position));
+        TRY(subtract(baseline, position.scaled, &glyph.block_origin));
+        const litryn_layout_unit previous_x = x.scaled;
+        const litryn_layout_unit previous_y = y.scaled;
+        TRY(move_pen(b, scale, r->units_per_em, false, x, in->x_advance, &x));
+        TRY(move_pen(b, scale, r->units_per_em, true, y, in->y_advance, &y));
+        TRY(subtract(x.scaled, previous_x, &glyph.inline_advance));
+        TRY(subtract(previous_y, y.scaled, &glyph.block_advance));
+        const bool tab_space = r->tab && !(r->leader_glyphs && g >= r->leader_first);
+        if (!tab_space && r->object && (in->flags & LITRYN_TYPESETTING_GLYPH_MATH))
+        {
+            /* A maths glyph (LANGUAGE §12): its place on the maths grid from its piece's start
+             * on the baseline, materialized once, moved by the piece's spaces before it in a
+             * justified line; it advances nothing. */
+            REQUIRE(r->units_per_em <= UINT32_MAX / (litryn_u32)LITRYN_MATH_GRID);
+            const litryn_u32 grid = r->units_per_em * (litryn_u32)LITRYN_MATH_GRID;
+            litryn_layout_unit dx;
+            litryn_layout_unit dy;
+            TRY(litryn_layout_scale_design(in->x_offset, scale->size, grid, &dx));
+            TRY(litryn_layout_scale_design(in->y_offset, scale->size, grid, &dy));
+            if (f->math_delta)
+            {
+                litryn_layout_unit moved;
+                TRY(litryn_math_glue_shift(
+                    cluster_glyphs, f->glyph_count, scale->size, r->units_per_em, f->math_delta,
+                    in->flags >> LITRYN_TYPESETTING_GLYPH_GLUE_SHIFT, &moved));
+                TRY(add(dx, moved, &dx));
+            }
+            TRY(add(out->inline_start, dx, &glyph.inline_origin));
+            TRY(subtract(baseline, dy, &glyph.block_origin));
+            glyph.inline_advance = glyph.block_advance = 0;
+            glyph.horizontal_scale_numerator = glyph.horizontal_scale_denominator = 1;
+        }
+        else if (tab_space || r->object)
+        {
+            /* The space takes the tab's advance or the inline object's width. */
+            glyph.inline_advance = f->shape;
+        }
+        else if (r->tab)
+        {
+            /* A leader glyph (LANGUAGE §4): its repetition's place on the grid, then its own
+             * place in the repetition, which x_offset gave. */
+            const int64_t repetition = (int64_t)((g - r->leader_first) / r->leader_glyphs);
+            REQUIRE(r->leader_width > 0 &&
+                    repetition <= (INT64_MAX - r->leader_start) / r->leader_width);
+            TRY(add(glyph.inline_origin, r->leader_start + repetition * r->leader_width,
+                    &glyph.inline_origin));
+        }
+        REQUIRE(b->scratch.draw_count < b->scratch.draw_room);
+        b->scratch.draws[b->scratch.draw_count++] = (litryn_text_draw){.geometry = glyph};
+        ++emitted;
+    }
+    out->glyph_count = narrow(b, emitted);
+    return LITRYN_OK;
+}
+
+/* Its paragraph's drop cap (LANGUAGE §4) at a line, from its line geometry record: the cap's
+ * lines, zero for none; the line's place in its paragraph; and what that takes below the line
+ * (litryn_glyph_geometry_line.rest). */
+static litryn_result line_cap(const builder *b, size_t geometry_line, size_t paragraph,
+                              unsigned *lines, size_t *ordinal, litryn_layout_unit *rest)
+{
+    const litryn_line_geometry_paragraph p =
+        litryn_line_geometry_read_paragraph(b->geometry_reader, paragraph);
+    *ordinal = geometry_line - p.first_line;
+    *lines = 0;
+    *rest = 0;
+    const size_t pi = p.input_paragraph;
+    if (pi >= b->cap_count || pi >= b->shaped.paragraph_count)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_paragraph_flow_cap cap = record(b, pi)->setup.cap;
+    *lines = cap.lines;
+    return *ordinal + 1 == p.line_count ? litryn_paragraph_cap_rest(cap, p.line_count, rest)
+                                        : LITRYN_OK;
+}
+
+/* How far a line's content stands from its start edge: optical fitting, or its placement. */
+static litryn_result line_offset(builder *b, size_t page, size_t ci_line,
+                                 const litryn_glyph_line_input *input, bool rtl,
+                                 litryn_layout_unit *out)
+{
+    const litryn_line_compose_line *l = &input->line;
+    const litryn_margin_protrusion_line *m = &input->margin;
+    litryn_layout_unit origin = 0;
+    if (b->logical_start && rtl)
+    {
+        TRY(subtract(l->max_inline_advance, m->logical_final_advance, &origin));
+    }
+    const litryn_justification_line *fitted = &input->fit;
+    if (fitted->optically_fitted)
+    {
+        REQUIRE(fitted->optical_left == m->left_protrusion &&
+                fitted->optical_right == m->right_protrusion);
+        if (fitted->optical_justify || !rtl)
+        {
+            origin = -m->left_protrusion;
+        }
+        else
+        {
+            TRY(subtract(l->max_inline_advance, m->logical_final_advance, &origin));
+            TRY(add(origin, m->right_protrusion, &origin));
+        }
+        if (!l->visual_cluster_count)
+        {
+            origin = 0;
+        }
+    }
+    /* An explicit placement replaces the start edge, in either direction, on every line but a
+     * justified one (`center-justify`'s last line). A fitted line's edges hang as its aligned
+     * edges do, as TeX's margin kerns set them: an end-aligned line's end edge past its end, a
+     * centred line centred between its hangs. A line wider than its measure (its optical advance,
+     * when fitted) stays at that edge: nothing is pushed out of the region's start. */
+    /* A paragraph's only line takes its lone placement, where it has one. */
+    const unsigned char placed =
+        l->paragraph < b->placement_count ? b->placements[l->paragraph] : 0;
+    const unsigned single = (placed >> 2) & 7u;
+    const bool lone =
+        single &&
+        (!ci_line ||
+         litryn_line_compose_line_at(&b->composed, ci_line - 1).paragraph != l->paragraph) &&
+        (ci_line + 1 >= b->composed.line_count ||
+         litryn_line_compose_line_at(&b->composed, ci_line + 1).paragraph != l->paragraph);
+    unsigned placement = lone ? single - 1 : placed & 3u;
+    const bool by_side = lone ? placement >= LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE
+                              : (placed & LITRYN_GLYPH_PLACEMENT_BY_SIDE) != 0;
+    const bool left_page = by_side && page < b->model.page_count &&
+                           litryn_publishing_page_definition_at(b->model.order, page)->side ==
+                               LITRYN_PUBLISHING_SIDE_LEFT;
+    if (lone && placement >= LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE)
+    {
+        REQUIRE(placement <= LITRYN_TYPOGRAPHY_ALIGN_INSIDE);
+        const bool right = (placement == LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE) != left_page;
+        placement = right != rtl ? 2 : 0;
+    }
+    else if (!lone && (placed & LITRYN_GLYPH_PLACEMENT_BY_SIDE) && left_page)
+    {
+        REQUIRE(placement == 0 || placement == 2);
+        placement = 2 - placement;
+    }
+    if (placement && !fitted->justified)
+    {
+        const litryn_layout_unit left = fitted->optically_fitted ? m->left_protrusion : 0;
+        const litryn_layout_unit right = fitted->optically_fitted ? m->right_protrusion : 0;
+        int64_t slack = 0;
+        TRY(subtract(l->max_inline_advance, m->logical_final_advance, &slack));
+        TRY(add(slack, left, &slack));
+        TRY(add(slack, right, &slack));
+        if (slack >= 0)
+        {
+            TRY(subtract(placement == 1 ? slack / 2 : rtl ? 0 : slack, left, &origin));
+        }
+    }
+    *out = origin;
+    return LITRYN_OK;
+}
+
+/* Where a line goes: everything its record holds but its clusters and glyphs. */
+static litryn_result place_line(builder *b, size_t page, const litryn_pagination_line *pl,
+                                litryn_layout_unit left, litryn_glyph_geometry_line *placed)
+{
+    ++b->work.counted.made;
+    const size_t geometry_line = pl->input_line; /* A block layout's line is its geometry's. */
+    const litryn_line_geometry_line geometry =
+        litryn_line_geometry_line_at(b->geometry_reader, geometry_line);
+    const size_t ci_line = geometry.input_line;
+    litryn_glyph_line_input input;
+    TRY(litryn_glyph_inputs_read(&b->inputs, ci_line, &input));
+    const litryn_line_compose_line *l = &input.line;
+    const litryn_margin_protrusion_line *m = &input.margin;
+    REQUIRE(l->paragraph < b->shaped.paragraph_count);
+    litryn_glyph_geometry_line out = {
+        .input_line = pl->input_line,
+        .composition_line = ci_line,
+        .page = page,
+        .paragraph = geometry.paragraph,
+        .right_to_left =
+            (litryn_typesetting_paragraph_at(&b->shaped, l->paragraph).base_level & 1u) != 0,
+        .logical_start = l->logical_start,
+        .logical_length = l->logical_length,
+        .block_start = pl->block_start,
+        .baseline = pl->baseline,
+        .block_end = pl->block_end,
+        .logical_inline_advance = m->logical_final_advance,
+        .optical_inline_advance = m->optical_advance,
+        .left_protrusion = m->left_protrusion,
+        .right_protrusion = m->right_protrusion,
+        .left_source = m->left_source,
+        .right_source = m->right_source,
+        .cluster_count = l->visual_cluster_count};
+    TRY(line_offset(b, page, ci_line, &input, out.right_to_left, &out.inline_origin));
+    TRY(add(out.inline_origin, left, &out.inline_origin));
+    size_t ordinal = 0;
+    unsigned cap = 0;
+    TRY(b->cap_count || (b->record_has & LITRYN_PARAGRAPH_HAS_INDENTS)
+            ? line_cap(b, geometry_line, geometry.paragraph, &cap, &ordinal, &out.rest)
+            : LITRYN_OK);
+    if (ordinal && ordinal < cap && !out.right_to_left)
+    {
+        /* A drop cap's next lines start after it (LANGUAGE §4); a right-to-left paragraph's
+         * end short of it, at their measure's end, which it narrows. */
+        TRY(add(out.inline_origin, record(b, l->paragraph)->setup.cap.width, &out.inline_origin));
+    }
+    const litryn_paragraph_record *paragraph = record(b, l->paragraph);
+    if (b->record_has & LITRYN_PARAGRAPH_HAS_INDENTS)
+    {
+        REQUIRE(l->paragraph < b->shaped.paragraph_count);
+        const litryn_layout_unit *inset = paragraph->insets;
+        if (paragraph->hanging_end)
+        {
+            TRY(subtract(paragraph->hanging_end, m->logical_final_advance, &out.inline_origin));
+            TRY(add(out.inline_origin, left, &out.inline_origin));
+            TRY(add(out.inline_origin, inset[0], &out.inline_origin));
+        }
+        else
+        {
+            /* The end indent narrows at the end edge, the first indent (signed) the first line
+             * at the start edge (LANGUAGE §4): only a left-to-right line moves by the start
+             * side's, only a right-to-left one by the end side's. */
+            const litryn_layout_unit *lines = paragraph->setup.line_indents;
+            litryn_layout_unit shift = inset[0];
+            if (!out.right_to_left)
+            {
+                shift = paragraph->setup.indent;
+                TRY(subtract(shift, inset[1], &shift));
+                TRY(subtract(shift, lines[1], &shift));
+                TRY(add(shift, !ordinal ? lines[0] : 0, &shift));
+            }
+            else
+            {
+                TRY(add(shift, lines[1], &shift));
+            }
+            TRY(add(out.inline_origin, shift, &out.inline_origin));
+        }
+    }
+    if (paragraph->side.object || paragraph->side.table)
+    {
+        const litryn_glyph_side_offset offset = paragraph->side;
+        const bool left_page = page < b->model.page_count &&
+                               litryn_publishing_page_definition_at(b->model.order, page)->side ==
+                                   LITRYN_PUBLISHING_SIDE_LEFT;
+        if (offset.object && (offset.object < 0) == left_page)
+        {
+            TRY(left_page ? subtract(out.inline_origin, offset.object, &out.inline_origin)
+                          : add(out.inline_origin, offset.object, &out.inline_origin));
+        }
+        if (offset.table && (offset.table < 0) == left_page)
+        {
+            TRY(left_page ? subtract(0, offset.table, &out.nudge[0])
+                          : add(0, offset.table, &out.nudge[0]));
+            TRY(add(out.inline_origin, out.nudge[0], &out.inline_origin));
+        }
+    }
+    {
+        /* Moved from its place as a whole (a captioned figure's nudge): what the flow placed is
+         * as without it. */
+        const litryn_layout_unit *nudge = paragraph->nudges;
+        TRY(add(out.nudge[0], nudge[0], &out.nudge[0]));
+        out.nudge[1] = nudge[1];
+        TRY(add(out.inline_origin, nudge[0], &out.inline_origin));
+        TRY(add(out.block_start, nudge[1], &out.block_start));
+        TRY(add(out.baseline, nudge[1], &out.baseline));
+        TRY(add(out.block_end, nudge[1], &out.block_end));
+    }
+    *placed = out;
+    return LITRYN_OK;
+}
+
+/* A page's ranges (litryn_glyph_geometry_view.placed), one after another: the first, NULL for a
+ * page without lines. */
+static const litryn_glyph_placed_range *page_ranges(const builder *b,
+                                                    const litryn_glyph_geometry_page *p)
+{
+    const litryn_glyph_geometry_view *v = &b->result->view;
+    return p->line_count
+               ? litryn_glyph_placed_find(v->placed, NULL, v->placed_count, p->first_line, true)
+               : NULL;
+}
+
+/* Whether `r` is a range of page p, after its first (page_ranges). */
+static bool range_of(const builder *b, const litryn_glyph_geometry_page *p,
+                     const litryn_glyph_placed_range *r)
+{
+    const litryn_glyph_geometry_view *v = &b->result->view;
+    return r && r < v->placed + v->placed_count && r->page == p->input_page;
+}
+
+/* Count clusters by range while placement still waits for the stop. */
+static litryn_result count_clusters(builder *b, litryn_glyph_geometry_page *p)
+{
+    /* An input line is its composition line and its block layout's (topology). */
+    REQUIRE(b->blocks->line_count == b->composed.line_count);
+    const litryn_glyph_placed_range *ranges = page_ranges(b, p);
+    size_t clusters = 0;
+    litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(&b->composed);
+    for (const litryn_glyph_placed_range *r = ranges; range_of(b, p, r); ++r)
+    {
+        REQUIRE(range(r->composition, r->count, b->composed.line_count));
+        const size_t start = litryn_line_compose_visual_before(&lines, r->composition);
+        const size_t end = litryn_line_compose_visual_before(&lines, r->composition + r->count);
+        REQUIRE(start <= end && end <= b->composed.visual_cluster_count &&
+                clusters <= b->result->cluster_capacity &&
+                end - start <= b->result->cluster_capacity - clusters);
+        clusters += end - start;
+    }
+    p->cluster_count = clusters;
+    return LITRYN_OK;
+}
+
+/* Place the row's lines under this composition's numbers. */
+static litryn_result place_prior(builder *b, const litryn_glyph_geometry_page *p,
+                                 const litryn_glyph_geometry_line *was)
+{
+    litryn_glyph_geometry_line *out =
+        (litryn_glyph_geometry_line *)b->result->view.lines + p->first_line;
+    litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(&b->composed);
+    size_t k = 0;
+    for (const litryn_glyph_placed_range *r = page_ranges(b, p); range_of(b, p, r); ++r)
+    {
+        for (size_t input = r->composition; input < r->composition + r->count; ++input, ++k)
+        {
+            REQUIRE(k < p->line_count);
+            const litryn_line_compose_line l_at = litryn_line_compose_read_line(&lines, input);
+            const litryn_line_compose_line *l = &l_at;
+            const litryn_glyph_geometry_line *x = &was[k];
+            REQUIRE(x->cluster_count == l->visual_cluster_count &&
+                    x->logical_length == l->logical_length && !x->turned);
+            litryn_glyph_geometry_line line = *x;
+            if (b->prior.left || b->prior.top)
+            {
+                TRY(subtract(line.inline_origin, b->prior.left, &line.inline_origin));
+                TRY(subtract(line.block_start, b->prior.top, &line.block_start));
+                TRY(subtract(line.baseline, b->prior.top, &line.baseline));
+                TRY(subtract(line.block_end, b->prior.top, &line.block_end));
+            }
+            line.input_line = input;
+            line.composition_line = input;
+            line.page = p->input_page;
+            line.flow = (unsigned char)r->flow;
+            line.paragraph = l->paragraph; /* Its block layout's paragraph is its composition's. */
+            line.logical_start = l->logical_start;
+            line.first_cluster = 0;
+            line.first_glyph = 0;
+            line.glyph_count = 0;
+            REQUIRE(!b->verify_pages || litryn_glyph_geometry_line_equal(&out[k], &line));
+            line.glyph_count = x->glyph_count;
+            out[k] = line;
+        }
+    }
+    REQUIRE(k == p->line_count);
+    return LITRYN_OK;
+}
+
+/* The line of a path frame's line that stands on its path (`path-align`):
+ * its baseline, its ascender line (its faces' largest ascender at size above the baseline), its
+ * descender line or midway between those two, truncated toward zero. An inline object's extents
+ * are not a face's. */
+static litryn_result anchor_line(const builder *b, const litryn_glyph_geometry_line *line,
+                                 unsigned align, litryn_layout_unit *out)
+{
+    *out = line->baseline;
+    if (align == LITRYN_PUBLISHING_PATH_BASELINE)
+    {
+        return LITRYN_OK;
+    }
+    REQUIRE(line->input_line < b->blocks->line_count);
+    const size_t at = line->input_line;
+    REQUIRE(at < b->geometry.line_count);
+    const litryn_line_geometry_line gv = litryn_line_geometry_line_at(b->geometry_reader, at);
+    const litryn_line_geometry_line *g = &gv;
+    REQUIRE(g->first_fragment <= b->geometry.fragment_count &&
+            g->fragment_count <= b->geometry.fragment_count - g->first_fragment);
+    /* A line with no run has the extents of the face typed text takes. */
+    litryn_layout_unit ascender = g->fragment_count ? 0 : g->content_ascent;
+    litryn_layout_unit descender = g->fragment_count ? 0 : g->content_descent;
+    for (size_t k = g->first_fragment; k < g->first_fragment + g->fragment_count; ++k)
+    {
+        const litryn_line_geometry_fragment fv =
+            litryn_line_geometry_fragment_at(b->geometry_reader, k);
+        const litryn_line_geometry_fragment *f = &fv;
+        if (!f->object)
+        {
+            ascender = f->ascent > ascender ? f->ascent : ascender;
+            descender = f->descent > descender ? f->descent : descender;
+        }
+    }
+    litryn_layout_unit shift = align == LITRYN_PUBLISHING_PATH_ASCENDER    ? -ascender
+                               : align == LITRYN_PUBLISHING_PATH_DESCENDER ? descender
+                                                                           : 0;
+    if (align == LITRYN_PUBLISHING_PATH_CENTER)
+    {
+        litryn_layout_unit span;
+        TRY(subtract(descender, ascender, &span));
+        shift = span / 2;
+    }
+    return add(line->baseline, shift, out);
+}
+
+/* How a cluster stands at a place of its path where the path's unit direction is t
+ * (litryn_publishing_path_effect): the images of its inline and block axes. */
+static litryn_result path_axes(const litryn_publishing_path *path, const int64_t point[2],
+                               const int64_t t[2], int64_t axes[4])
+{
+    const int64_t one = INT64_C(1) << 32;
+    const int64_t s = t[0] < 0 ? -one : one;
+    /* n = (-ty, tx), the rainbow's block axis. */
+    const int64_t rainbow[4] = {t[0], t[1], -t[1], t[0]};
+    memcpy(axes, rainbow, sizeof(rainbow));
+    switch (path->effect)
+    {
+        case LITRYN_PUBLISHING_PATH_SKEW:
+            axes[2] = 0;
+            axes[3] = s;
+            return LITRYN_OK;
+        case LITRYN_PUBLISHING_PATH_RIBBON:
+            axes[0] = s;
+            axes[1] = 0;
+            return LITRYN_OK;
+        case LITRYN_PUBLISHING_PATH_STAIR:
+            axes[0] = axes[3] = one;
+            axes[1] = axes[2] = 0;
+            return LITRYN_OK;
+        case LITRYN_PUBLISHING_PATH_GRAVITY:
+        {
+            int64_t dx;
+            int64_t dy;
+            int64_t g[2];
+            TRY(subtract(path->centre[0], point[0], &dx));
+            TRY(subtract(path->centre[1], point[1], &dy));
+            if (!dx && !dy)
+            {
+                return LITRYN_OK; /* At the centre: rainbow. */
+            }
+            TRY(litryn_path_unit(dx, dy, g));
+            int64_t along;
+            int64_t across;
+            TRY(litryn_turn_product(g[0], rainbow[2], &along));
+            TRY(litryn_turn_product(g[1], rainbow[3], &across));
+            if (along + across < 0)
+            {
+                g[0] = -g[0];
+                g[1] = -g[1];
+            }
+            axes[0] = g[1];
+            axes[1] = -g[0];
+            axes[2] = g[0];
+            axes[3] = g[1];
+            return LITRYN_OK;
+        }
+        default:
+            REQUIRE(path->effect == LITRYN_PUBLISHING_PATH_RAINBOW);
+            return LITRYN_OK;
+    }
+}
+
+/* How the point `middle` along a path frame's line, on its anchor line (anchor_line), stands:
+ * at path-start + m (or path-end - m read backwards), m the point's distance from the line's
+ * unbent start, its axes those its effect gives the chord's direction there (path_axes). */
+static litryn_result path_turn(const builder *b, const litryn_publishing_flow_column *column,
+                               int64_t middle, int64_t anchor, litryn_glyph_turn *out)
+{
+    const litryn_publishing_path *path = &column->path;
+    REQUIRE(column->chord_count &&
+            column->chord_first + column->chord_count <= b->flow.chord_count);
+    int64_t x;
+    int64_t at;
+    int64_t point[2];
+    int64_t direction[2];
+    TRY(subtract(middle, column->box.left, &x));
+    TRY(path->reversed ? subtract(path->end, x, &at) : add(path->start, x, &at));
+    TRY(litryn_path_place(b->flow.chords + column->chord_first, column->chord_count, at,
+                          path->reversed, point, direction));
+    *out = (litryn_glyph_turn){.place = {point[0], point[1]}, .anchor = {middle, anchor}};
+    return path_axes(path, point, direction, out->axes);
+}
+
+/* A cluster of the line being emitted: where its advance's midpoint stands along `line`, its start
+ * plus half its advance, truncated toward zero. */
+static litryn_result cluster_middle(const litryn_glyph_geometry_line *line,
+                                    const litryn_glyph_geometry_cluster *c, int64_t *out)
+{
+    int64_t advance;
+    int64_t middle;
+    TRY(subtract(c->inline_end, c->inline_start, &advance));
+    TRY(add(c->inline_start, advance / 2, &middle));
+    return add(line->inline_origin, middle, out);
+}
+
+/* The glyphs of a cluster of the line being emitted, turned as one. */
+static litryn_result turn_cluster(builder *b, const litryn_glyph_geometry_line *line,
+                                  const litryn_glyph_geometry_cluster *c,
+                                  const litryn_glyph_turn *turn)
+{
+    litryn_run_scratch *s = &b->scratch;
+    const size_t first = s->lines[s->line_count - 1].first_draw;
+    for (size_t g = first + c->first_glyph; g < first + c->first_glyph + c->glyph_count; ++g)
+    {
+        litryn_glyph_geometry_glyph *glyph = &s->draws[g].geometry;
+        int64_t x;
+        int64_t y;
+        int64_t at[2];
+        TRY(add(line->inline_origin, glyph->inline_origin, &x));
+        TRY(add(line->baseline, glyph->block_origin, &y));
+        TRY(litryn_turn_point(turn->axes, turn->place, turn->anchor, x, y, at));
+        TRY(subtract(at[0], line->inline_origin, &glyph->inline_origin));
+        TRY(subtract(at[1], line->baseline, &glyph->block_origin));
+        s->turns[g] = *turn;
+    }
+    return LITRYN_OK;
+}
+
+/* A path frame's line, the one being emitted, bent onto its path: each cluster's advance midpoint m
+ * (cluster_middle), from the line's unbent start, on its anchor line (anchor_line) stands at
+ * path-start + m (or path-end - m read backwards), its axes those its effect gives the chord's
+ * direction there (path_axes); each of its glyphs keeps its offset (u, v) from that midpoint and
+ * the anchor line through them: (a u + c v, b u + d v), rainbow's (tx u - ty v, ty u + tx v). A
+ * place before the path's start or past its end (an overfull line) follows its first or last chord
+ * on. */
+static litryn_result bend(builder *b, const litryn_glyph_geometry_line *line,
+                          const litryn_publishing_flow_column *column)
+{
+    const litryn_run_scratch *s = &b->scratch;
+    litryn_layout_unit anchor;
+    TRY(anchor_line(b, line, column->path.align, &anchor));
+    for (size_t k = s->lines[s->line_count - 1].first_cluster; k < s->cluster_count; ++k)
+    {
+        const litryn_glyph_geometry_cluster *c = &s->clusters[k].geometry;
+        if (!c->glyph_count)
+        {
+            continue;
+        }
+        int64_t middle;
+        litryn_glyph_turn turn;
+        TRY(cluster_middle(line, c, &middle));
+        TRY(path_turn(b, column, middle, anchor, &turn));
+        TRY(turn_cluster(b, line, c, &turn));
+    }
+    return LITRYN_OK;
+}
+
+/* How the point (x, y) of a turned table cell's line stands (litryn_glyph_geometry_request
+ * .cell_turns). Half a turn is about the cell's block's centre; a quarter stands the block (its
+ * measure long, its lines' depth across) at the cell's left from its top, three quarters at its
+ * right. */
+static litryn_result cell_turn(const cell_block *cell, int64_t x, int64_t y, litryn_glyph_turn *out)
+{
+    REQUIRE(cell->turn && cell->turn < 4);
+    const int64_t one = INT64_C(1) << 32;
+    int64_t along;
+    int64_t across;
+    TRY(subtract(x, cell->start, &along));
+    TRY(subtract(y, cell->top, &across));
+    *out = (litryn_glyph_turn){.anchor = {x, y}};
+    if (cell->turn == 2)
+    {
+        out->axes[0] = out->axes[3] = -one;
+        TRY(subtract(cell->end, along, &out->place[0]));
+        return subtract(cell->bottom, across, &out->place[1]);
+    }
+    const int64_t quarter = cell->turn == 1 ? one : -one;
+    out->axes[1] = -quarter;
+    out->axes[2] = quarter;
+    if (cell->turn == 1)
+    {
+        TRY(add(cell->start, across, &out->place[0]));
+        TRY(add(cell->top, cell->measure, &out->place[1]));
+        return subtract(out->place[1], along, &out->place[1]);
+    }
+    TRY(subtract(cell->end, across, &out->place[0]));
+    return add(cell->top, along, &out->place[1]);
+}
+
+/* A turned table cell's line, the one being emitted: each glyph's origin turned with its cell's
+ * block, and the glyph with it; its clusters stay unturned. */
+static litryn_result turn_cell(builder *b, const litryn_glyph_geometry_line *line,
+                               const cell_block *cell)
+{
+    const litryn_run_scratch *s = &b->scratch;
+    for (size_t k = s->lines[s->line_count - 1].first_cluster; k < s->cluster_count; ++k)
+    {
+        const litryn_glyph_geometry_cluster *c = &s->clusters[k].geometry;
+        if (!c->glyph_count)
+        {
+            continue;
+        }
+        int64_t middle;
+        litryn_glyph_turn turn;
+        TRY(cluster_middle(line, c, &middle));
+        TRY(cell_turn(cell, middle, line->baseline, &turn));
+        TRY(turn_cluster(b, line, c, &turn));
+    }
+    return LITRYN_OK;
+}
+
+/* The output lines [first, end) of one column: each turned cell's lines (cell_turn), which stand
+ * together in its row's column, and the block they turn in, from the first's start to the last's
+ * end and between the cell's content edges. */
+static litryn_result cell_blocks(builder *b, const litryn_publishing_flow_column *column,
+                                 size_t first, size_t end)
+{
+    const litryn_glyph_geometry_line *lines = b->result->view.lines;
+    for (size_t i = first; i < end;)
+    {
+        const size_t input =
+            litryn_line_compose_line_at(&b->composed, lines[i].composition_line).paragraph;
+        const litryn_paragraph_record *paragraph = record(b, input);
+        const unsigned char turn = paragraph->setup.cell ? paragraph->cell_turn : 0;
+        size_t last = i;
+        size_t last_input = input;
+        while (turn && last + 1 < end)
+        {
+            const size_t next =
+                litryn_line_compose_line_at(&b->composed, lines[last + 1].composition_line)
+                    .paragraph;
+            /* One cell's: the same paragraph, or the next of a cell not closed by the one before.
+             */
+            const litryn_paragraph_record *after = record(b, next);
+            if (next != last_input &&
+                ((record(b, last_input)->setup.cell & LITRYN_FLOW_CELL_CLOSES) ||
+                 (after->setup.cell & LITRYN_FLOW_CELL_OPENS)))
+            {
+                break;
+            }
+            REQUIRE(after->cell_turn == turn);
+            last_input = next;
+            ++last;
+        }
+        const litryn_publishing_flow_line flow_line =
+            litryn_publishing_flow_line_at(&b->flow_lines, column->first_line + (i - first));
+        cell_block cell = {.turn = turn};
+        if (turn)
+        {
+            litryn_layout_unit left;
+            TRY(add(flow_line.left, lines[i].nudge[0], &left));
+            TRY(add(left, paragraph->cell_edges[0], &cell.start));
+            TRY(add(left, paragraph->cell_edges[1], &cell.end));
+            cell.top = lines[i].block_start;
+            cell.bottom = lines[last].block_end;
+            cell.measure = paragraph->setup.cell_measure;
+            REQUIRE(((turn & 1u) != 0) == (cell.measure > 0));
+        }
+        for (size_t k = i; k <= last; ++k)
+        {
+            b->line_cell[k] = cell;
+            ((litryn_glyph_geometry_line *)b->result->view.lines)[k].turned |= turn != 0;
+            ((litryn_glyph_geometry_line *)b->result->view.lines)[k].turn_measure = cell.measure;
+        }
+        i = last + 1;
+    }
+    return LITRYN_OK;
+}
+
+/* A page's lines placed, each range's where its flow column or uniform page puts them. */
+static litryn_result set_lines(builder *b, const litryn_glyph_geometry_page *p)
+{
+    litryn_glyph_geometry_line *lines = (litryn_glyph_geometry_line *)b->result->view.lines;
+    size_t set = 0;
+    for (const litryn_glyph_placed_range *r = page_ranges(b, p); range_of(b, p, r); ++r)
+    {
+        const litryn_publishing_flow_column *column =
+            b->threaded ? &b->flow.columns[r->column] : NULL;
+        b->geometry_reader = column && column->area_of ? &b->blocks->lines : &b->geometry_read;
+        REQUIRE(range(r->line, r->count, b->result->view.line_count));
+        for (size_t li = r->line; li < r->line + r->count; ++li)
+        {
+            litryn_layout_unit left = 0;
+            litryn_pagination_line at;
+            if (column)
+            {
+                const litryn_publishing_flow_line line = litryn_publishing_flow_line_at(
+                    &b->flow_lines, column->first_line + (li - r->line));
+                REQUIRE(line.column == r->column);
+                left = line.left;
+                at = (litryn_pagination_line){.input_line = line.input_line,
+                                              .page = p->input_page,
+                                              .block_start = line.block_start,
+                                              .baseline = line.baseline,
+                                              .block_end = line.block_end};
+            }
+            else
+            {
+                at = b->pages.lines[li];
+            }
+            TRY(place_line(b, p->input_page, &at, left, &lines[li]));
+            lines[li].flow = (unsigned char)r->flow;
+            if (column && column->chord_count)
+            {
+                REQUIRE(b->line_path);
+                lines[li].turned = true;
+                b->line_path[li] = r->column;
+            }
+        }
+        if (b->line_cell)
+        {
+            REQUIRE(column);
+            TRY(cell_blocks(b, column, r->line, r->line + r->count));
+        }
+        set += r->count;
+    }
+    b->geometry_reader = &b->geometry_read;
+    return set == p->line_count ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+/* Page pi's lines placed where they are not yet (litryn_glyph_geometry_view.unplaced), and
+ * numbered from the page's. */
+static litryn_result place_page(builder *b, size_t pi)
+{
+    const litryn_glyph_geometry_view *v = &b->result->view;
+    if (litryn_glyph_geometry_page_placed(v, pi))
+    {
+        return LITRYN_OK;
+    }
+    const litryn_glyph_geometry_page *p = &v->pages[pi];
+    const litryn_glyph_geometry_line *prior =
+        b->prior.lines && litryn_glyph_geometry_built(v, pi) ? b->prior.lines[pi] : NULL;
+    if (!prior || b->verify_pages)
+    {
+        TRY(set_lines(b, p));
+    }
+    if (prior)
+    {
+        TRY(place_prior(b, p, prior));
+        /* Verification does the work too, without changing which placement
+         * the display was able to keep. */
+        ((litryn_glyph_geometry_page *)v->pages)[pi].held = true;
+        if (!b->verify_pages)
+        {
+            ++b->work.taken_pages;
+            ++b->work.counted.copied;
+        }
+    }
+    ((bool *)v->unplaced)[pi] = false;
+    size_t cluster = p->first_cluster;
+    for (size_t li = p->first_line; li < p->first_line + p->line_count; ++li)
+    {
+        litryn_glyph_geometry_line *line = (litryn_glyph_geometry_line *)v->lines + li;
+        line->first_cluster = cluster;
+        line->first_glyph = p->first_glyph;
+        cluster += line->cluster_count;
+    }
+    return cluster == p->first_cluster + p->cluster_count ? LITRYN_OK
+                                                          : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+/* How each turned line holding no cluster stands (litryn_glyph_geometry_view.empty_turns). */
+static litryn_result empty_turns(builder *b)
+{
+    litryn_glyph_geometry_view *v = &b->result->view;
+    size_t count = 0;
+    for (size_t li = 0; b->turned && li < v->line_count; ++li)
+    {
+        count += v->lines[li].turned && !v->lines[li].cluster_count;
+    }
+    if (!count)
+    {
+        return LITRYN_OK;
+    }
+    void *storage = NULL;
+    TRY(allocate(b->result->allocator, count, sizeof(litryn_glyph_line_turn),
+                 _Alignof(litryn_glyph_line_turn), &storage));
+    litryn_glyph_line_turn *out = storage;
+    v->empty_turns = out;
+    v->empty_turn_count = count;
+    for (size_t li = 0; li < v->line_count; ++li)
+    {
+        const litryn_glyph_geometry_line *line = &v->lines[li];
+        if (!line->turned || line->cluster_count)
+        {
+            continue;
+        }
+        out->line = li;
+        if (b->line_path && b->line_path[li] != SIZE_MAX)
+        {
+            const litryn_publishing_flow_column *column = &b->flow.columns[b->line_path[li]];
+            litryn_layout_unit anchor;
+            TRY(anchor_line(b, line, column->path.align, &anchor));
+            TRY(path_turn(b, column, line->inline_origin, anchor, &out->turn));
+        }
+        else
+        {
+            TRY(cell_turn(&b->line_cell[li], line->inline_origin, line->baseline, &out->turn));
+        }
+        ++out;
+    }
+    return LITRYN_OK;
+}
+
+/* Where a drop cap stands (LANGUAGE §4) on input line `line`, which is its composition line and its
+ * block layout's (topology), on page `page`, when it is the cap's first (*cap): how far
+ * its glyphs stand back from the line's start edge, and how far below its baseline. */
+static litryn_result cap_place(builder *b, size_t line, size_t page, bool *cap,
+                               litryn_layout_unit *shift, litryn_layout_unit *drop)
+{
+    *cap = false;
+    *shift = *drop = 0;
+    if (!b->cap_count)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_line_geometry_line g = litryn_line_geometry_line_at(b->geometry_reader, line);
+    size_t ordinal;
+    unsigned lines;
+    litryn_layout_unit rest;
+    TRY(line_cap(b, line, g.paragraph, &lines, &ordinal, &rest));
+    *cap = lines && !ordinal;
+    if (!*cap)
+    {
+        return LITRYN_OK;
+    }
+    litryn_glyph_line_input input;
+    TRY(litryn_glyph_inputs_read(&b->inputs, line, &input));
+    const litryn_line_compose_line l = input.line;
+    REQUIRE(l.paragraph < b->shaped.paragraph_count);
+    const bool rtl =
+        (litryn_typesetting_paragraph_at(&b->shaped, l.paragraph).base_level & 1u) != 0;
+    TRY(line_offset(b, page, line, &input, rtl, shift));
+    if (rtl)
+    {
+        TRY(add(*shift, litryn_tracking_line_at(&b->tracking, line).final_advance, shift));
+        TRY(subtract(*shift, l.max_inline_advance, shift));
+    }
+    const litryn_layout_unit pitch = record(b, l.paragraph)->setup.cap.pitch;
+    REQUIRE(pitch > 0 && pitch <= INT64_MAX / (int64_t)lines);
+    *drop = (int64_t)(lines - 1) * pitch;
+    return LITRYN_OK;
+}
+
+/* The glyphs a line can hold: its composition's (a suppressed cluster's emit none). */
+static size_t line_glyph_bound(const builder *b, const litryn_line_compose_line *l)
+{
+    size_t n = 0;
+    for (size_t ri = l->first_run; ri < l->first_run + l->run_count; ++ri)
+    {
+        n += litryn_line_compose_run_at(&b->composed, ri).record->glyph_count;
+    }
+    return n;
+}
+
+/* A placed line's clusters and glyphs into the run being made, counted and standing from the line's
+ * own first ones, inline origin and baseline (litryn_run_scratch_begin_line). */
+static litryn_result emit_line(builder *b, size_t li)
+{
+    litryn_run_scratch *s = &b->scratch;
+    const litryn_glyph_geometry_line *out = &b->result->view.lines[li];
+    const size_t ci_line = out->composition_line;
+    const litryn_line_compose_line l_at = litryn_line_compose_line_at(&b->composed, ci_line);
+    const litryn_line_compose_line *l = &l_at;
+    TRY(litryn_glyph_inputs_read(&b->inputs, ci_line, NULL));
+    TRY(litryn_run_scratch_begin_line(s, l->visual_cluster_count, line_glyph_bound(b, l)));
+    const size_t first_glyph = s->draw_count;
+    int64_t natural = 0;
+    int64_t effective = 0;
+    TRY(line_facts(b, ci_line));
+    TRY(fragments(b, ci_line, &natural, &effective));
+    /* Fixed letter spacing (LANGUAGE §6): after each tracked cluster but its line's last, on its
+     * logical after side, in every width since composition and never scaled. */
+    litryn_layout_unit fixed_total = 0;
+    size_t fixed_last = SIZE_MAX;
+    TRY(litryn_fixed_tracking_line(&b->composed, l->first_run, l->run_count, &fixed_total,
+                                   &fixed_last));
+    int64_t fixed_sum = 0;
+    for (size_t ri = l->first_run; fixed_total && ri < l->first_run + l->run_count; ++ri)
+    {
+        const litryn_line_compose_run_ref r_ref = litryn_line_compose_run_at(&b->composed, ri);
+        const litryn_line_compose_run *r = r_ref.record;
+        for (size_t ci = r_ref.first_cluster; ci < r_ref.first_cluster + r->cluster_count; ++ci)
+        {
+            cluster_fact *f = fact(b, ci);
+            REQUIRE(f);
+            TRY(litryn_fixed_tracking_cluster(&b->composed, ci, fixed_last, &f->fixed));
+            REQUIRE(!f->fixed || !f->suppressed);
+            f->rtl = (r->level & 1u) != 0;
+            TRY(add(fixed_sum, f->fixed, &fixed_sum));
+        }
+    }
+    REQUIRE(fixed_sum == fixed_total);
+    TRY(add(natural, fixed_total, &natural));
+    TRY(add(effective, fixed_total, &effective));
+    /* Desired spacing (LANGUAGE §6): each cluster's again, from its line's runs, a suppressed
+     * space taking none; together they are what composition added to the line's width. */
+    int64_t desired_sum = 0;
+    if (l->run_count)
+    {
+        const litryn_line_compose_run_ref back_ref =
+            litryn_line_compose_run_at(&b->composed, l->first_run + l->run_count - 1);
+        const litryn_line_compose_run *back = back_ref.record;
+        const size_t line_end = l->run_count ? back_ref.first_cluster + back->cluster_count : 0;
+        for (size_t ri = l->first_run; ri < l->first_run + l->run_count; ++ri)
+        {
+            const litryn_line_compose_run_ref r_ref = litryn_line_compose_run_at(&b->composed, ri);
+            const litryn_line_compose_run *r = r_ref.record;
+            if (!r->desired.word && !r->desired.letter)
+            {
+                continue;
+            }
+            for (size_t ci = r_ref.first_cluster; ci < r_ref.first_cluster + r->cluster_count; ++ci)
+            {
+                cluster_fact *f = fact(b, ci);
+                REQUIRE(f);
+                TRY(litryn_desired_cluster(&b->composed, ci, line_end, f->suppressed,
+                                           &f->desired_word, &f->desired_letter));
+                f->rtl = (r->level & 1u) != 0;
+                TRY(add(desired_sum, f->desired_word, &desired_sum));
+                TRY(add(desired_sum, f->desired_letter, &desired_sum));
+            }
+        }
+    }
+    REQUIRE(desired_sum == l->desired_advance);
+    TRY(add(natural, desired_sum, &natural));
+    TRY(add(effective, desired_sum, &effective));
+    int64_t pen = 0;
+    int64_t words = 0;
+    int64_t tracks = 0;
+    int64_t shapes = 0;
+    /* A drop cap (LANGUAGE §4) stands at its first line's start edge, whatever the line's
+     * placement or fitting, on the baseline its lines less one pitch below. A right-to-left
+     * paragraph's cap is its line's last cluster on the page (its first letters, at its level):
+     * its end moves to the measure's right end, where the line ends at its final advance. */
+    bool cap = false;
+    litryn_layout_unit cap_shift = 0;
+    litryn_layout_unit cap_drop = 0;
+    TRY(cap_place(b, ci_line, out->page, &cap, &cap_shift, &cap_drop));
+    const litryn_line_compose_run *run = NULL;
+    litryn_layout_unit baseline = 0;
+    for (size_t vi = 0; vi < l->visual_cluster_count; ++vi)
+    {
+        size_t ci = litryn_line_compose_visual_at(&b->composed, l->first_visual_cluster + vi);
+        const cluster_fact *f = fact(b, ci);
+        REQUIRE(f);
+        litryn_glyph_geometry_cluster cluster = {.source_cluster = narrow(b, ci),
+                                                 .visual_ordinal = narrow(b, vi),
+                                                 .inline_start = pen,
+                                                 .shape_advance = f->shape,
+                                                 .word_space_delta = f->word_delta,
+                                                 .math_glue_delta = f->math_delta,
+                                                 .tracking_delta = f->tracking_delta,
+                                                 .fixed_tracking = f->fixed,
+                                                 .desired_word_space = f->desired_word,
+                                                 .desired_letter_spacing = f->desired_letter,
+                                                 .suppressed = f->suppressed,
+                                                 .display_empty = f->display_empty,
+                                                 .first_glyph =
+                                                     narrow(b, s->draw_count - first_glyph)};
+        bool capital = false;
+        if (f->suppressed)
+        {
+            REQUIRE(!f->word && !f->tracked && !f->shape);
+            ++b->work.suppressed_clusters;
+            b->work.suppressed_glyphs += f->glyph_count;
+        }
+        else if (!f->display_empty)
+        {
+            capital = cap && f->run->drop_cap;
+            if (f->run != run)
+            {
+                /* The run shares a prose script's shift (LANGUAGE §12), the baseline shift (§6)
+                 * and, for a drop cap, its drop below the line (§4). */
+                run = f->run;
+                litryn_layout_unit raised;
+                TRY(litryn_layout_raise(run->key.size, run->key.shift, run->key.baseline_shift,
+                                        &raised));
+                TRY(subtract(capital ? cap_drop : 0, raised, &baseline));
+                ++b->work.baseline_calculations;
+            }
+            if (capital)
+            {
+                TRY(subtract(cluster.inline_start, cap_shift, &cluster.inline_start));
+            }
+            /* A right-to-left cluster's spacing is on its left, before its glyphs. */
+            const litryn_layout_unit start = cluster.inline_start;
+            if (f->rtl)
+            {
+                TRY(add(cluster.inline_start, f->fixed, &cluster.inline_start));
+                TRY(add(cluster.inline_start, f->desired_letter, &cluster.inline_start));
+            }
+            TRY(emit_glyphs(b, f, &cluster, baseline));
+            cluster.inline_start = start;
+            ++b->work.effective_clusters;
+        }
+        if (f->display_empty)
+        {
+            ++b->work.empty_display_clusters;
+        }
+        if (f->shape < 0)
+        {
+            ++b->work.backtracking_clusters;
+        }
+        TRY(add(pen, f->shape, &pen));
+        TRY(add(pen, f->word_delta, &pen));
+        TRY(add(pen, f->math_delta, &pen));
+        TRY(add(pen, f->tracking_delta, &pen));
+        TRY(add(pen, f->fixed, &pen));
+        TRY(add(pen, f->desired_word, &pen));
+        TRY(add(pen, f->desired_letter, &pen));
+        TRY(add(words, f->word_delta, &words));
+        TRY(add(words, f->math_delta, &words)); /* Justification's applied adjustment holds both. */
+        TRY(add(tracks, f->tracking_delta, &tracks));
+        TRY(add(shapes, f->shape, &shapes));
+        cluster.inline_end = pen;
+        if (capital)
+        {
+            TRY(subtract(cluster.inline_end, cap_shift, &cluster.inline_end));
+        }
+        s->clusters[s->cluster_count++] = (litryn_text_display_cluster){.geometry = cluster};
+    }
+    const litryn_justification_line j_line =
+        litryn_justification_line_at(&b->inputs.spacing, ci_line);
+    const litryn_justification_line *j = &j_line;
+    const litryn_font_expansion_line e_line =
+        litryn_font_expansion_line_at(&b->inputs.expansion, ci_line);
+    const litryn_font_expansion_line *e = &e_line;
+    const litryn_tracking_line t_read = litryn_tracking_read_line(&b->tracking, ci_line, e);
+    const litryn_tracking_line *t = &t_read;
+    int64_t justified;
+    int64_t expanded;
+    int64_t tracked;
+    int64_t expansion_sum = 0;
+    for (size_t i = e->first_adjustment; i < e->first_adjustment + e->adjustment_count; ++i)
+    {
+        TRY(add(expansion_sum,
+                litryn_font_expansion_adjustment_at(&b->inputs.expansion, i).advance_delta,
+                &expansion_sum));
+    }
+    TRY(add(effective, words, &justified));
+    TRY(add(justified, expansion_sum, &expanded));
+    TRY(add(expanded, tracks, &tracked));
+    REQUIRE(natural == l->natural_advance && natural == j->natural_advance &&
+            effective == j->effective_natural_advance);
+    REQUIRE(justified == j->final_advance && words == j->applied_adjustment);
+    REQUIRE(e->justified_advance == justified && expanded == e->final_advance &&
+            expansion_sum == e->applied_expansion);
+    REQUIRE(t->expansion_final_advance == expanded && tracked == t->final_advance &&
+            tracks == t->applied_tracking);
+    int64_t expected_shapes;
+    TRY(add(effective, expansion_sum, &expected_shapes));
+    TRY(subtract(expected_shapes, fixed_total, &expected_shapes));
+    TRY(subtract(expected_shapes, desired_sum, &expected_shapes));
+    REQUIRE(shapes == expected_shapes && pen == t->final_advance);
+    if (b->line_path && b->line_path[li] != SIZE_MAX)
+    {
+        TRY(bend(b, out, &b->flow.columns[b->line_path[li]]));
+    }
+    if (b->line_cell && b->line_cell[li].turn)
+    {
+        TRY(turn_cell(b, out, &b->line_cell[li]));
+    }
+    litryn_run_scratch_end_line(s);
+    if (l->visual_cluster_count > b->work.peak_clusters_per_line)
+    {
+        b->work.peak_clusters_per_line = l->visual_cluster_count;
+    }
+    if (s->draw_count - first_glyph > b->work.peak_glyphs_per_line)
+    {
+        b->work.peak_glyphs_per_line = s->draw_count - first_glyph;
+    }
+    ++b->work.counted.made;
+    return LITRYN_OK;
+}
+
+/* A decided page's clusters numbered after those decided before it. */
+static litryn_result number_page(builder *b, litryn_glyph_geometry_page *p)
+{
+    litryn_glyph_geometry_line *lines = (litryn_glyph_geometry_line *)b->result->view.lines;
+    p->first_cluster = b->decided_clusters;
+    if (!litryn_glyph_geometry_page_placed(&b->result->view, p->input_page))
+    {
+        /* Counted as it was asked of take. */
+        REQUIRE(range(p->first_cluster, p->cluster_count, b->result->cluster_capacity));
+        return LITRYN_OK;
+    }
+    p->cluster_count = 0;
+    for (size_t li = p->first_line; li < p->first_line + p->line_count; ++li)
+    {
+        lines[li].first_cluster = b->decided_clusters + p->cluster_count;
+        REQUIRE(lines[li].first_cluster <= b->result->cluster_capacity &&
+                lines[li].cluster_count <= b->result->cluster_capacity - lines[li].first_cluster);
+        p->cluster_count += lines[li].cluster_count;
+    }
+    return LITRYN_OK;
+}
+
+/* Number the clusters and glyphs of page p and its placed lines. */
+static litryn_result fill_page(builder *b, litryn_glyph_geometry_page *p)
+{
+    litryn_glyph_geometry_view *v = &b->result->view;
+    litryn_glyph_geometry_line *lines = (litryn_glyph_geometry_line *)v->lines;
+    p->first_cluster = v->cluster_count;
+    p->first_glyph = v->glyph_count;
+    for (size_t li = p->first_line; li < p->first_line + p->line_count; ++li)
+    {
+        litryn_glyph_geometry_line *l = &lines[li];
+        REQUIRE(l->cluster_count <= b->result->cluster_capacity - v->cluster_count &&
+                l->glyph_count <= b->result->glyph_capacity - v->glyph_count);
+        l->first_cluster = v->cluster_count;
+        l->first_glyph = v->glyph_count;
+        v->cluster_count += l->cluster_count;
+        v->glyph_count += l->glyph_count;
+    }
+    p->cluster_count = v->cluster_count - p->first_cluster;
+    p->glyph_count = v->glyph_count - p->first_glyph;
+    return LITRYN_OK;
+}
+
+/* A built page after pages a completion built, its glyphs numbered after theirs: its lines' first
+ * glyphs move, its records held where they are. */
+static void renumber_page(builder *b, litryn_glyph_geometry_page *p)
+{
+    litryn_glyph_geometry_view *v = &b->result->view;
+    litryn_glyph_geometry_line *lines = (litryn_glyph_geometry_line *)v->lines;
+    const size_t moved_to = v->glyph_count;
+    const size_t moved_from = p->first_glyph;
+    p->first_glyph = moved_to;
+    for (size_t li = p->first_line; moved_to != moved_from && li < p->first_line + p->line_count;
+         ++li)
+    {
+        /* Its runs' records are relative to the line: they move with it. */
+        litryn_glyph_geometry_line *l = &lines[li];
+        l->first_glyph = l->first_glyph - moved_from + moved_to;
+    }
+    v->cluster_count += p->cluster_count;
+    v->glyph_count += p->glyph_count;
+}
+
+/* A pending page numbered after the pages before it: its clusters counted, no glyph. */
+static litryn_result pend_page(builder *b, litryn_glyph_geometry_page *p)
+{
+    litryn_glyph_geometry_view *v = &b->result->view;
+    litryn_glyph_geometry_line *lines = (litryn_glyph_geometry_line *)v->lines;
+    p->first_cluster = v->cluster_count;
+    p->first_glyph = v->glyph_count;
+    if (!litryn_glyph_geometry_page_placed(v, p->input_page))
+    {
+        REQUIRE(range(p->first_cluster, p->cluster_count, b->result->cluster_capacity));
+        v->cluster_count += p->cluster_count;
+        return LITRYN_OK;
+    }
+    for (size_t li = p->first_line; li < p->first_line + p->line_count; ++li)
+    {
+        litryn_glyph_geometry_line *l = &lines[li];
+        REQUIRE(l->cluster_count <= b->result->cluster_capacity - v->cluster_count);
+        l->first_cluster = v->cluster_count;
+        l->first_glyph = v->glyph_count;
+        l->glyph_count = 0;
+        v->cluster_count += l->cluster_count;
+    }
+    p->cluster_count = v->cluster_count - p->first_cluster;
+    p->glyph_count = 0;
+    return LITRYN_OK;
+}
+
+static litryn_result find_stop(builder *b)
+{
+    litryn_glyph_geometry_view *v = &b->result->view;
+    v->built_pages = v->page_count;
+    if (!b->stop)
+    {
+        return LITRYN_OK;
+    }
+    v->built_pages = 0; /* None while the stop is decided. */
+    litryn_glyph_geometry_result *r = b->result;
+    bool *pending = NULL;
+    TRY(allocate(r->allocator, v->page_count, sizeof(bool), _Alignof(bool), (void **)&pending));
+    if (pending)
+    {
+        memset(pending, 0, v->page_count * sizeof(bool));
+    }
+    size_t built = v->page_count;
+    litryn_result stopped =
+        b->stop(b->stop_user, v, &built, pending, b->prior.lines ? &b->prior : NULL);
+    stopped =
+        stopped == LITRYN_OK && built > v->page_count ? LITRYN_ERROR_INVALID_ARGUMENT : stopped;
+    size_t holes = 0;
+    for (size_t pi = 0; stopped == LITRYN_OK && pending && pi < built; ++pi)
+    {
+        holes += pending[pi];
+    }
+    if (stopped != LITRYN_OK || !holes)
+    {
+        litryn_deallocate(r->allocator, pending, v->page_count * sizeof(bool), _Alignof(bool));
+        pending = NULL;
+        TRY(stopped);
+    }
+    v->pending = pending;
+    v->built_pages = built;
+    return LITRYN_OK;
+}
+
+/* A paragraph boundary in the flow's line order. Empty paragraphs share a boundary.
+ * Block layout adds spacing but keeps the line geometry's paragraph and line numbers. */
+static size_t paragraph_boundary(builder *b, size_t paragraph)
+{
+    return paragraph == b->geometry.paragraph_count
+               ? b->geometry.line_count
+               : litryn_line_geometry_read_paragraph(b->geometry_reader, paragraph).first_line;
+}
+
+/* The pages holding lines of paragraphs [first, end) placed. */
+static litryn_result place_paragraphs(builder *b, size_t first, size_t end)
+{
+    const litryn_glyph_geometry_view *v = &b->result->view;
+    REQUIRE(first <= end && end <= b->geometry.paragraph_count);
+    size_t line = paragraph_boundary(b, first);
+    const size_t past = paragraph_boundary(b, end);
+    while (line < past)
+    {
+        const litryn_glyph_placed_range *r = litryn_glyph_geometry_placed(v, line);
+        if (!r)
+        {
+            break; /* Overset, as is every line after it. */
+        }
+        TRY(place_page(b, r->page));
+        line = r->composition + r->count;
+    }
+    return LITRYN_OK;
+}
+
+/* The lines the request reads beside built page pi's (litryn_glyph_geometry_places.together)
+ * placed. */
+static litryn_result place_together(builder *b, size_t pi)
+{
+    const litryn_glyph_geometry_view *v = &b->result->view;
+    if (!v->unplaced || !b->places.together)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_glyph_geometry_page *p = &v->pages[pi];
+    for (const litryn_glyph_placed_range *r = page_ranges(b, p); range_of(b, p, r); ++r)
+    {
+        /* A paragraph between its first and its last stands on it whole. */
+        const size_t edges[2] = {
+            litryn_line_compose_line_at(&b->composed, r->composition).paragraph,
+            litryn_line_compose_line_at(&b->composed, r->composition + r->count - 1).paragraph};
+        for (size_t k = 0; k < (edges[0] == edges[1] ? 1u : 2u); ++k)
+        {
+            size_t first = edges[k];
+            size_t end = edges[k];
+            TRY(b->places.together(b->places.user, edges[k], &first, &end));
+            REQUIRE(first == end || (first <= edges[k] && end > edges[k]));
+            TRY(first < end ? place_paragraphs(b, first, end) : LITRYN_OK);
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* The lines the request reads wherever they stand placed, and those before an overset line. */
+static litryn_result place_anywhere(builder *b)
+{
+    const litryn_glyph_geometry_view *v = &b->result->view;
+    if (!v->unplaced)
+    {
+        return LITRYN_OK;
+    }
+    for (size_t at = 0; b->places.anywhere && at < b->geometry.paragraph_count; ++at)
+    {
+        const size_t from = at;
+        TRY(b->places.anywhere(b->places.user, from, &at));
+        if (at >= b->geometry.paragraph_count)
+        {
+            break;
+        }
+        REQUIRE(at >= from);
+        TRY(place_paragraphs(b, at, at + 1));
+    }
+    return v->line_count && v->line_count < b->composed.line_count
+               ? place_page(b, v->placed[v->placed_count - 1].page)
+               : LITRYN_OK;
+}
+
+/* One stop after the full inventory. A pending page needs no placement
+ * decision until a built page reads it, or completion asks for it. */
+static litryn_result decide_pages(builder *b)
+{
+    litryn_glyph_geometry_view *v = &b->result->view;
+    TRY(find_stop(b));
+    for (size_t pi = 0; v->unplaced && pi < v->built_pages; ++pi)
+    {
+        TRY(litryn_glyph_geometry_built(v, pi) ? place_page(b, pi) : LITRYN_OK);
+    }
+    for (size_t pi = 0; v->unplaced && pi < v->built_pages; ++pi)
+    {
+        TRY(litryn_glyph_geometry_built(v, pi) ? place_together(b, pi) : LITRYN_OK);
+    }
+    return place_anywhere(b);
+}
+
+/* The runs of the result, run_count of them, released from `from` on. */
+static void release_runs(litryn_glyph_geometry_result *r, size_t from)
+{
+    for (size_t i = from; i < r->view.run_count; ++i)
+    {
+        litryn_run_record_drop(r->runs[i].record);
+    }
+    r->view.run_count = from < r->view.run_count ? from : r->view.run_count;
+}
+
+/* The origin of a composition line (litryn_line_origin). */
+static litryn_line_origin line_origin(const builder *b, size_t line)
+{
+    return litryn_line_compose_line_at(&b->composed, line).origin;
+}
+
+/* The range composition line `line` stands in, the last one read while it holds it; NULL for a
+ * line placed nowhere. */
+static const litryn_glyph_placed_range *range_at(builder *b, size_t line)
+{
+    const litryn_glyph_placed_range *r = b->at_range;
+    if (!r || line - r->composition >= r->count)
+    {
+        r = litryn_glyph_geometry_placed(&b->result->view, line);
+        b->at_range = r ? r : b->at_range;
+    }
+    return r;
+}
+
+/* The line placed from composition line `line`, SIZE_MAX for none. */
+static size_t line_of(builder *b, size_t line)
+{
+    const litryn_glyph_placed_range *r = range_at(b, line);
+    return r ? r->line + (line - r->composition) : SIZE_MAX;
+}
+
+/* The record of composition lines [first, first + count), each placed and emitted. */
+static litryn_result emit_run(builder *b, size_t first, size_t count, litryn_run_record **out)
+{
+    const litryn_glyph_geometry_view *v = &b->result->view;
+    REQUIRE(count && count <= LITRYN_RUN_LINES);
+    bool turned = false;
+    for (size_t k = 0; k < count; ++k)
+    {
+        /* A run reaching a pending page is made whole: that page's lines are placed. */
+        const litryn_glyph_placed_range *at = range_at(b, first + k);
+        REQUIRE(at);
+        TRY(place_page(b, at->page));
+        turned = turned || v->lines[line_of(b, first + k)].turned;
+    }
+    litryn_run_scratch_begin(&b->scratch, turned);
+    for (size_t k = 0; k < count; ++k)
+    {
+        TRY(emit_line(b, line_of(b, first + k)));
+    }
+    return litryn_run_record_make(b->result->run_allocator, &b->composed, first, b->paint,
+                                  b->paint ? b->paint->rule_limit - b->rules : 0, &b->scratch, out);
+}
+
+/* How a chunk of the runs holds its record: by reference. */
+static void run_hold(void *user, const void *record)
+{
+    (void)user;
+    litryn_run_record_hold(record);
+}
+
+static void run_drop(void *user, const void *record)
+{
+    (void)user;
+    litryn_run_record_drop(record);
+}
+
+static const litryn_driver_records run_records = {.hold = run_hold, .drop = run_drop};
+
+/* What a run's records read of where its lines stand: where a drop cap on its first line stands
+ * (cap_place), *reads false when none does. */
+static litryn_result run_reads(builder *b, size_t first, size_t count, litryn_layout_unit value[2],
+                               bool *reads)
+{
+    *reads = false;
+    value[0] = value[1] = 0;
+    for (size_t line = first; b->cap_count && line < first + count && !*reads; ++line)
+    {
+        const litryn_glyph_placed_range *at = range_at(b, line);
+        REQUIRE(at);
+        TRY(cap_place(b, line, at->page, reads, &value[0], &value[1]));
+    }
+    return LITRYN_OK;
+}
+
+/* A run's first composition line and its id (run_read). */
+typedef struct run_start
+{
+    litryn_u64 identity;
+    size_t line;
+} run_start;
+
+static int by_start(const void *x, const void *y)
+{
+    const run_start *a = x;
+    const run_start *c = y;
+    return (a->identity > c->identity) - (a->identity < c->identity);
+}
+
+/* The stage's read: what the whole run `name` reads now (run_reads), unknown where it stands
+ * whole nowhere. Its lines are found by the first line of each run, listed once a walk. */
+static litryn_result run_read(void *user, litryn_u64 name, const unsigned char **value,
+                              size_t *length, bool *known)
+{
+    builder *b = user;
+    const litryn_glyph_geometry_view *v = &b->result->view;
+    *known = false;
+    if (!b->starts_known)
+    {
+        litryn_vector_clear(&b->run_starts);
+        for (size_t line = 0; line < v->line_count; ++line)
+        {
+            const run_start at = {.identity = litryn_glyph_run_start(&b->composed, line),
+                                  .line = line};
+            if (at.identity)
+            {
+                TRY(litryn_vector_append(&b->run_starts, &at, 1));
+            }
+        }
+        if (b->run_starts.length > 1)
+        {
+            qsort(b->run_starts.data, b->run_starts.length, sizeof(run_start), by_start);
+        }
+        b->starts_known = true;
+    }
+    const run_start key = {.identity = name};
+    const run_start *at =
+        b->run_starts.length
+            ? bsearch(&key, b->run_starts.data, b->run_starts.length, sizeof(run_start), by_start)
+            : NULL;
+    size_t count;
+    if (!at || litryn_glyph_whole_run(&b->composed, v, at->line, &count) != name)
+    {
+        return LITRYN_OK;
+    }
+    bool reads;
+    TRY(run_reads(b, at->line, count, b->read_value, &reads));
+    *known = reads;
+    *value = (const unsigned char *)b->read_value;
+    *length = sizeof(b->read_value);
+    return LITRYN_OK;
+}
+
+static void run_shape(void *user, const litryn_driver_chunk *chunk, litryn_u64 *shape)
+{
+    (void)user;
+    const litryn_run_record *r = chunk->record;
+    *shape = r ? r->shape : 0;
+}
+
+static litryn_result run_equal(void *user, const litryn_driver_chunk *made,
+                               const litryn_driver_chunk *candidate, bool *equal)
+{
+    (void)user;
+    const litryn_run_record *x = made->record;
+    const litryn_run_record *y = candidate->record;
+    *equal = x && y ? litryn_run_record_equal(x, y) : !x && !y;
+    return LITRYN_OK;
+}
+
+/* A replacement can move a whole run within it or from an earlier
+ * replacement in this walk. Keep the record when every origin stands once in
+ * order, the run reads no placement and its glyphs are painted alike.
+ * An extra line continuing an origin over a break still needs a make. */
+static litryn_result retain_run(builder *b, litryn_driver_build *build,
+                                const litryn_driver_chunk *prior, size_t line, size_t count,
+                                bool *retained)
+{
+    *retained = false;
+    if (!prior->record || !prior->id || prior->read_count || prior->count[0] != count ||
+        !litryn_run_record_holds(prior->record, &b->composed, line, b->paint))
+    {
+        return LITRYN_OK;
+    }
+    const litryn_line_origin o = line_origin(b, line);
+    litryn_u32 start;
+    litryn_u32 finish;
+    litryn_line_origin_run(o.lines, o.index, &start, &finish);
+    bool reads = false;
+    litryn_layout_unit value[2];
+    TRY(run_reads(b, line, count, value, &reads));
+    if (reads || count != finish - start)
+    {
+        return LITRYN_OK;
+    }
+    if (b->verify_runs)
+    {
+        litryn_run_record *check = NULL;
+        TRY(emit_run(b, line, count, &check));
+        const bool same = litryn_run_record_equal(check, prior->record);
+        litryn_run_record_drop(check);
+        REQUIRE(same);
+    }
+    TRY(litryn_driver_build_retain(build, prior));
+    *retained = true;
+    return LITRYN_OK;
+}
+
+/* The stage's make: the chunks standing now where chunks [at, *end) of the walked sequence stood,
+ * from the line its bases give, to the line starting a run that sequence holds as a later chunk
+ * (*end raised to it) or the last line. A run some earlier chunk of the walk holds cannot stand
+ * here too: *made false. A chunk holds its run when one of its lines stands on a page whose runs
+ * hold records (records_page), or, made for the oracle, when the chunk it checks holds one. */
+static litryn_result run_make(void *user, litryn_driver_build *build, size_t at, size_t *end,
+                              unsigned why, const void *prefix, const size_t *bases, bool *made)
+{
+    builder *b = user;
+    (void)prefix;
+    const litryn_glyph_geometry_view *v = &b->result->view;
+    const litryn_driver_sequence *walked = b->walked;
+    const size_t chunks = walked ? litryn_driver_sequence_count(walked) : 0;
+    litryn_driver_chunk next = {.identity = 0};
+    if (*end < chunks)
+    {
+        TRY(litryn_driver_sequence_chunk(walked, *end, &next));
+    }
+    bool checked_record = false;
+    if (why & LITRYN_DRIVER_VERIFY)
+    {
+        litryn_driver_chunk checked;
+        TRY(litryn_driver_sequence_chunk(walked, at, &checked));
+        checked_record = checked.record != NULL;
+        if (checked_record &&
+            (bases[0] >= v->line_count ||
+             !litryn_run_record_holds(checked.record, &b->composed, bases[0], b->paint)))
+        {
+            /* Overset now: no line of it stands anywhere for its records to be made from. Or
+             * painted otherwise now: made again where a line of it is built (recordless). What it
+             * read is as it was: the walk has compared it (run_read). */
+            *made = true;
+            TRY(litryn_driver_build_chunk(build, checked.identity, checked.count, NULL));
+            for (size_t k = 0; k < checked.read_count; ++k)
+            {
+                const litryn_driver_read *r = &checked.reads[k];
+                TRY(litryn_driver_build_read(build, r->name, r->reader, checked.values + r->value,
+                                             r->length));
+            }
+            return litryn_driver_build_record(build, checked.record);
+        }
+    }
+    /* A walk of a sequence of these same lines (use_runs) makes again just the chunks it
+     * names, ending where the next one starts. */
+    size_t stop_line = SIZE_MAX;
+    if (b->same_lines && *end < chunks)
+    {
+        litryn_driver_chunk first;
+        TRY(litryn_driver_sequence_chunk(walked, at, &first));
+        stop_line = bases[0] + (next.base[0] - first.base[0]);
+    }
+    const bool walking = walked && !(why & LITRYN_DRIVER_VERIFY);
+    litryn_driver_cursor cursor = {0};
+    *made = true;
+    for (size_t line = bases[0]; line < b->composed.line_count && line < stop_line;)
+    {
+        if ((why & LITRYN_DRIVER_VERIFY) && line > bases[0])
+        {
+            return LITRYN_OK; /* The one chunk checked. */
+        }
+        size_t count;
+        const litryn_u64 identity = litryn_glyph_chunk_at(&b->composed, v, line, &count);
+        if (identity && identity == next.identity && !(why & LITRYN_DRIVER_VERIFY))
+        {
+            return LITRYN_OK;
+        }
+        /* The same old chunk answers whether to stop and whether a record can
+         * be taken inside the range. */
+        litryn_driver_chunk prior;
+        const bool found =
+            walking && litryn_driver_cursor_read_unique(walked, &cursor, identity, &prior);
+        const size_t held = found && (prior.index < at || prior.index >= *end) &&
+                                    !litryn_driver_build_named(build, prior.index)
+                                ? prior.index
+                                : SIZE_MAX;
+        if (held != SIZE_MAX && held >= *end)
+        {
+            *end = held;
+            return LITRYN_OK;
+        }
+        if (held != SIZE_MAX && held < at)
+        {
+            *made = false;
+            return LITRYN_OK;
+        }
+        const size_t counts[LITRYN_DRIVER_SPACES] = {count};
+        TRY(litryn_driver_build_chunk(build, identity, counts, NULL));
+        bool records = checked_record;
+        bool shared = false;
+        for (size_t k = 0; !(why & LITRYN_DRIVER_VERIFY) && k < count && !records; ++k)
+        {
+            const litryn_glyph_placed_range *stood = range_at(b, line + k);
+            records = stood && b->records_page[stood->page];
+            shared = shared || (stood && v->pages[stood->page].held);
+        }
+        /* Walking across a held page must keep the same record as skipping
+         * that page. It needs no new glyphs, but its lines still have names. */
+        const bool available = found && prior.index < *end &&
+                               (prior.index >= at || litryn_driver_build_displaced(build, &prior));
+        if (available && (records || shared))
+        {
+            bool retained = false;
+            TRY(retain_run(b, build, &prior, line, count, &retained));
+            if (retained)
+            {
+                line += count;
+                continue;
+            }
+        }
+        /* A deferred chunk keeps just its identity and line count. */
+        if (!records && available && !prior.record && !prior.read_count && prior.count[0] == count)
+        {
+            TRY(litryn_driver_build_retain(build, &prior));
+        }
+        if (records)
+        {
+            litryn_run_record *run = NULL;
+            TRY(emit_run(b, line, count, &run));
+            if (!(why & LITRYN_DRIVER_VERIFY) && run->rules)
+            {
+                b->rules += run->rules->count.values;
+            }
+            const litryn_result s = litryn_driver_build_record(build, run);
+            litryn_run_record_drop(run); /* The build holds it now, or it is gone. */
+            TRY(s);
+            /* A retained or displaced occurrence needs its own driver id. Deferred
+             * chunks carry no record or id. A line's name is independent of both. */
+            if (b->result->ids && !(why & LITRYN_DRIVER_VERIFY))
+            {
+                litryn_u64 id;
+                TRY(litryn_record_id_take(b->result->ids, &id));
+                TRY(litryn_driver_build_id(build, id));
+            }
+            bool reads;
+            litryn_layout_unit value[2];
+            TRY(run_reads(b, line, count, value, &reads));
+            if (reads && identity)
+            {
+                TRY(litryn_driver_build_read(build, identity, 0, value, sizeof(value)));
+            }
+        }
+        line += count;
+    }
+    /* Past the last line: every later chunk of the walked sequence is replaced. */
+    *end = stop_line == SIZE_MAX && !(why & LITRYN_DRIVER_VERIFY) && chunks > *end ? chunks : *end;
+    return LITRYN_OK;
+}
+
+static litryn_driver_stage runs_stage(builder *b)
+{
+    return (litryn_driver_stage){.user = b,
+                                 .read = run_read,
+                                 .make = run_make,
+                                 .shape = run_shape,
+                                 .equal = run_equal,
+                                 .verify = b->verify_runs};
+}
+
+/* Every chunk of the runs made, from the first line. */
+static litryn_result make_runs(builder *b, litryn_driver_sequence **out)
+{
+    litryn_driver_build build;
+    TRY(litryn_driver_build_init_records(&build, b->result->run_allocator, 0, NULL, &run_records,
+                                         NULL));
+    const litryn_driver_sequence *walked = b->walked;
+    b->walked = NULL;
+    size_t end = 0;
+    bool made = false;
+    const size_t bases[LITRYN_DRIVER_SPACES] = {0};
+    litryn_result s = run_make(b, &build, 0, &end, LITRYN_DRIVER_NAMED, NULL, bases, &made);
+    b->walked = walked;
+    s = s == LITRYN_OK ? litryn_driver_build_commit(&build, out) : s;
+    litryn_driver_build_destroy(&build);
+    return s;
+}
+
+/* A walk of `last` for the chunks `change` names; NULL in *out where it could not be made alone.
+ * Its work counted. */
+static litryn_result walk(builder *b, const litryn_driver_sequence *last,
+                          const litryn_vector *change, litryn_driver_sequence **out)
+{
+    const litryn_driver_change named = {.identities = change->data,
+                                        .count = change->length,
+                                        .positions = b->positions,
+                                        .position_count = b->position_count};
+    const litryn_driver_stage stage = runs_stage(b);
+    litryn_driver_report report;
+    b->walked = last;
+    b->starts_known = false;
+    litryn_result s = litryn_driver_walk(b->result->allocator, last, &named, &stage, &report, out);
+    b->walked = NULL;
+    TRY(s);
+    litryn_driver_report_count(&report, &b->work.counted);
+    b->work.runs_made += report.made;
+    b->work.runs_taken += report.taken;
+    b->work.runs_backdated += report.backdated;
+    return LITRYN_OK;
+}
+
+/* Composition lines [line, end), standing where chunks [at, to) of the last runs stood. */
+typedef struct run_span
+{
+    size_t line, end, at, to;
+} run_span;
+
+/* The chunks of the last runs made again, appended to the positions, of a span's: each the lines
+ * hold no more, each held over more or fewer lines, those the lines hold in another order, and the
+ * one before each run or anonymous stretch the last runs do not hold (the first where none stands
+ * before it), which the walk makes on from. Every other chunk is the lines' own, in their order:
+ * its run's id proves its lines the ones it was made of. `through` is room for the span's chunks
+ * among the positions, zeroed, no earlier than the next one. */
+static litryn_result change_over(builder *b, const run_span *span, size_t *through)
+{
+    /* Per chunk, one past itself when it is kept, further when it opens a replacement ending
+     * there, and zero when it is made again. The names of whole runs are unique, so a run that
+     * moved marks its old place directly, and no order needs sorting. */
+    size_t line = span->line;
+    const size_t end = span->end;
+    const size_t at = span->at;
+    const size_t to = span->to;
+    litryn_driver_cursor cursor = {0};
+    size_t before = SIZE_MAX;   /* The chunk held last. */
+    size_t furthest = SIZE_MAX; /* The furthest of those held. */
+    bool first = false;
+    for (size_t count = 0; line < end; line += count)
+    {
+        const litryn_u64 id = litryn_glyph_chunk_at(&b->composed, &b->result->view, line, &count);
+        ++b->work.counted.compared;
+        litryn_driver_chunk was;
+        if (!litryn_driver_cursor_read_unique(b->last_runs, &cursor, id, &was) || was.index < at ||
+            was.index >= to)
+        {
+            first = first || before == SIZE_MAX;
+            if (before != SIZE_MAX && through[before - at] == before + 1)
+            {
+                through[before - at] = 0;
+            }
+            continue;
+        }
+        before = was.index;
+        if (furthest != SIZE_MAX && before <= furthest)
+        {
+            /* The two sides of a crossing form one replacement. Its records are kept by
+             * identity inside it. */
+            through[before - at] = furthest + 1;
+            continue;
+        }
+        furthest = before;
+        through[before - at] = was.count[0] == count ? before + 1 : 0;
+    }
+    if (first && to > at && through[0] == at + 1)
+    {
+        through[0] = 0;
+    }
+    size_t past = at;
+    for (size_t k = at; k < to; ++k)
+    {
+        ++b->work.counted.compared;
+        const size_t upto = through[k - at];
+        past = upto > k + 1 && upto > past ? upto : past;
+        if (!upto || k < past)
+        {
+            /* In place: no more are listed than were read. Naming their identities instead would
+             * have the driver search its index for the same positions. */
+            b->positions[b->position_count++] = k;
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* Whether the composition's patch (request.changed_lines) makes these lines of those the last runs
+ * hold, by their numbers. */
+static bool patch_fits(const builder *b)
+{
+    const litryn_edit_index *patch = &b->changed_lines;
+    size_t totals[LITRYN_DRIVER_SPACES];
+    litryn_driver_sequence_totals(b->last_runs, totals);
+    return (!patch->count || patch->range[patch->count - 1].end <= totals[0]) &&
+           totals[0] + litryn_edit_index_moved(patch, patch->count) == b->composed.line_count;
+}
+
+/* The spans of the patch's runs, each with the chunks standing at its ends; those that share a
+ * chunk are one. */
+static litryn_result changed_spans(const builder *b, litryn_vector *spans)
+{
+    const litryn_edit_index *patch = &b->changed_lines;
+    size_t totals[LITRYN_DRIVER_SPACES];
+    litryn_driver_sequence_totals(b->last_runs, totals);
+    for (size_t k = 0; k < patch->count; ++k)
+    {
+        const litryn_edit_range *r = &patch->range[k];
+        run_span s = {.end = b->composed.line_count,
+                      .to = litryn_driver_sequence_count(b->last_runs)};
+        litryn_driver_chunk c;
+        if (r->start == r->end && !r->length)
+        {
+            continue; /* No line is other. */
+        }
+        if (r->start)
+        {
+            s.at = litryn_driver_sequence_find(b->last_runs, 0, r->start - 1);
+            TRY(litryn_driver_sequence_chunk(b->last_runs, s.at, &c));
+            s.line = c.base[0] + litryn_edit_index_moved(patch, k);
+        }
+        if (r->end < totals[0])
+        {
+            s.to = litryn_driver_sequence_find(b->last_runs, 0, r->end) + 1;
+            TRY(litryn_driver_sequence_chunk(b->last_runs, s.to - 1, &c));
+            s.end = c.base[0] + c.count[0] + litryn_edit_index_moved(patch, k + 1);
+        }
+        run_span *last = spans->length ? (run_span *)spans->data + spans->length - 1 : NULL;
+        if (last && s.at < last->to)
+        {
+            last->end = s.end;
+            last->to = s.to;
+            continue;
+        }
+        TRY(litryn_vector_append(spans, &s, 1));
+    }
+    return LITRYN_OK;
+}
+
+/* What the walk of the last runs makes again: over the runs of the composition's patch
+ * (request.changed_lines) and the chunks standing at their ends, or over every line (`whole`),
+ * which finds the same. Outside the patch the lines and so their runs are the last ones, but for
+ * the runs of no origin (id 0), which name no lines and are made again wherever they stand, and the
+ * run the placed lines end within, whole no more: `names`. A line turned or upright now that was
+ * not is seen only over every line. */
+static litryn_result find_change(builder *b, bool whole, litryn_vector *names)
+{
+    const size_t composed = b->composed.line_count;
+    const litryn_u64 zero = 0;
+    TRY(litryn_vector_append(names, &zero, 1));
+    const size_t placed = b->result->view.line_count;
+    if (!whole && placed && placed < composed)
+    {
+        const litryn_u64 cut = litryn_line_origin_run_id(line_origin(b, placed));
+        TRY(cut && cut == litryn_line_origin_run_id(line_origin(b, placed - 1))
+                ? litryn_vector_append(names, &cut, 1)
+                : LITRYN_OK);
+    }
+    litryn_vector spans;
+    TRY(litryn_vector_init(&spans, b->result->allocator, sizeof(run_span), _Alignof(run_span)));
+    const run_span every = {.end = composed, .to = litryn_driver_sequence_count(b->last_runs)};
+    litryn_result s = whole ? litryn_vector_append(&spans, &every, 1) : changed_spans(b, &spans);
+    const run_span *span = spans.data;
+    size_t held = 0;
+    for (size_t k = 0; k < spans.length; ++k)
+    {
+        held += span[k].to - span[k].at;
+    }
+    s = s == LITRYN_OK ? allocate(b->result->allocator, held, sizeof(size_t), _Alignof(size_t),
+                                  (void **)&b->positions)
+                       : s;
+    b->positions_held = s == LITRYN_OK ? held : 0;
+    size_t at = 0;
+    for (size_t k = 0; s == LITRYN_OK && k < spans.length; ++k)
+    {
+        s = change_over(b, &span[k], b->positions + at);
+        at += span[k].to - span[k].at;
+    }
+    litryn_vector_destroy(&spans);
+    return s;
+}
+
+/* The composition lines whose pages need run records, a stretch at a time: ranges that follow one
+ * another there share one cursor, so a run crossing a page break is visited once. */
+typedef struct record_lines
+{
+    size_t range, first, end;
+} record_lines;
+
+static bool next_record_lines(const builder *b, record_lines *span)
+{
+    const litryn_glyph_geometry_view *v = &b->result->view;
+    span->first = span->end;
+    for (; span->range < v->placed_count; ++span->range)
+    {
+        const litryn_glyph_placed_range *r =
+            &v->placed[v->placed_order ? v->placed_order[span->range] : span->range];
+        if (!b->records_page[r->page])
+        {
+            if (span->first != span->end)
+            {
+                break;
+            }
+            continue;
+        }
+        if (span->first == span->end)
+        {
+            span->first = r->composition;
+        }
+        span->end = r->composition + r->count;
+    }
+    return span->first != span->end;
+}
+
+static litryn_result begin_runs(builder *b, const litryn_driver_sequence *s, size_t line,
+                                litryn_driver_cursor *cursor)
+{
+    ++b->work.run_seeks;
+    return litryn_driver_cursor_begin(s, litryn_driver_sequence_find(s, 0, line), cursor);
+}
+
+/* Whether a sequence stands for the lines: as many as composed, and each chunk holding a line of a
+ * page whose runs hold records (under verify, every chunk) a whole run of the composition's origins
+ * known by its id, or of lines starting none. */
+static litryn_result runs_stand(builder *b, const litryn_driver_sequence *s, bool *stands)
+{
+    const litryn_glyph_geometry_view *v = &b->result->view;
+    size_t totals[LITRYN_DRIVER_SPACES];
+    litryn_driver_sequence_totals(s, totals);
+    *stands = totals[0] == b->composed.line_count;
+    record_lines span = {.end = b->verify_runs ? b->composed.line_count : 0};
+    while (*stands && (b->verify_runs ? span.first < span.end : next_record_lines(b, &span)))
+    {
+        litryn_driver_cursor c;
+        TRY(begin_runs(b, s, span.first, &c));
+        litryn_driver_chunk chunk;
+        for (; *stands && litryn_driver_cursor_chunk(&c, &chunk) && chunk.base[0] < span.end;
+             litryn_driver_cursor_next(&c))
+        {
+            size_t count = 0;
+            const litryn_u64 id = litryn_glyph_whole_run(&b->composed, v, chunk.base[0], &count);
+            *stands = chunk.count[0] && chunk.identity == id && (!id || count == chunk.count[0]);
+        }
+        span.first = b->verify_runs ? span.end : span.first;
+    }
+    return LITRYN_OK;
+}
+
+/* Whether a chunk of the runs holds a record of the last ones, whose run its identity finds
+ * wherever it stood, that is painted otherwise now. One made here is theirs: a `single` one, which
+ * holds for no other layout. */
+static bool outdated(const builder *b, const litryn_driver_chunk *chunk, litryn_driver_cursor *last)
+{
+    litryn_driver_chunk was;
+    return b->last_runs &&
+           !litryn_run_record_holds(chunk->record, &b->composed, chunk->base[0], b->paint) &&
+           litryn_driver_cursor_read_unique(b->last_runs, last, chunk->identity, &was) &&
+           was.record == chunk->record;
+}
+
+/* The chunks of `s` holding a line of a page whose runs hold records but no record these lines
+ * have now: each one's identity appended to `names`, zero once for those known by zero. */
+static litryn_result recordless(builder *b, const litryn_driver_sequence *s, litryn_vector *names)
+{
+    size_t last = SIZE_MAX;
+    bool zero = false;
+    litryn_driver_cursor prior = {0};
+    record_lines span = {0};
+    while (next_record_lines(b, &span))
+    {
+        litryn_driver_cursor c;
+        TRY(begin_runs(b, s, span.first, &c));
+        litryn_driver_chunk chunk;
+        for (; litryn_driver_cursor_chunk(&c, &chunk) && chunk.base[0] < span.end;
+             litryn_driver_cursor_next(&c))
+        {
+            if (chunk.index != last && (chunk.identity || !zero) &&
+                (!chunk.record || outdated(b, &chunk, &prior)))
+            {
+                last = chunk.index;
+                zero = zero || !chunk.identity;
+                TRY(litryn_vector_append(names, &chunk.identity, 1));
+            }
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* The last runs' line that made composition line `line`, by its origin, or by that of the plan line
+ * it was kept from: SIZE_MAX for none, as where the origin's run was continued over a break. */
+static size_t origin_line(const builder *b, size_t line, litryn_driver_cursor *cursor)
+{
+    litryn_line_origin was = line_origin(b, line);
+    litryn_driver_chunk prior;
+    if (!litryn_driver_cursor_read_unique(b->last_runs, cursor, litryn_line_origin_run_id(was),
+                                          &prior))
+    {
+        was = (litryn_line_origin){
+            .making = was.kept_making, .index = was.kept_index, .lines = was.kept_lines};
+        if (!litryn_driver_cursor_read_unique(b->last_runs, cursor, litryn_line_origin_run_id(was),
+                                              &prior))
+        {
+            return SIZE_MAX;
+        }
+    }
+    litryn_u32 first;
+    litryn_u32 end;
+    litryn_line_origin_run(was.lines, was.index, &first, &end);
+    if (prior.count[0] != end - first)
+    {
+        return SIZE_MAX;
+    }
+    return prior.base[0] + (was.index - first);
+}
+
+typedef struct line_rows
+{
+    builder *b;
+    litryn_run_record *run;
+    size_t first;
+    litryn_driver_place prior;
+} line_rows;
+
+/* A held name cannot change. A line made afresh requires the complete
+ * comparison, wherever the driver found it. */
+static litryn_result line_stands(void *user, size_t was, size_t now, bool *stands)
+{
+    line_rows *rows = user;
+    builder *b = rows->b;
+    litryn_driver_place *p = &rows->prior;
+    *stands = false;
+    if (!litryn_driver_place_of(b->last_runs, p, 0, was) || !p->record)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_run_record *prior = p->record;
+    const size_t j = was - p->base[0];
+    const size_t k = now - rows->first;
+    REQUIRE(j < prior->line_count && k < rows->run->line_count);
+    const litryn_u64 name = prior->names[j];
+    ++b->work.counted.compared;
+    if (rows->run->names[k])
+    {
+        *stands = rows->run->names[k] == name;
+    }
+    else if (litryn_run_line_equal(rows->run, k, prior, j))
+    {
+        rows->run->names[k] = name;
+        *stands = true;
+    }
+    return LITRYN_OK;
+}
+
+/* The previous composition lines of this record's lines. A held run
+ * provides all of them. Otherwise supply the origins and let the row
+ * driver check only the changes that overlap this run. */
+static litryn_result name_lines(builder *b, const litryn_run_record *record, size_t first,
+                                size_t was, litryn_driver_cursor *cursor)
+{
+    if (record->single)
+    {
+        return LITRYN_OK;
+    }
+    /* Its names are all of a record written once it is made (litryn_run_record.names). */
+    litryn_run_record *run = (litryn_run_record *)(uintptr_t)record;
+    size_t previous[LITRYN_RUN_LINES];
+    if (b->last_runs && was == SIZE_MAX)
+    {
+        REQUIRE(run->line_count <= LITRYN_RUN_LINES);
+        for (size_t k = 0; k < run->line_count; ++k)
+        {
+            previous[k] = origin_line(b, first + k, cursor);
+        }
+        line_rows rows = {.b = b, .run = run, .first = first};
+        const litryn_row_matcher matcher = {.user = &rows, .stands = line_stands};
+        TRY(litryn_rows_match_range(&matcher, &b->changed_lines, first, first + run->line_count,
+                                    previous));
+    }
+    size_t unnamed = 0;
+    for (size_t k = 0; k < run->line_count; ++k)
+    {
+        if (b->last_runs)
+        {
+            const size_t li = line_of(b, first + k);
+            REQUIRE(li != SIZE_MAX);
+            b->result->taken_lines[li] = was == SIZE_MAX ? previous[k] : was + k;
+        }
+        unnamed += !run->names[k];
+    }
+    if (!unnamed || !b->result->ids)
+    {
+        return LITRYN_OK;
+    }
+    litryn_u64 name;
+    TRY(litryn_record_ids_take(b->result->ids, unnamed, &name));
+    for (size_t k = 0; k < run->line_count; ++k)
+    {
+        if (!run->names[k])
+        {
+            run->names[k] = name++;
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* Record `run` used by composition lines [first, first + run->line_count): appended to the view's
+ * runs (*use its index), held. */
+static litryn_result add_use(builder *b, size_t first, const litryn_run_record *run,
+                             litryn_u32 *use)
+{
+    litryn_glyph_geometry_result *r = b->result;
+    litryn_glyph_geometry_view *v = &r->view;
+    REQUIRE(v->run_count < UINT32_MAX);
+    if (v->run_count == r->run_capacity)
+    {
+        const size_t capacity = r->run_capacity ? 2 * r->run_capacity : 16;
+        REQUIRE(capacity <= SIZE_MAX / sizeof(*r->runs));
+        litryn_glyph_run_use *runs = NULL;
+        TRY(litryn_allocate(r->allocator, capacity * sizeof(*runs), _Alignof(litryn_glyph_run_use),
+                            (void **)&runs));
+        if (v->run_count)
+        {
+            memcpy(runs, r->runs, v->run_count * sizeof(*runs));
+        }
+        litryn_deallocate(r->allocator, r->runs, r->run_capacity * sizeof(*runs),
+                          _Alignof(litryn_glyph_run_use));
+        r->runs = runs;
+        r->run_capacity = capacity;
+        v->runs = runs;
+    }
+    litryn_run_record_hold(run);
+    r->runs[v->run_count] = (litryn_glyph_run_use){
+        .record = run, .bases = litryn_run_bases_at(&b->composed, first, run->line_count)};
+    *use = (litryn_u32)v->run_count++;
+    return LITRYN_OK;
+}
+
+/* The runs of `*s` holding the lines of the pages whose runs hold records (records_page) made
+ * where their record is none of these lines' (a second walk naming them), then each such line given
+ * its run (line_runs, the view's runs) and glyph count, and a run used the first time its lines'
+ * names (name_lines). */
+static litryn_result use_runs(builder *b, litryn_driver_sequence **s)
+{
+    litryn_glyph_geometry_result *r = b->result;
+    litryn_glyph_geometry_view *v = &r->view;
+    litryn_glyph_geometry_line *lines = (litryn_glyph_geometry_line *)v->lines;
+    litryn_vector names;
+    TRY(litryn_vector_init(&names, r->allocator, sizeof(litryn_u64), _Alignof(litryn_u64)));
+    litryn_result status = recordless(b, *s, &names);
+    if (status == LITRYN_OK && names.length)
+    {
+        litryn_driver_sequence *named = NULL;
+        b->same_lines = true;
+        status = walk(b, *s, &names, &named);
+        b->same_lines = false;
+        b->work.runs_named += names.length;
+        status = status == LITRYN_OK && !named ? LITRYN_ERROR_INVALID_ARGUMENT : status;
+        if (status == LITRYN_OK)
+        {
+            litryn_driver_sequence_drop(*s);
+            *s = named;
+        }
+    }
+    litryn_vector_destroy(&names);
+    TRY(status);
+    litryn_driver_cursor prior = {0};
+    record_lines span = {0};
+    while (next_record_lines(b, &span))
+    {
+        litryn_driver_cursor c;
+        TRY(begin_runs(b, *s, span.first, &c));
+        litryn_driver_chunk chunk;
+        for (; litryn_driver_cursor_chunk(&c, &chunk) && chunk.base[0] < span.end;
+             litryn_driver_cursor_next(&c))
+        {
+            const litryn_run_record *run = chunk.record;
+            REQUIRE(run && run->line_count == chunk.count[0]);
+            /* Its use: the one a line of it already holds, else a new one. */
+            litryn_u32 use = UINT32_MAX;
+            for (size_t k = 0; k < run->line_count && use == UINT32_MAX; ++k)
+            {
+                const size_t li = line_of(b, chunk.base[0] + k);
+                REQUIRE(li != SIZE_MAX);
+                const litryn_u32 held = r->line_runs[li].run;
+                use = held != UINT32_MAX && r->runs[held].record == run ? held : UINT32_MAX;
+            }
+            if (use == UINT32_MAX)
+            {
+                TRY(add_use(b, chunk.base[0], run, &use));
+                litryn_driver_chunk last;
+                const bool found =
+                    litryn_driver_cursor_read_unique(b->last_runs, &prior, chunk.identity, &last);
+                TRY(name_lines(b, run, chunk.base[0],
+                               found && last.record == run ? last.base[0] : SIZE_MAX, &prior));
+            }
+            const size_t from = chunk.base[0] > span.first ? chunk.base[0] : span.first;
+            const size_t to = chunk.base[0] + chunk.count[0] < span.end
+                                  ? chunk.base[0] + chunk.count[0]
+                                  : span.end;
+            for (size_t line = from; line < to; ++line)
+            {
+                const size_t k = line - chunk.base[0];
+                const size_t li = line_of(b, line);
+                r->line_runs[li] = (litryn_glyph_line_run){.run = use, .line = (litryn_u32)k};
+                REQUIRE(run->lines[k].cluster_count == lines[li].cluster_count);
+                lines[li].glyph_count = run->lines[k].draw_count;
+            }
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* The last runs walked with what changed (find_change): *out the sequence when it stands for the
+ * lines (runs_stand), else NULL. */
+static litryn_result walk_changed(builder *b, bool whole, litryn_driver_sequence **out)
+{
+    *out = NULL;
+    litryn_vector names;
+    TRY(litryn_vector_init(&names, b->result->allocator, sizeof(litryn_u64), _Alignof(litryn_u64)));
+    litryn_driver_sequence *s = NULL;
+    litryn_result status = find_change(b, whole, &names);
+    if (status == LITRYN_OK)
+    {
+        status = walk(b, b->last_runs, &names, &s);
+    }
+    litryn_deallocate(b->result->allocator, b->positions, b->positions_held * sizeof(size_t),
+                      _Alignof(size_t));
+    b->positions = NULL;
+    b->position_count = 0;
+    b->positions_held = 0;
+    litryn_vector_destroy(&names);
+    TRY(status);
+    bool stands = false;
+    status = s ? runs_stand(b, s, &stands) : LITRYN_OK;
+    if (status != LITRYN_OK || !stands)
+    {
+        litryn_driver_sequence_drop(s);
+        return status;
+    }
+    *out = s;
+    return LITRYN_OK;
+}
+
+/* The runs of every line (litryn_glyph_geometry_request.runs): walked from the request's, or
+ * made, and given to the lines of the pages built. What changed is read over every line where a
+ * line can be turned, and where the patch does not fit, counted (runs_rederived). A walk whose
+ * sequence does not stand for the lines (runs_stand) is made whole again, counted (runs_redone).
+ * The last two are defects verify refuses. */
+static litryn_result walk_runs(builder *b)
+{
+    litryn_glyph_geometry_result *r = b->result;
+    litryn_glyph_geometry_view *v = &r->view;
+    TRY(allocate(r->allocator, v->page_count, sizeof(bool), _Alignof(bool),
+                 (void **)&b->records_page));
+    for (size_t pi = 0; pi < v->page_count; ++pi)
+    {
+        b->records_page[pi] = litryn_glyph_geometry_built(v, pi) && !v->pages[pi].held;
+    }
+    if (b->last_runs)
+    {
+        TRY(allocate(r->allocator, v->line_count, sizeof(size_t), _Alignof(size_t),
+                     (void **)&r->taken_lines));
+        for (size_t li = 0; li < v->line_count; ++li)
+        {
+            r->taken_lines[li] = SIZE_MAX;
+        }
+        v->taken_lines = r->taken_lines;
+    }
+    litryn_driver_sequence *s = NULL;
+    if (b->last_runs && litryn_driver_sequence_count(b->last_runs))
+    {
+        /* A walk of no runs has none to take: the runs are made. */
+        const bool fits = patch_fits(b);
+        REQUIRE(fits || !b->verify_runs);
+        TRY(walk_changed(b, b->turned || !fits, &s));
+        b->work.runs_rederived += b->turned || !fits;
+        b->work.runs_redone += !s;
+        if (!s && b->verify_runs)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT; /* Verify proves a walk always stands. */
+        }
+    }
+    if (!s)
+    {
+        TRY(make_runs(b, &s));
+    }
+    litryn_result status = use_runs(b, &s);
+    /* Verify proves every run's id its own: no two lines of the composition share an origin. */
+    for (size_t i = 0; status == LITRYN_OK && b->verify_runs && i < litryn_driver_sequence_count(s);
+         ++i)
+    {
+        litryn_driver_chunk c;
+        status = litryn_driver_sequence_chunk(s, i, &c);
+        if (status == LITRYN_OK && c.identity && litryn_driver_sequence_named(s, c.identity) != i)
+        {
+            status = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    if (status != LITRYN_OK)
+    {
+        litryn_driver_sequence_drop(s);
+        return status;
+    }
+    r->sequence = s;
+    return LITRYN_OK;
+}
+
+/* Build the held pages' glyphs for the oracle alone. Publishing these records in the
+ * driver's sequence would give the next edit more origins under verification. */
+static litryn_result check_held(builder *b)
+{
+    litryn_glyph_geometry_result *r = b->result;
+    const litryn_glyph_geometry_view *v = &r->view;
+    for (size_t pi = 0; pi < v->page_count; ++pi)
+    {
+        b->records_page[pi] = v->pages[pi].held;
+    }
+    record_lines span = {0};
+    while (next_record_lines(b, &span))
+    {
+        litryn_driver_cursor c;
+        TRY(begin_runs(b, r->sequence, span.first, &c));
+        litryn_driver_chunk chunk;
+        for (; litryn_driver_cursor_chunk(&c, &chunk) && chunk.base[0] < span.end;
+             litryn_driver_cursor_next(&c))
+        {
+            const size_t first = chunk.base[0];
+            const size_t count = chunk.count[0];
+            litryn_run_record *run = NULL;
+            TRY(emit_run(b, first, count, &run));
+            litryn_u32 use;
+            const litryn_result s = add_use(b, first, run, &use);
+            litryn_run_record_drop(run);
+            TRY(s);
+            const litryn_run_record *held = v->runs[use].record;
+            const size_t from = first < span.first ? span.first : first;
+            for (size_t line = from; line < first + count && line < span.end; ++line)
+            {
+                const size_t k = line - first;
+                const size_t li = line_of(b, line);
+                REQUIRE(li < v->line_count &&
+                        held->lines[k].cluster_count == v->lines[li].cluster_count &&
+                        held->lines[k].draw_count == v->lines[li].glyph_count);
+                r->line_runs[li] = (litryn_glyph_line_run){.run = use, .line = (litryn_u32)k};
+            }
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* Every page decided: the runs walked (walk_runs), then every page numbered in order, those past
+ * the stop left pending. */
+static litryn_result fill_pages(builder *b)
+{
+    litryn_glyph_geometry_view *v = &b->result->view;
+    litryn_glyph_geometry_page *pages = (litryn_glyph_geometry_page *)v->pages;
+    TRY(walk_runs(b));
+    if (b->verify_pages)
+    {
+        TRY(check_held(b));
+    }
+    litryn_run_scratch_release(&b->scratch);
+    for (size_t pi = 0; pi < v->page_count; ++pi)
+    {
+        TRY(litryn_glyph_geometry_built(v, pi) ? fill_page(b, &pages[pi])
+                                               : pend_page(b, &pages[pi]));
+    }
+    return LITRYN_OK;
+}
+
+static size_t column_index(const builder *b, size_t at)
+{
+    return b->order ? b->order[at].column : at;
+}
+
+/* Where the composition's lines stand (litryn_glyph_geometry_view.placed): each flow column's or
+ * uniform page's lines a range, in line order. A flow's columns hold its placed lines in
+ * composition order, so its ranges in column order are in that order. */
+static litryn_result place_ranges(builder *b)
+{
+    litryn_glyph_geometry_result *r = b->result;
+    litryn_glyph_geometry_view *v = &r->view;
+    const size_t most = b->threaded ? b->flow.column_count : b->pages.page_count;
+    size_t count = 0;
+    for (size_t i = 0; i < most; ++i)
+    {
+        count += (b->threaded ? b->flow.columns[i].line_count : b->pages.pages[i].line_count) != 0;
+    }
+    if (!count)
+    {
+        return LITRYN_OK;
+    }
+    litryn_glyph_placed_range *ranges = NULL;
+    TRY(allocate(r->allocator, count, sizeof(*ranges), _Alignof(litryn_glyph_placed_range),
+                 (void **)&ranges));
+    v->placed = ranges;
+    v->placed_count = count;
+    /* Each column's range index, then the ranges in column order. */
+    size_t *order = NULL;
+    if (b->order)
+    {
+        TRY(allocate(r->allocator, count, sizeof(*order), _Alignof(size_t), (void **)&order));
+        v->placed_order = order;
+    }
+    size_t *at = NULL;
+    TRY(order ? allocate(r->allocator, most, sizeof(*at), _Alignof(size_t), (void **)&at)
+              : LITRYN_OK);
+    size_t line = 0;
+    for (size_t i = 0, k = 0; i < most; ++i)
+    {
+        const size_t ci = b->threaded ? column_index(b, i) : i;
+        const litryn_publishing_flow_column *column = b->threaded ? &b->flow.columns[ci] : NULL;
+        const size_t held = column ? column->line_count : b->pages.pages[i].line_count;
+        if (at)
+        {
+            at[ci] = held ? k : SIZE_MAX;
+        }
+        if (held)
+        {
+            ranges[k++] = (litryn_glyph_placed_range){
+                .composition = column ? column->first_line : b->pages.pages[i].first_line,
+                .line = line,
+                .count = held,
+                .page = column ? column->box.page : i,
+                .column = column ? ci : 0,
+                .frame = column ? column->box.frame : 0,
+                .flow = column && column->area_of ? LITRYN_PAGE_FLOW_NOTES : LITRYN_PAGE_FLOW_TEXT};
+        }
+        line += held;
+    }
+    for (size_t i = 0, k = 0; at && i < most; ++i)
+    {
+        if (at[i] != SIZE_MAX)
+        {
+            order[k++] = at[i];
+        }
+    }
+    litryn_deallocate(r->allocator, at, at ? most * sizeof(*at) : 0, _Alignof(size_t));
+    b->work.counted.walked += count;
+    return line == v->line_count ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+/* Number each page once. Where the stop can skip placement, its ranges
+ * already give the number of clusters each following page starts at. */
+static litryn_result add_page(builder *b, litryn_glyph_geometry_page *p)
+{
+    litryn_glyph_geometry_view *v = &b->result->view;
+    TRY(v->unplaced ? count_clusters(b, p) : set_lines(b, p));
+    TRY(number_page(b, p));
+    b->decided_clusters += p->cluster_count;
+    ((litryn_glyph_geometry_page *)v->pages)[p->input_page] = *p;
+    return LITRYN_OK;
+}
+
+/* The flow's pages in order, each holding its frames' columns' lines in paint order. */
+static litryn_result thread_pages(builder *b)
+{
+    const litryn_glyph_geometry_view *v = &b->result->view;
+    size_t line = 0;
+    size_t next = 0;
+    for (size_t page = 0; page < b->model.page_count; ++page)
+    {
+        litryn_glyph_geometry_page p = {.input_page = page, .first_line = line};
+        TRY(litryn_layout_from_length(
+            litryn_publishing_page_definition_at(b->model.order, page)->paper->height,
+            &p.block_extent));
+        REQUIRE(p.block_extent > 0);
+        for (; next < b->flow.column_count; ++next)
+        {
+            const litryn_publishing_flow_column *column = &b->flow.columns[column_index(b, next)];
+            if (column->box.page != page)
+            {
+                break;
+            }
+            REQUIRE(range(line, column->line_count, v->line_count));
+            line += column->line_count;
+        }
+        p.line_count = line - p.first_line;
+        p.blank = !p.line_count;
+        TRY(add_page(b, &p));
+    }
+    return line == v->line_count ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+static litryn_result uniform_pages(builder *b)
+{
+    for (size_t pi = 0; pi < b->pages.page_count; ++pi)
+    {
+        const litryn_pagination_page *in = &b->pages.pages[pi];
+        litryn_glyph_geometry_page p = {.input_page = pi,
+                                        .first_line = in->first_line,
+                                        .line_count = in->line_count,
+                                        .block_extent = in->block_extent,
+                                        .blank = in->blank,
+                                        .overfull = in->overfull};
+        TRY(add_page(b, &p));
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result build(builder *b)
+{
+    const litryn_glyph_geometry_view *v = &b->result->view;
+    TRY(b->threaded ? thread_pages(b) : uniform_pages(b));
+    TRY(decide_pages(b));
+    TRY(fill_pages(b));
+    TRY(empty_turns(b));
+    b->work.pages = v->page_count;
+    b->work.lines = v->line_count;
+    b->work.visual_clusters = v->cluster_count;
+    b->work.glyphs = v->glyph_count;
+    return LITRYN_OK;
+}
+
+void litryn_glyph_geometry_destroy(litryn_glyph_geometry_result *r)
+{
+    if (!r)
+    {
+        return;
+    }
+#define FREE(field, count, type) \
+    litryn_deallocate(r->allocator, (void *)r->view.field, (count) * sizeof(type), _Alignof(type))
+    FREE(pages, r->view.page_count, litryn_glyph_geometry_page);
+    FREE(lines, r->view.line_count, litryn_glyph_geometry_line);
+    FREE(placed, r->view.placed_count, litryn_glyph_placed_range);
+    if (r->view.placed_order)
+    {
+        FREE(placed_order, r->view.placed_count, size_t);
+    }
+    if (r->view.unplaced)
+    {
+        FREE(unplaced, r->view.page_count, bool);
+    }
+    if (r->taken_lines)
+    {
+        FREE(taken_lines, r->view.line_count, size_t);
+    }
+    if (r->view.empty_turns)
+    {
+        FREE(empty_turns, r->view.empty_turn_count, litryn_glyph_line_turn);
+    }
+#undef FREE
+    release_runs(r, 0);
+    litryn_driver_sequence_drop(r->sequence);
+    litryn_driver_sequence_drop(r->last_runs);
+    litryn_deallocate(r->allocator, r->runs, r->run_capacity * sizeof(*r->runs),
+                      _Alignof(litryn_glyph_run_use));
+    litryn_deallocate(r->allocator, r->line_runs, r->view.line_count * sizeof(*r->line_runs),
+                      _Alignof(litryn_glyph_line_run));
+    litryn_deallocate(r->allocator, r->line_path,
+                      r->line_path ? r->view.line_count * sizeof(size_t) : 0, _Alignof(size_t));
+    litryn_deallocate(r->allocator, r->line_cell,
+                      r->line_cell ? r->view.line_count * sizeof(cell_block) : 0,
+                      _Alignof(cell_block));
+    litryn_deallocate(r->allocator, (void *)r->view.pending,
+                      r->view.pending ? r->view.page_count * sizeof(bool) : 0, _Alignof(bool));
+    litryn_deallocate(r->allocator, r, sizeof(*r), _Alignof(litryn_glyph_geometry_result));
+}
+
+/* A builder of the request's inputs, nothing retrieved yet. */
+static builder builder_of(litryn_allocator a, const litryn_glyph_geometry_request *q)
+{
+    return (builder){.scratch = {.allocator = a},
+                     .paint = q->paint,
+                     .logical_start = q->logical_start,
+                     .record_at = q->record_at,
+                     .record_user = q->record_user,
+                     .record_has = q->record_at ? q->record_has : 0,
+                     .placements = q->placements,
+                     .placement_count = q->placement_count,
+                     .cap_count = q->record_at ? q->cap_count : 0,
+                     .check_inputs = !q->sparse || q->verify_pages,
+                     .verify_pages = q->verify_pages,
+                     .stop = q->stop,
+                     .stop_user = q->stop_user,
+                     .places = q->places,
+                     .last_runs = q->runs,
+                     .changed_lines = q->runs ? q->changed_lines : (litryn_edit_index){0},
+                     .verify_runs = q->verify_runs};
+}
+
+const litryn_driver_sequence *litryn_glyph_geometry_runs(const litryn_glyph_geometry_result *r)
+{
+    return r ? r->sequence : NULL;
+}
+
+litryn_result litryn_glyph_geometry_build(litryn_allocator a,
+                                          const litryn_glyph_geometry_request *q,
+                                          litryn_glyph_geometry_report *out)
+{
+    if (!q || ((q->pagination != NULL) == (q->flow != NULL)) || !out ||
+        !litryn_allocator_is_valid(a))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    builder b = builder_of(a, q);
+    TRY(retrieve(&b, q));
+    TRY(litryn_vector_init(&b.run_starts, a, sizeof(run_start), _Alignof(run_start)));
+    TRY(allocate(a, 1, sizeof(*b.result), _Alignof(litryn_glyph_geometry_result),
+                 (void **)&b.result));
+    b.result->allocator = a;
+    b.result->run_allocator = litryn_allocator_is_valid(q->run_allocator) ? q->run_allocator : a;
+    b.result->view.pagination = q->pagination;
+    b.result->view.flow = q->flow;
+    b.result->view.layout = b.threaded ? b.flow.layout : b.pages.layout;
+    const size_t page_count = b.threaded ? b.model.page_count : b.pages.page_count;
+    const size_t line_count = b.threaded ? b.flow.placed_lines : b.pages.line_count;
+    b.result->view.page_count = page_count;
+    b.result->view.line_count = line_count;
+    b.result->cluster_capacity = b.composed.cluster_count;
+    b.result->glyph_capacity = b.composed.glyph_count;
+    litryn_result status;
+#define ALLOCATE(field, count, type, unset) \
+    do \
+    { \
+        void *storage = NULL; \
+        status = allocate_records(a, count, sizeof(type), _Alignof(type), unset, &storage); \
+        if (status != LITRYN_OK) \
+            goto done; \
+        b.result->view.field = storage; \
+    } while (0)
+#define ALLOC(field, count, type) ALLOCATE(field, count, type, false)
+    ALLOC(pages, page_count, litryn_glyph_geometry_page);
+    /* Each written before it is read: with the page it is placed on. */
+    ALLOCATE(lines, line_count, litryn_glyph_geometry_line, true);
+    /* In which run each line's records are held. */
+    status = allocate_records(a, line_count, sizeof(litryn_glyph_line_run),
+                              _Alignof(litryn_glyph_line_run), true, (void **)&b.result->line_runs);
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    for (size_t i = 0; i < line_count; ++i)
+    {
+        b.result->line_runs[i] = (litryn_glyph_line_run){.run = UINT32_MAX};
+    }
+    b.result->view.line_runs = b.result->line_runs;
+    b.result->ids = q->ids;
+    const bool turned_cells = b.threaded && (b.record_has & LITRYN_PARAGRAPH_HAS_TURNED_CELL);
+    b.turned = b.threaded && (b.flow.chord_count || turned_cells);
+    b.result->view.turned = b.turned;
+    if (b.stop && q->sparse && !b.turned && b.blocks->line_count == b.composed.line_count)
+    {
+        status = allocate(a, page_count, sizeof(*b.prior.lines),
+                          _Alignof(const litryn_glyph_geometry_line *), (void **)&b.prior.lines);
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        for (size_t i = 0; i < page_count; ++i)
+        {
+            b.prior.lines[i] = NULL;
+        }
+        ALLOCATE(unplaced, page_count, bool, true);
+        if (page_count)
+        {
+            memset((bool *)b.result->view.unplaced, 1, page_count * sizeof(bool));
+        }
+    }
+    if (turned_cells)
+    {
+        status = allocate(a, line_count, sizeof(cell_block), _Alignof(cell_block),
+                          (void **)&b.line_cell);
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        if (b.line_cell)
+        {
+            memset(b.line_cell, 0, line_count * sizeof(cell_block));
+        }
+    }
+    if (b.threaded && b.flow.chord_count)
+    {
+        status = allocate(a, line_count, sizeof(size_t), _Alignof(size_t), (void **)&b.line_path);
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        for (size_t i = 0; i < line_count; ++i)
+        {
+            b.line_path[i] = SIZE_MAX;
+        }
+    }
+#undef ALLOC
+#undef ALLOCATE
+    status = topology(&b);
+    status = status == LITRYN_OK && b.threaded
+                 ? litryn_glyph_order_columns(a, &b.model, &b.flow, &b.order)
+                 : status;
+    status = status == LITRYN_OK ? place_ranges(&b) : status;
+    status = status == LITRYN_OK ? build(&b) : status;
+    if (status == LITRYN_OK && b.too_wide)
+    {
+        status = LITRYN_ERROR_LIMIT;
+    }
+    if (status == LITRYN_OK && (b.result->view.built_pages < page_count || b.result->view.pending))
+    {
+        b.result->line_path = b.line_path;
+        b.result->line_cell = b.line_cell;
+        b.result->turned = b.turned;
+        litryn_driver_sequence_hold(b.last_runs);
+        b.result->last_runs = b.last_runs;
+        b.line_path = NULL;
+        b.line_cell = NULL;
+    }
+done:
+    litryn_deallocate(a, b.line_cell, b.line_cell ? line_count * sizeof(cell_block) : 0,
+                      _Alignof(cell_block));
+    litryn_deallocate(a, b.line_path, b.line_path ? line_count * sizeof(size_t) : 0,
+                      _Alignof(size_t));
+    if (b.order)
+    {
+        litryn_deallocate(a, b.order, b.flow.column_count * sizeof(*b.order),
+                          _Alignof(litryn_glyph_column_position));
+    }
+    litryn_deallocate(a, b.facts, b.fact_capacity * sizeof(*b.facts), _Alignof(cluster_fact));
+    litryn_deallocate(a, b.prior.lines, b.prior.lines ? page_count * sizeof(*b.prior.lines) : 0,
+                      _Alignof(const litryn_glyph_geometry_line *));
+    litryn_vector_destroy(&b.run_starts);
+    litryn_deallocate(a, b.records_page, b.records_page ? page_count * sizeof(bool) : 0,
+                      _Alignof(bool));
+    litryn_run_scratch_release(&b.scratch);
+    if (status != LITRYN_OK)
+    {
+        litryn_glyph_geometry_destroy(b.result);
+        return status;
+    }
+    *out = (litryn_glyph_geometry_report){.result = b.result, .work = b.work};
+    return LITRYN_OK;
+}
+
+litryn_result litryn_glyph_geometry_complete(const litryn_glyph_geometry_request *q,
+                                             litryn_glyph_geometry_result *r, size_t pages,
+                                             const bool *kept)
+{
+    if (!q || !r || (q->pagination != NULL) == (q->flow != NULL) ||
+        q->pagination != r->view.pagination || q->flow != r->view.flow)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_glyph_geometry_view *v = &r->view;
+    const size_t to = pages < v->page_count ? pages : v->page_count;
+    /* Page pi is built now: pending, before `to` and not kept pending. */
+#define BUILDS(pi) (!litryn_glyph_geometry_built(v, (pi)) && (pi) < to && !(kept && kept[(pi)]))
+    size_t from = 0;
+    while (from < to && !BUILDS(from))
+    {
+        ++from;
+    }
+    if (from == to)
+    {
+        return LITRYN_OK;
+    }
+    builder b = builder_of(r->allocator, q);
+    b.stop = NULL;
+    /* The runs walked are the result's, and the last ones those it holds, which the request says
+     * what changed since. */
+    b.last_runs = r->last_runs;
+    b.changed_lines = q->changed_lines;
+    TRY(retrieve(&b, q));
+    REQUIRE((b.threaded ? b.model.page_count : b.pages.page_count) == v->page_count &&
+            (b.threaded ? b.flow.placed_lines : b.pages.line_count) == v->line_count &&
+            b.composed.cluster_count == r->cluster_capacity &&
+            b.composed.glyph_count == r->glyph_capacity && r->sequence);
+    b.result = r;
+    r->ids = q->ids;
+    b.line_path = r->line_path;
+    b.line_cell = r->line_cell;
+    b.turned = r->turned;
+    TRY(topology(&b));
+    litryn_glyph_geometry_page *page = (litryn_glyph_geometry_page *)v->pages;
+    litryn_glyph_geometry_line *line = (litryn_glyph_geometry_line *)v->lines;
+    for (size_t pi = from; pi < to; ++pi)
+    {
+        if (BUILDS(pi))
+        {
+            TRY(place_page(&b, pi));
+            TRY(place_together(&b, pi));
+        }
+    }
+    /* The pages as they stand, for a failure to put back, their lines' glyph numbers with them. */
+    const size_t first_line = page[from].first_line;
+    const size_t page_span = v->page_count - from;
+    const size_t counts[2] = {v->cluster_count, v->glyph_count};
+    const size_t runs_before = v->run_count;
+    litryn_glyph_geometry_page *saved_pages = NULL;
+    litryn_driver_sequence *runs = r->sequence;
+    litryn_driver_sequence_hold(runs);
+    litryn_result s =
+        litryn_vector_init(&b.run_starts, r->allocator, sizeof(run_start), _Alignof(run_start));
+    s = s == LITRYN_OK ? allocate(r->allocator, page_span, sizeof(*saved_pages),
+                                  _Alignof(litryn_glyph_geometry_page), (void **)&saved_pages)
+                       : s;
+    s = s == LITRYN_OK ? allocate(r->allocator, v->page_count, sizeof(bool), _Alignof(bool),
+                                  (void **)&b.records_page)
+                       : s;
+    if (s == LITRYN_OK)
+    {
+        if (page_span)
+        {
+            memcpy(saved_pages, page + from, page_span * sizeof(*saved_pages));
+        }
+        for (size_t pi = 0; pi < v->page_count; ++pi)
+        {
+            /* Only the pages built now are given runs: the others hold theirs. */
+            b.records_page[pi] = BUILDS(pi);
+        }
+        s = use_runs(&b, &runs);
+        litryn_run_scratch_release(&b.scratch);
+        v->cluster_count = page[from].first_cluster;
+        v->glyph_count = page[from].first_glyph;
+        for (size_t pi = from; s == LITRYN_OK && pi < v->page_count; ++pi)
+        {
+            if (litryn_glyph_geometry_built(v, pi))
+            {
+                renumber_page(&b, &page[pi]);
+                continue;
+            }
+            s = BUILDS(pi) ? fill_page(&b, &page[pi]) : pend_page(&b, &page[pi]);
+        }
+        s = s == LITRYN_OK && b.too_wide ? LITRYN_ERROR_LIMIT : s;
+        bool *now = (bool *)v->pending;
+        if (s == LITRYN_OK && !now && kept)
+        {
+            /* Pages kept pending before the old stop: flags of their own. */
+            s = allocate(r->allocator, v->page_count, sizeof(bool), _Alignof(bool), (void **)&now);
+            if (s == LITRYN_OK && now)
+            {
+                memset(now, 0, v->page_count * sizeof(bool));
+            }
+        }
+        if (s == LITRYN_OK)
+        {
+            const size_t built = to > v->built_pages ? to : v->built_pages;
+            size_t holes = 0;
+            for (size_t pi = 0; now && pi < built; ++pi)
+            {
+                /* Pending: kept so before `to`, else as it was. */
+                now[pi] = pi < to ? !litryn_glyph_geometry_built(v, pi) && kept && kept[pi]
+                                  : !litryn_glyph_geometry_built(v, pi);
+                holes += now[pi];
+            }
+            v->built_pages = built;
+            v->pending = now;
+            if (v->pending && !holes)
+            {
+                litryn_deallocate(r->allocator, (void *)v->pending, v->page_count * sizeof(bool),
+                                  _Alignof(bool));
+                v->pending = NULL;
+            }
+            if (v->built_pages == v->page_count && !v->pending)
+            {
+                /* Every page built: what pending pages were built from is released. */
+                litryn_deallocate(r->allocator, r->line_path,
+                                  r->line_path ? v->line_count * sizeof(size_t) : 0,
+                                  _Alignof(size_t));
+                litryn_deallocate(r->allocator, r->line_cell,
+                                  r->line_cell ? v->line_count * sizeof(cell_block) : 0,
+                                  _Alignof(cell_block));
+                r->line_path = NULL;
+                r->line_cell = NULL;
+                litryn_driver_sequence_drop(r->last_runs);
+                r->last_runs = NULL;
+            }
+            litryn_driver_sequence_drop(r->sequence);
+            r->sequence = runs;
+            runs = NULL;
+        }
+        else
+        {
+            if (now != v->pending)
+            {
+                litryn_deallocate(r->allocator, now, now ? v->page_count * sizeof(bool) : 0,
+                                  _Alignof(bool));
+            }
+            /* The lines given runs here hold none again. */
+            for (size_t li = first_line; li < v->line_count; ++li)
+            {
+                r->line_runs[li] =
+                    r->line_runs[li].run >= runs_before && r->line_runs[li].run != UINT32_MAX
+                        ? (litryn_glyph_line_run){.run = UINT32_MAX}
+                        : r->line_runs[li];
+            }
+            release_runs(r, runs_before);
+            for (size_t pi = from; pi < v->page_count; ++pi)
+            {
+                const litryn_glyph_geometry_page *was = &saved_pages[pi - from];
+                const bool built = litryn_glyph_geometry_built(v, pi);
+                for (size_t li = was->first_line; litryn_glyph_geometry_page_placed(v, pi) &&
+                                                  li < was->first_line + was->line_count;
+                     ++li)
+                {
+                    line[li].first_glyph =
+                        was->first_glyph +
+                        (built ? line[li].first_glyph - page[pi].first_glyph : 0);
+                    line[li].glyph_count = built ? line[li].glyph_count : 0;
+                }
+                page[pi] = *was;
+            }
+            v->cluster_count = counts[0];
+            v->glyph_count = counts[1];
+        }
+    }
+    litryn_driver_sequence_drop(runs);
+    litryn_deallocate(r->allocator, saved_pages, page_span * sizeof(*saved_pages),
+                      _Alignof(litryn_glyph_geometry_page));
+    litryn_deallocate(r->allocator, b.records_page,
+                      b.records_page ? v->page_count * sizeof(bool) : 0, _Alignof(bool));
+    litryn_deallocate(r->allocator, b.facts, b.fact_capacity * sizeof(*b.facts),
+                      _Alignof(cluster_fact));
+    litryn_vector_destroy(&b.run_starts);
+#undef BUILDS
+    return s;
+}
+
+litryn_result litryn_glyph_geometry_get(const litryn_glyph_geometry_result *r,
+                                        litryn_glyph_geometry_view *out)
+{
+    if (!r || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = r->view;
+    return LITRYN_OK;
+}
+
+/* Where line-space x of a bent line stands along its path (litryn_glyph_geometry_path_outline). */
+static litryn_result path_at(const litryn_publishing_path *path, int64_t left, int64_t x,
+                             int64_t *at)
+{
+    int64_t into;
+    TRY(subtract(x, left, &into));
+    return path->reversed ? subtract(path->end, into, at) : add(path->start, into, at);
+}
+
+/* Line-space (x, y) of a bent line onto its path (litryn_glyph_geometry_path_outline): at a vertex
+ * the mean of its images by the chords either side. */
+static litryn_result path_point(const litryn_publishing_path *path, const litryn_path_chord *chords,
+                                size_t count, int64_t left, int64_t anchor, int64_t x, int64_t y,
+                                int64_t out[2])
+{
+    int64_t at;
+    int64_t w;
+    TRY(path_at(path, left, x, &at));
+    TRY(subtract(y, anchor, &w));
+    /* The chord holding it, the later one at a vertex; then, at a vertex, the earlier one too
+     * (the chords before it, the last followed on to its end). */
+    size_t low = 0;
+    size_t high = count;
+    while (high - low > 1)
+    {
+        const size_t middle = low + (high - low) / 2;
+        if (chords[middle].start <= at)
+        {
+            low = middle;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    const bool vertex = low > 0 && chords[low].start == at;
+    int64_t image[2][2];
+    for (size_t side = 0; side < (vertex ? 2u : 1u); ++side)
+    {
+        int64_t point[2];
+        int64_t turn[2];
+        int64_t axes[4];
+        int64_t offset[2];
+        TRY(litryn_path_place(chords, side ? low : count, at, path->reversed, point, turn));
+        TRY(path_axes(path, point, turn, axes));
+        TRY(litryn_turn_apply(axes, 0, w, offset));
+        TRY(add(point[0], offset[0], &image[side][0]));
+        TRY(add(point[1], offset[1], &image[side][1]));
+    }
+    if (vertex)
+    {
+        litryn_turn_mean(image[0], image[1], out);
+    }
+    else
+    {
+        out[0] = image[0][0];
+        out[1] = image[0][1];
+    }
+    return LITRYN_OK;
+}
+
+/* y on the straight segment from (x0, y0) to (x1, y1) at x strictly between x0 and x1, truncated
+ * toward zero from y0. */
+static litryn_result segment_y(int64_t x0, int64_t y0, int64_t x1, int64_t y1, int64_t x,
+                               int64_t *out)
+{
+    if (y0 == y1)
+    {
+        *out = y0;
+        return LITRYN_OK;
+    }
+    int64_t dx;
+    int64_t dy;
+    int64_t into;
+    TRY(subtract(x1, x0, &dx));
+    TRY(subtract(y1, y0, &dy));
+    TRY(subtract(x, x0, &into));
+    const uint64_t a = dy < 0 ? 0 - (uint64_t)dy : (uint64_t)dy;
+    const uint64_t b = into < 0 ? 0 - (uint64_t)into : (uint64_t)into;
+    const uint64_t d = dx < 0 ? 0 - (uint64_t)dx : (uint64_t)dx;
+    /* floor(a b / d) by long division of the two-word product; b < d, so it is below a. */
+    const uint64_t a0 = a & 0xFFFFFFFFu;
+    const uint64_t a1 = a >> 32;
+    const uint64_t b0 = b & 0xFFFFFFFFu;
+    const uint64_t b1 = b >> 32;
+    const uint64_t p00 = a0 * b0;
+    const uint64_t p01 = a0 * b1;
+    const uint64_t p10 = a1 * b0;
+    const uint64_t middle = (p00 >> 32) + (p01 & 0xFFFFFFFFu) + (p10 & 0xFFFFFFFFu);
+    const uint64_t low = (p00 & 0xFFFFFFFFu) | (middle << 32);
+    const uint64_t high = a1 * b1 + (p01 >> 32) + (p10 >> 32) + (middle >> 32);
+    REQUIRE(b < d && high < d);
+    uint64_t rest = high;
+    uint64_t q = 0;
+    for (int bit = 63; bit >= 0; --bit)
+    {
+        const bool carry = rest >> 63;
+        rest = rest << 1 | (low >> bit & 1u);
+        q <<= 1;
+        if (carry || rest >= d)
+        {
+            rest -= d;
+            q |= 1u;
+        }
+    }
+    REQUIRE(q <= (uint64_t)INT64_MAX);
+    /* into and dx share a sign, so the step has dy's. */
+    return add(y0, dy < 0 ? -(int64_t)q : (int64_t)q, out);
+}
+
+/* The cuts of the straight segment from `from` to `to` (litryn_glyph_geometry_path_outline): a line
+ * to each vertex strictly between them, in the order it runs. */
+static litryn_result path_cuts(const litryn_publishing_path *path, const litryn_path_chord *chords,
+                               size_t count, int64_t left, int64_t anchor, const int64_t from[2],
+                               const int64_t to[2], litryn_vector *out)
+{
+    if (from[0] == to[0])
+    {
+        return LITRYN_OK;
+    }
+    const bool rightward = to[0] > from[0];
+    for (size_t c = 1; c < count; ++c)
+    {
+        const size_t k = rightward != path->reversed ? c : count - c;
+        int64_t x;
+        TRY(path->reversed ? subtract(path->end, chords[k].start, &x)
+                           : subtract(chords[k].start, path->start, &x));
+        TRY(add(left, x, &x));
+        if (rightward ? x <= from[0] || x >= to[0] : x >= from[0] || x <= to[0])
+        {
+            continue;
+        }
+        int64_t y;
+        int64_t at[2];
+        TRY(segment_y(from[0], from[1], to[0], to[1], x, &y));
+        TRY(path_point(path, chords, count, left, anchor, x, y, at));
+        const litryn_path_segment cut = {.verb = LITRYN_PATH_LINE, .x = {at[0]}, .y = {at[1]}};
+        TRY(litryn_vector_append(out, &cut, 1));
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_glyph_geometry_path_outline(const litryn_publishing_path *path,
+                                                 const litryn_path_chord *chords, size_t count,
+                                                 int64_t left, int64_t anchor,
+                                                 const litryn_path_segment *in, size_t in_count,
+                                                 litryn_vector *out)
+{
+    if (!path || !chords || !count || (!in && in_count) || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    static const size_t points[] = {1, 1, 2, 3, 0};
+    const size_t kept = out->length;
+    int64_t pen[2] = {0, 0};
+    int64_t start[2] = {0, 0};
+    litryn_result r = LITRYN_OK;
+    for (size_t i = 0; r == LITRYN_OK && i < in_count; ++i)
+    {
+        const litryn_path_segment *s = &in[i];
+        if ((unsigned)s->verb > LITRYN_PATH_CLOSE)
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+            break;
+        }
+        if (s->verb == LITRYN_PATH_LINE || s->verb == LITRYN_PATH_CLOSE)
+        {
+            const int64_t to[2] = {s->verb == LITRYN_PATH_LINE ? s->x[0] : start[0],
+                                   s->verb == LITRYN_PATH_LINE ? s->y[0] : start[1]};
+            r = path_cuts(path, chords, count, left, anchor, pen, to, out);
+        }
+        litryn_path_segment bent = {.verb = s->verb};
+        for (size_t k = 0; r == LITRYN_OK && k < points[s->verb]; ++k)
+        {
+            int64_t at[2];
+            r = path_point(path, chords, count, left, anchor, s->x[k], s->y[k], at);
+            if (r == LITRYN_OK)
+            {
+                bent.x[k] = at[0];
+                bent.y[k] = at[1];
+            }
+        }
+        r = r == LITRYN_OK ? litryn_vector_append(out, &bent, 1) : r;
+        if (s->verb == LITRYN_PATH_MOVE)
+        {
+            start[0] = s->x[0];
+            start[1] = s->y[0];
+        }
+        if (points[s->verb])
+        {
+            pen[0] = s->x[points[s->verb] - 1];
+            pen[1] = s->y[points[s->verb] - 1];
+        }
+        else
+        {
+            pen[0] = start[0];
+            pen[1] = start[1];
+        }
+    }
+    if (r != LITRYN_OK)
+    {
+        out->length = kept;
+    }
+    return r;
+}
