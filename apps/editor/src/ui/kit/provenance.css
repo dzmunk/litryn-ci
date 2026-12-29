@@ -1,0 +1,39 @@
+/* Where a field's value comes from, a short bar on the control's left edge (the mark stands first
+   in its row and the control overlaps its space): in the accent for a value written here, grey for
+   one a style, the document or a block round it gives, and for a default only while the pointer or
+   the keyboard is on it. */
+.kit-provenance {
+    order: -1;
+    position: relative;
+    z-index: 1;
+    margin-right: calc(var(--s-4) * -1);
+    flex: none;
+    width: var(--s-2);
+    height: var(--h-control);
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-1);
+    background: transparent;
+}
+.kit-provenance::after {
+    content: '';
+    display: block;
+    width: var(--s-1);
+    height: 60%;
+    margin: auto;
+    border-radius: var(--line-width);
+}
+.kit-provenance[data-origin='overridden']::after {
+    background: var(--c-accent);
+}
+.kit-provenance[data-origin='inherited']::after,
+.kit-provenance[data-origin='default']:is(:hover, :focus-visible)::after {
+    background: var(--c-fg-4);
+}
+.kit-provenance[data-origin='inherited']:hover::after {
+    background: var(--c-fg-3);
+}
+.kit-provenance[data-origin='overridden']:hover::after {
+    background: var(--c-accent-text);
+}
