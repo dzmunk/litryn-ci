@@ -1,0 +1,244 @@
+/* The language service over the session's own text: a request `litryn lsp` answers about an open
+ * file (app/language_service.h), answered from what the session has read of it already. */
+#include "editor_session_internal.h"
+#include "language_service.h"
+#include "library.h"
+
+/* The library the session's file is (EDITOR_APP "Library sessions"), as its last book has it, all
+ * zero for any other file. */
+static litryn_library_view own_library(const litryn_editor_session *s)
+{
+    const litryn_library_book *book = litryn_live_book(s->live);
+    const char *main = NULL;
+    const char *own = NULL;
+    litryn_live_book_paths(s->live, &main, &own);
+    const litryn_library_module *module =
+        book && book->library ? litryn_library_bank_find(litryn_live_libraries(s->live), own)
+                              : NULL;
+    return module ? litryn_library_module_view(module) : (litryn_library_view){0};
+}
+
+/* What the session's file names in its declarations, and in a book what the other files do. */
+static litryn_result read_written(litryn_editor_session *s, bool library)
+{
+    const litryn_library_book *book = litryn_live_book(s->live);
+    const size_t count = book && !library ? book->count : 0;
+    litryn_language_names names = {0};
+    litryn_result r = litryn_language_names_write(s->allocator, litryn_live_source(s->live),
+                                                  litryn_live_syntax(s->live), &names);
+    for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
+    {
+        const litryn_library_view file = litryn_library_module_view(book->files[i].module);
+        r = file.syntax && !book->files[i].used
+                ? litryn_language_names_write(s->allocator, file.source, file.syntax, &names)
+                : r;
+    }
+    if (r != LITRYN_OK)
+    {
+        litryn_language_names_destroy(&names);
+        return r;
+    }
+    litryn_language_scope_written(&s->names, &names);
+    return LITRYN_OK;
+}
+
+/* Reads what the file can name: in a library its own names, in any other the document's. One that
+ * has no graph now keeps the names it had of one. */
+static litryn_result read_names(litryn_editor_session *s)
+{
+    litryn_authored_source_entry entry;
+    litryn_publishing_report report = {0};
+    litryn_language_names names;
+    litryn_result r = litryn_authored_result_source(litryn_live_authored(s->live), 0, &entry);
+    r = r == LITRYN_OK ? litryn_live_publishing(s->live, &report) : r;
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    const litryn_library_view library = own_library(s);
+    const bool whole = !litryn_syntax_tree_diagnostic_count(litryn_live_syntax(s->live));
+    r = read_written(s, library.source != NULL);
+    if (r == LITRYN_OK && library.graph)
+    {
+        r = litryn_language_names_make(s->allocator, library.source, library.source_id,
+                                       library.authored, library.graph, &names);
+    }
+    else if (r == LITRYN_OK && !library.source && report.outcome == LITRYN_PUBLISHING_READY)
+    {
+        r = litryn_language_names_make(s->allocator, litryn_live_source(s->live), entry.id,
+                                       litryn_live_authored(s->live), report.result, &names);
+    }
+    else
+    {
+        litryn_publishing_report_destroy(&report);
+        return r;
+    }
+    litryn_publishing_report_destroy(&report);
+    if (r == LITRYN_OK)
+    {
+        litryn_language_scope_read(&s->names, &names, whole);
+    }
+    return r;
+}
+
+static litryn_result names_of(void *user, const litryn_language_scope **out)
+{
+    litryn_editor_session *s = user;
+    const litryn_u64 revision = litryn_live_get(s->live).revision;
+    const litryn_library_bank *files = litryn_live_libraries(s->live);
+    litryn_result r = LITRYN_OK;
+    if (s->names_revision != revision || s->names_files != litryn_library_bank_generation(files))
+    {
+        s->names_revision = 0;
+        r = read_names(s);
+        s->names_revision = r == LITRYN_OK ? revision : 0;
+        s->names_files = litryn_library_bank_generation(files);
+    }
+    *out = &s->names;
+    return r;
+}
+
+/* What `path` begins with after `folder`, once: a file's name, or a folder's with its "/". */
+static litryn_result list_path(const char *folder, const char *path, litryn_vector *out)
+{
+    const size_t within = strlen(folder);
+    const char *name = path + within;
+    if (strncmp(path, folder, within))
+    {
+        return LITRYN_OK;
+    }
+    const size_t part = strcspn(name, "/");
+    const size_t length = part + (name[part] == '/');
+    const char *known = out->data;
+    for (size_t at = 0; name[part] && at < out->length; at += strlen(known + at) + 1)
+    {
+        if (strlen(known + at) == length && !memcmp(known + at, name, length))
+        {
+            return LITRYN_OK;
+        }
+    }
+    const litryn_result r = litryn_vector_append(out, name, length);
+    return r == LITRYN_OK ? litryn_vector_append(out, "", 1) : r;
+}
+
+/* The project's files are those the session was given. */
+static litryn_result list_folder(void *user, const char *folder, litryn_vector *out)
+{
+    const litryn_editor_session *s = user;
+    const litryn_library_bank *files = litryn_live_libraries(s->live);
+    litryn_result r = LITRYN_OK;
+    for (size_t i = 0; r == LITRYN_OK && i < litryn_library_bank_count(files); ++i)
+    {
+        const char *path = NULL;
+        const litryn_library_module *module = NULL;
+        r = litryn_library_bank_at(files, i, &path, &module);
+        r = r == LITRYN_OK ? list_path(folder, path, out) : r;
+    }
+    for (size_t i = 0; r == LITRYN_OK && i < litryn_library_bank_asset_count(files); ++i)
+    {
+        r = list_path(folder, litryn_library_bank_asset_at(files, i).path, out);
+    }
+    return r;
+}
+
+/* The session's own text, which is named "", and the book's others, each by its path. */
+static litryn_result text_at(void *user, const char *path, litryn_language_text *out)
+{
+    const litryn_editor_session *s = user;
+    const litryn_library_bank *files = litryn_live_libraries(s->live);
+    const char *main = NULL;
+    const char *own = NULL;
+    litryn_live_book_paths(s->live, &main, &own);
+    path = path[0] || own_library(s).source ? path : main ? main : "";
+    if (!path[0] || (own && !strcmp(path, own)))
+    {
+        *out = (litryn_language_text){.uri = "",
+                                      .source = litryn_live_source(s->live),
+                                      .syntax = litryn_live_syntax(s->live)};
+        return LITRYN_OK;
+    }
+    litryn_result r = LITRYN_OK;
+    for (size_t i = 0; r == LITRYN_OK && !out->source && i < litryn_library_bank_count(files); ++i)
+    {
+        const char *at = NULL;
+        const litryn_library_module *module = NULL;
+        r = litryn_library_bank_at(files, i, &at, &module);
+        const litryn_library_view file = r == LITRYN_OK && !strcmp(at, path)
+                                             ? litryn_library_module_view(module)
+                                             : (litryn_library_view){0};
+        *out = file.syntax
+                   ? (litryn_language_text){.uri = at, .source = file.source, .syntax = file.syntax}
+                   : *out;
+    }
+    return r;
+}
+
+/* The answer to a request that was read, about the text as the session has it. */
+static litryn_result answer(litryn_editor_session *s, const litryn_json *request,
+                            litryn_json_writer *w)
+{
+    litryn_vector method = {0};
+    litryn_authored_source_entry entry;
+    const litryn_authored_result *authored = litryn_live_authored_alone(s->live);
+    litryn_result r = litryn_authored_result_source(authored, 0, &entry);
+    r = r == LITRYN_OK ? litryn_vector_init(&method, s->allocator, 1, 1) : r;
+    r = r == LITRYN_OK
+            ? litryn_json_text(request, litryn_json_member(request, 0, "method"), &method)
+            : r;
+    r = r == LITRYN_OK ? litryn_vector_append(&method, "", 1) : r;
+    const litryn_language_answer answered =
+        r == LITRYN_OK ? litryn_language_method(method.data) : NULL;
+    litryn_vector_destroy(&method);
+    if (r != LITRYN_OK || !answered)
+    {
+        return r == LITRYN_OK ? LITRYN_ERROR_INVALID_ARGUMENT : r;
+    }
+    const litryn_language_view view = {
+        .allocator = s->allocator,
+        .uri = "",
+        .source = litryn_live_source(s->live),
+        .syntax = litryn_live_syntax(s->live),
+        .authored = authored,
+        .source_id = entry.id,
+        .projection = s->projection,
+        .client = {.nested = true,
+                   .described = true,
+                   .linked = true,
+                   .marked_offer = true,
+                   .marked_name = true},
+        .host = {.user = s, .names = names_of, .list = list_folder, .text = text_at}};
+    return answered(&view, request, litryn_json_member(request, 0, "params"), w);
+}
+
+litryn_result litryn_editor_session_language(litryn_editor_session *s, litryn_u64 revision,
+                                             const void *request, size_t length, size_t cap,
+                                             litryn_vector *out)
+{
+    if (!s || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (litryn_live_get(s->live).revision != revision)
+    {
+        return LITRYN_ERROR_REVISION_MISMATCH;
+    }
+    litryn_json json;
+    litryn_vector v = {0};
+    litryn_json_writer w = {.out = &v, .limit = cap};
+    litryn_result r = litryn_json_read(s->allocator, request, length, &json);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    r = litryn_live_frontend_prepare(s->live);
+    r = r == LITRYN_OK ? litryn_vector_init(&v, s->allocator, 1, 1) : r;
+    r = r == LITRYN_OK ? answer(s, &json, &w) : r;
+    litryn_json_destroy(&json);
+    if (r != LITRYN_OK)
+    {
+        litryn_vector_destroy(&v);
+        return r;
+    }
+    *out = v;
+    return LITRYN_OK;
+}

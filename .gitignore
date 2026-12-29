@@ -1,0 +1,6 @@
+/build*/
+/CMakeUserPresets.json
+/compile_commands.json
+/Testing/
+/apps/editor/node_modules/
+__pycache__/
