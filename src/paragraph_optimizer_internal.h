@@ -516,7 +516,7 @@ typedef struct litryn_note_line
 {
     litryn_layout_unit height;
     litryn_note_join join;
-    size_t lane;
+    litryn_u64 lane;
     litryn_layout_unit used, stacked;
 } litryn_note_line;
 
