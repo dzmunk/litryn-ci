@@ -1,0 +1,44 @@
+-- A command is declared with \command: its signature is Litryn, read without running
+-- anything, and its braces hold Lua. kind is the subject, written first without its name.
+\let(fine: 9pt, rust: (c: 0%, m: 65%, y: 85%, k: 20%), rules: [0.5pt, 2pt])
+\command(note, inputs: (kind: \choice([info, warn]), size: 11pt), subject: kind, takes: inline){
+  return doc.format({
+      font_size = size,
+      body = doc.content({doc.strong({body = kind .. ' at ' .. doc.show(size) .. ': '}), body}),
+  })
+}
+-- Inputs may be colours and lists. tone names a colour of the document's; marks is a list, given
+-- here as a default or named: the Lua sees a list as a table and the colour by the document's name.
+\command(marked, inputs: (tone: color, marks: [1pt, 3pt]), subject: tone, takes: inline){
+  local widths = ''
+  for i, w in ipairs(marks) do widths = widths .. (i > 1 and ', ' or '') .. doc.show(w) end
+  return doc.color({color = tone, body = doc.content({body, doc.text(' (marks ' .. widths .. ')')})})
+}
+-- A command may return a value instead of text: inset returns a length, so a call stands in an
+-- option, here the page margin. Its Lua runs before layout, once the document is trusted.
+\command(inset, inputs: (steps: 1), subject: steps, returns: length){ 12 * mm + steps * 3 * mm }
+-- A value of another kind works alike: swatch returns a colour, a colour's name or an RGB table,
+-- and a call stands in a fill as that colour written there would.
+\command(swatch, inputs: (warm: false), subject: warm, returns: color){
+  return warm and 'rust' or {r = 30, g = 90, b = 140}
+}
+
+\paginate(note, margin: \inset(2)){
+The declaration above is data: opening this document, inspecting its signature and completing the note command in Source run nothing. The braces hold Lua, which runs only after you trust the document, with each input as a local variable and the call's text as body.
+
+\note{The default kind is info, at the default size.}
+
+\note(warn, size: 14pt){The kind is the subject, written first; the size is named.}
+
+\note(size: fine){A size may name a shared value: change fine and this note follows.}
+
+\marked(rust){A colour input names a colour the document declares: change rust and this text follows.}
+
+\marked(rust, marks: rules){A list input reads the document's list rules, or one written out.}
+
+The swatches \rectangle(width: 8pt, height: 8pt, fill: \swatch(true)) and \rectangle(width: 8pt, height: 8pt, fill: \swatch) take their fill from swatch: give it true or leave it out, or change the Lua, and the fill follows.
+
+The page margin is \verb{\inset(2)}, a call to a command whose Lua returns a length: change the 2, or the Lua, and the margin follows. Before you trust the document the margin shows where it is written as a value that comes from Lua.
+
+\block(space-before: \inset(0)){A call in text works alike: this paragraph's space before is \verb{\inset(0)}, 12mm, from the same Lua.}
+}
