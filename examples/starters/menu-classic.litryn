@@ -1,0 +1,77 @@
+-- A classic restaurant menu: a centred column of courses, each dish with a line about it and its
+-- price. Click any dish to type over it; press Enter after a price to add the next dish.
+\document(font-family: "EB Garamond", font-size: 11.5pt, leading: 15pt, align: center,
+  hyphenate: false, margin: (top: 26mm, bottom: 24mm, left: 32mm, right: 32mm))
+\let(ink: (r: 38, g: 34, b: 30), wine: (r: 122, g: 30, b: 46), gold: (r: 166, g: 134, b: 78))
+
+\artwork(border){
+  \rectangle(x: 10mm, y: 10mm, width: 190mm, height: 277mm, stroke: (paint: gold, width: 1.2pt))
+  \rectangle(x: 12.5mm, y: 12.5mm, width: 185mm, height: 272mm, stroke: (paint: gold, width: 0.4pt))
+}
+
+\style(house, font-size: 38pt, leading: 38pt, caps: small, tracking: 0.08em, color: wine,
+  space-after: 2pt)
+\style(tagline, font-size: 10.5pt, italic: true, color: gold, tracking: 0.04em, space-after: 18pt)
+\style(for: \heading, font-size: 12pt, font-weight: 500, caps: all, tracking: 0.28em, color: wine,
+  space-before: 22pt, space-after: 10pt)
+\style(dish, font-size: 13.5pt, caps: small, tracking: 0.04em, color: ink, space-after: 0pt)
+\style(about, font-size: 11pt, leading: 15pt, italic: true, color: (r: 98, g: 90, b: 80),
+  space-after: 0pt)
+\style(price, font-size: 11.5pt, color: gold, space-before: 1pt, space-after: 11pt)
+\style(footnote-line, font-size: 9pt, italic: true, color: (r: 98, g: 90, b: 80), space-before: 22pt)
+
+\paginate(menu, decorations: border){
+\block(house){The Linden Table}
+
+\block(tagline){Seasonal cooking · Spring menu}
+
+\heading{To begin}
+
+\block(dish){Asparagus with brown butter}
+
+\block(about){Soft-boiled hen’s egg, toasted hazelnuts, chervil}
+
+\block(price){11}
+
+\block(dish){Cured sea trout}
+
+\block(about){Pickled cucumber, horseradish cream, rye crumb}
+
+\block(price){13}
+
+\heading{Mains}
+
+\block(dish){Roast spring lamb}
+
+\block(about){Pea purée, charred little gem, mint and anchovy dressing}
+
+\block(price){27}
+
+\block(dish){Wild garlic risotto}
+
+\block(about){Aged parmesan, crisp shallots, lemon}
+
+\block(price){19}
+
+\block(dish){Hake on the bone}
+
+\block(about){New potatoes, mussels, saffron and fennel broth}
+
+\block(price){26}
+
+\heading{To finish}
+
+\block(dish){Rhubarb and custard tart}
+
+\block(about){Vanilla ice cream, ginger crumble}
+
+\block(price){9}
+
+\block(dish){A plate of three cheeses}
+
+\block(about){Oatcakes, quince, walnut bread}
+
+\block(price){12}
+
+\block(footnote-line){Please tell us about any allergies before you order. A discretionary service charge of 12.5% is added to the bill.}
+}

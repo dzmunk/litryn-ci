@@ -1,0 +1,124 @@
+// The Export dialog as the page writes it (index.html): who each file is for, why one cannot be made
+// said beside its button, the text without room named as it opens, and answers that move no button.
+import page from '../index.html';
+import { assert, test } from '../testing/browser_harness';
+import { ExportDialog } from './export_dialog';
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const drawn = (e: Element) => e.getClientRects().length > 0;
+
+/** The dialog over a document of `pages` pages and the stories `opening` and `notes`, the second
+ * without room where `overset`; its answers are what preflight finds. */
+function dialogOver({ pages = 3, overset = false, cmyk = '', authorized = true } = {}) {
+    const parsed = new DOMParser().parseFromString(page, 'text/html');
+    const dialog = document.importNode(
+        parsed.querySelector<HTMLDialogElement>('#export-dialog')!,
+        true,
+    );
+    document.body.append(dialog);
+    const shownStories: string[] = [];
+    const stories = ['opening', 'notes'].map((id) => ({ id }));
+    const graph = {
+        outcome: 0,
+        pages: Array.from({ length: pages }, (_, i) => ({ id: `p${i}` })),
+        stories,
+        instances: [],
+        identity: { cmykProfile: cmyk },
+    };
+    const flags = [0, overset ? 1 : 0];
+    const ports = {
+        commands: { run: async () => ({ kind: 'ok' }) },
+        current: {
+            compositionView: 'Publication',
+            authorized,
+            problems: [],
+            document: '1',
+            revision: '1',
+            artifact: { publication: '7' },
+        },
+        completePages: async () => {},
+        settled: async () => {},
+        upToDate: () => true,
+        queryProof: async () => ({ preflight: { pages, blocked: overset ? 1 : 0, flags } }),
+    };
+    const session = {
+        sourceKey: () => '1:1',
+        publicationKey: () => '7',
+        pendingInput: () => false,
+        busy: () => Error('busy'),
+        idle: () => true,
+        state: () => ({ key: '1:1', graph, readPublication: '7', readingGraph: null }),
+        read: async () => {},
+        capacity: () =>
+            stories.map(({ id }, i) => ({
+                id,
+                readonly: false,
+                unplaced: false,
+                overset: !!flags[i],
+            })),
+        story: (id: string) => shownStories.push(id),
+        decorations: () => {},
+    };
+    new ExportDialog(dialog, ports as never, session as never).open();
+    const hook = (name: string) => dialog.querySelector<HTMLElement>(`[data-test="${name}"]`)!;
+    return { dialog, hook, shownStories, close: () => (dialog.close(), dialog.remove()) };
+}
+const off = (e: Element) => e.matches(':disabled');
+
+test('Export says who each file is for, and beside a button why its file cannot be made', () => {
+    const { dialog, hook, close } = dialogOver();
+    const readers = [...dialog.querySelectorAll('h3')].filter(drawn).map((h) => h.textContent);
+    assert.equal(
+        readers.map((r) => r.trim().replace(/\s+/g, ' ')).join('; '),
+        'Before sending a file; To read or print; For a print shop; For an e-reader or a web site; As a picture of one page; For another Litryn user',
+        'a section for each',
+    );
+    assert.ok(off(hook('export.pdf-x4')), 'no press profile, no PDF/X-4');
+    const why = hook('export.pdf-x4-why');
+    assert.ok(drawn(why) && /CMYK profile/.test(why.textContent!), `why: ${why.textContent}`);
+    assert.ok(!off(hook('export.pdf-proof')) && !drawn(hook('export.why')), 'the rest are offered');
+    close();
+    const press = dialogOver({ cmyk: 'press.icc' });
+    assert.ok(!off(press.hook('export.pdf-x4')), 'with its profile it is offered');
+    assert.ok(!drawn(press.hook('export.pdf-x4-why')), 'and says nothing');
+    press.close();
+});
+
+test('A document that cannot be exported still gives its project and its source', () => {
+    for (const [document, reason] of [
+        [{ pages: 0 }, /no page yet/],
+        [{ authorized: false }, /[Tt]rust/],
+    ] as const) {
+        const { hook, close } = dialogOver(document);
+        const why = hook('export.why');
+        assert.ok(drawn(why) && reason.test(why.textContent!), `why: ${why.textContent}`);
+        for (const name of ['export.pdf-proof', 'export.epub', 'export.svg-page'])
+            assert.ok(off(hook(name)), name);
+        for (const name of ['export.project', 'export.source'])
+            assert.ok(!off(hook(name)), `${name} stays`);
+        close();
+    }
+});
+
+test('Export names the text without room as it opens, and no answer moves a button', async () => {
+    const { dialog, hook, shownStories, close } = dialogOver({ overset: true });
+    const blockers = hook('export.preflight-blockers');
+    assert.ok(/^notes: overset/.test(blockers.textContent!), `named: ${blockers.textContent}`);
+    const buttons = [...dialog.querySelectorAll<HTMLElement>('.export__body button')];
+    const places = () => buttons.map((b) => (({ x, y }) => `${x},${y}`)(b.getBoundingClientRect()));
+    places();
+    await document.fonts.ready;
+    const before = places().join(' ');
+    hook('export.preflight').click();
+    for (let i = 0; i < 20; i++) await settle();
+    assert.equal(
+        hook('export.result').textContent,
+        'Pages checked: 3. Only the project and the source can be sent until this text has its room.',
+        'answered',
+    );
+    assert.equal(places().join(' '), before, 'every button stays where it was');
+    blockers.querySelector('button')!.click();
+    assert.ok(!dialog.open, 'the dialog makes way');
+    assert.equal(shownStories.join(), 'notes', 'for the frame of its text');
+    close();
+});
