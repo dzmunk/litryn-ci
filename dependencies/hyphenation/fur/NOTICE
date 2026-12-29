@@ -1,0 +1,9 @@
+Hyphenation patterns for Friulan (fur), version 1.1 2012/04/10.
+Copyright (C) 2012 Claudio Beccari
+Authors: Claudio Beccari.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-fur.tex is the original source, and upstream/hyph-fur.pat.txt its plain patterns, copied unchanged.
+Litryn's packs/fur.hyph is generated from hyph-fur.pat.txt by tools/compile_hyphenation.py.
+
+Licence: MIT, chosen among those the file offers (MIT, LPPL-1.3c); see LICENSE.
