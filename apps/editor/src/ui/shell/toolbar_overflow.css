@@ -1,0 +1,37 @@
+/* A toolbar row and its » button; the panel opens under the button, over the page. */
+.toolbar-overflow {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    min-width: 0;
+}
+.toolbar-overflow[hidden] {
+    display: none;
+}
+.toolbar-overflow__row {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+}
+.toolbar-overflow__more {
+    flex: none;
+}
+.toolbar-overflow__panel {
+    position: fixed;
+    z-index: 40;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-2);
+    max-width: var(--toolbar-overflow);
+    padding: var(--s-3);
+    border-radius: var(--r-2);
+    background: var(--c-panel);
+    box-shadow: var(--shadow-pop);
+}
+.toolbar-overflow__panel[hidden] {
+    display: none;
+}
+.toolbar-overflow__panel > [data-rule]:first-child {
+    display: none;
+}
