@@ -47,9 +47,6 @@ reuse_ref litryn_reuse_query_name(const reuse_view *view, const reuse_node *node
 /* Those of `taken` (reuse_taken, by body and in order) that are body `body`'s: *count of them. */
 const reuse_taken *litryn_reuse_query_taken(const litryn_vector *taken, litryn_u32 body,
                                             size_t *count);
-/* The items of body `body` that `taken` leaves, in order, appended to `out` (reuse_rope_item). */
-litryn_result litryn_reuse_query_left(const litryn_authored_reuse_result *reuse, litryn_u32 body,
-                                      const litryn_vector *taken, litryn_vector *out);
 
 /* A node's children but for those `taken`, and then its entries' targets, on a stack (reuse_ref),
  * the first on top. */

@@ -1049,8 +1049,9 @@ const reuse_taken *litryn_reuse_query_taken(const litryn_vector *taken, litryn_u
     return *count == 0 ? NULL : all + low;
 }
 
-litryn_result litryn_reuse_query_left(const litryn_authored_reuse_result *reuse, litryn_u32 body,
-                                      const litryn_vector *taken, litryn_vector *out)
+/* The items of body `body` that `taken` leaves, in order, appended to `out` (reuse_rope_item). */
+static litryn_result items_left(const litryn_authored_reuse_result *reuse, litryn_u32 body,
+                                const litryn_vector *taken, litryn_vector *out)
 {
     const reuse_rope *items = body_items(reuse, body);
     const size_t total = items == NULL ? 0 : items->item_count;
@@ -1088,7 +1089,7 @@ litryn_result litryn_reuse_query_push_inner(const litryn_authored_reuse_result *
                                     alignof(reuse_rope_item));
         if (status == LITRYN_OK)
         {
-            status = litryn_reuse_query_left(reuse, (litryn_u32)node->children.count, taken, &left);
+            status = items_left(reuse, (litryn_u32)node->children.count, taken, &left);
         }
         for (size_t i = 0; status == LITRYN_OK && i < left.length; ++i)
         {
