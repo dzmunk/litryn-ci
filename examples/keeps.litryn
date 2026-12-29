@@ -1,0 +1,37 @@
+-- Keeps: which lines stay together across pages. Each heading keeps its line with the first two
+-- lines of the paragraph after it (keep-with-next: 2), so no heading ends a page with one line of
+-- its text below it. The notice keeps all of its lines on one page (keep-together: true): it does
+-- not fit at the foot of the first page, so it opens the second whole; without the keep three of
+-- its lines would stay. Leading and the notice's indents are in em, of each paragraph's own
+-- font size: the headings, larger, are set further apart.
+\document(font-size: 10pt, leading: 1.3em, align: justify)
+\style(for: \heading, keep-with-next: 2)
+\style(notice, keep-together: true, start-indent: 1.5em, end-indent: 1.5em, italic: true)
+
+\paginate(log, size: a6, margin: 12mm){
+\heading{Harbour log}
+
+The harbour opens at six. The pilots take the first ships through the narrows while the tide is
+still rising, and the mooring crews follow them along the quay to the berths named on the
+morning board.
+
+By nine the fishing boats are in, and the auction hall fills with buyers from the town and from
+the inland markets, who bid in a quick murmur that a visitor can hardly follow.
+
+\heading(level: 2){Afternoon}
+
+After the auction the quay empties. The harbourmaster walks its length, checks each mooring
+against the register and signs the board for the evening tide. The cranes stand idle until the
+evening ships arrive, and the crews mend nets in the sheds behind the fish market, where the
+smell of tar and rope hangs in the warm air until the wind turns. Then the gulls settle on
+the roofs of the sheds, and for an hour the quay is quiet.
+
+\block(notice){Visitors are asked to keep clear of the mooring lines, to stay behind the yellow
+line on the quay while a ship is berthing, and to report anything found in the water to the
+harbour office above the slipway.}
+
+\heading(level: 2){Evening}
+
+The evening tide brings the ferries back from the islands. The lamps along the quay are lit at
+dusk, and the harbour office closes when the last ferry is made fast.
+}
