@@ -1503,6 +1503,7 @@ static litryn_result set_lines(builder *b, const litryn_glyph_geometry_page *p)
         }
         if (b->line_cell)
         {
+            REQUIRE(column);
             TRY(cell_blocks(b, column, r->line, r->line + r->count));
         }
         set += r->count;
