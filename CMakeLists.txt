@@ -181,19 +181,27 @@ if(EMSCRIPTEN AND LITRYN_BUILD_LUAJIT AND LITRYN_BUILD_TESTS)
             target_link_options(litryn_editor_session_spaces_tests PRIVATE "--embed-file=${fixture}@${fixture}")
         endforeach()
     endif()
-    foreach(test litryn_editor_session_typography_tests litryn_editor_session_formats_tests
-                 litryn_editor_session_spaces_tests litryn_editor_session_keys_tests
-                 litryn_editor_session_groups_tests litryn_selection_matrix_tests
-                 litryn_random_edits_tests litryn_publication_locality_tests)
-        if(NOT TARGET ${test})
+    # A test that opens the usual families (tests/test_session_families.h) reads EB Garamond's faces,
+    # and the code family's.
+    foreach(t IN LISTS litryn_targets)
+        if(NOT t MATCHES "_tests$")
             continue()
         endif()
-        # A catalogue family on first use reads EB Garamond's faces, and code the code family's.
+        get_target_property(sources ${t} SOURCES)
+        list(FILTER sources INCLUDE REGEX "^tests/test_[a-z0-9_]+\\.c$")
+        set(opened "")
+        foreach(source IN LISTS sources)
+            file(STRINGS "${source}" included REGEX "^#include \"test_session_families\\.h\"$")
+            string(APPEND opened "${included}")
+        endforeach()
+        if(opened STREQUAL "")
+            continue()
+        endif()
         foreach(face eb-garamond/EBGaramond-Variable.ttf eb-garamond/EBGaramond-Italic-Variable.ttf
                      jetbrains-mono/JetBrainsMono-Variable.ttf
                      jetbrains-mono/JetBrainsMono-Italic-Variable.ttf)
             set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/${face}")
-            target_link_options(${test} PRIVATE "--embed-file=${fixture}@${fixture}")
+            target_link_options(${t} PRIVATE "--embed-file=${fixture}@${fixture}")
         endforeach()
     endforeach()
     if(TARGET litryn_publication_locality_tests)
