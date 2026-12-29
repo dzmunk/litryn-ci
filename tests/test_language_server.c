@@ -7,6 +7,7 @@
  * With --lists it prints what it finds wrong with each document, as a line of JSON. */
 #include "file_uri.h"
 #include "json.h"
+#include "language_files.h"
 #include "language_server.h"
 #include "litryn/types.h"
 #include "platform.h"
@@ -313,15 +314,33 @@ static char *result_of(const client *c, const char *id)
     return answer_of(c, id, result_path);
 }
 
+/* Whether two URIs name one file, however each is spelled: the server writes the colon of a
+ * Windows drive as %3A. */
+static bool same_file(const char *a, const char *b)
+{
+    const char *const uris[2] = {a, b};
+    litryn_spelling paths[2];
+    bool files = true;
+    for (size_t i = 0; i < 2; ++i)
+    {
+        litryn_result r;
+        litryn_spelling_init(&paths[i], litryn_allocator_system());
+        files = litryn_language_uri_path(uris[i], &paths[i], &r) && files;
+        CHECK(r == LITRYN_OK);
+    }
+    const bool same = files ? !strcmp(paths[0].bytes, paths[1].bytes) : !strcmp(a, b);
+    litryn_spelling_destroy(&paths[0]);
+    litryn_spelling_destroy(&paths[1]);
+    return same;
+}
+
 /* The last list of what is wrong with `uri` that the client was sent, before the answer to `id` or
  * (NULL) at all; NULL for none. */
 static char *list_of(const client *c, const char *uri, const char *id)
 {
-    char wanted[4200];
     char quoted[64];
     char *found = NULL;
     size_t length = 0;
-    (void)snprintf(wanted, sizeof(wanted), "\"%s\"", uri);
     (void)snprintf(quoted, sizeof(quoted), "\"%s\"", id ? id : "");
     const char *body;
     for (size_t at = 0; (body = next_heard(c, &at, &length)) != NULL;)
@@ -330,11 +349,17 @@ static char *list_of(const client *c, const char *uri, const char *id)
         {
             break;
         }
-        if (member_is(body, length, uri_path, wanted))
+        char *told = member_in(body, length, uri_path); /* With its quotes. */
+        if (told)
+        {
+            told[strlen(told) - 1] = 0;
+        }
+        if (told && same_file(told + 1, uri))
         {
             free(found);
             found = member_in(body, length, list_path);
         }
+        free(told);
     }
     return found;
 }
