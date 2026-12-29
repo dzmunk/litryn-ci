@@ -359,8 +359,7 @@ static bool joined_letters_and_embedded_words_hang_as_cold(void)
                                         "\xd7\xa2\xd7\x95\xd7\x9c\xd7\x9d.",
                                         "first",
                                         "1984",
-                                        "\xe2\x80\x9c"
-                                        "final\xe2\x80\x9d",
+                                        "\342\200\234final\342\200\235",
                                         "typesetting."};
 
     enum
