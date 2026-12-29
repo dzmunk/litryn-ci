@@ -1,0 +1,80 @@
+-- A modern report: a cover page, a generated contents list, numbered sections, footnotes, a
+-- chart and a table, with the title and page number on every page. Click any text to type over
+-- it; the contents and numbers update themselves.
+\document(font-family: "Source Serif 4", font-size: 10.5pt, leading: 15.5pt, space-after: 7pt,
+  margin: (top: 26mm, bottom: 26mm, left: 26mm, right: 26mm),
+  header: {Annual review 2026 \tab\tab Harbour Community Trust},
+  footer: {\page-number})
+\let(navy: (r: 15, g: 33, b: 77), blue: (r: 29, g: 78, b: 216), sky: (r: 219, g: 234, b: 254),
+  ink: (r: 24, g: 28, b: 36), muted: (r: 100, g: 110, b: 125))
+
+\style(cover-kicker, font-family: "Inter", font-size: 11pt, font-weight: 600, caps: all,
+  tracking: 0.2em, color: sky, space-after: 12pt)
+\style(cover-title, font-family: "Inter", font-size: 46pt, leading: 50pt, font-weight: 800,
+  tracking: -0.02em, color: white, space-after: 16pt)
+\style(cover-note, font-family: "Inter", font-size: 12pt, leading: 18pt, color: sky)
+\style(for: \heading, font-family: "Inter", color: navy, font-weight: 700)
+\style(for: \heading(level: 1), font-size: 20pt, leading: 24pt, numbering: "{n}",
+  space-before: 24pt, space-after: 12pt)
+\style(for: \heading(level: 2), font-size: 12.5pt, leading: 16pt, numbering: "{1}.{n}",
+  space-before: 14pt, space-after: 5pt)
+\style(contents-title, font-family: "Inter", font-size: 20pt, leading: 24pt, font-weight: 700,
+  color: navy, space-after: 14pt)
+\style(for: \contents, font-family: "Inter", font-size: 10.5pt, leading: 18pt)
+\style(for: \contents(level: 1), font-weight: 600, space-before: 6pt)
+\style(key-figure, font-family: "Inter", font-size: 12pt, leading: 17pt, color: navy, fill: sky,
+  inset: 12pt, space-before: 6pt, space-after: 12pt)
+\style(for: \caption, font-family: "Inter", font-size: 8.5pt, leading: 12pt, color: muted)
+\style(for: \header, font-family: "Inter", color: muted)
+\style(for: \footer, font-family: "Inter", color: muted)
+
+\page(cover, header: none, footer: none){
+  \rectangle(area: page, fill: navy)
+  \ellipse(x: 110mm, y: 20mm, width: 140mm, height: 140mm, fill: blue)
+  \ellipse(x: 150mm, y: 60mm, width: 60mm, height: 60mm, fill: sky)
+  \frame(title, x: 24mm, y: 170mm, width: 160mm){\block(cover-kicker){Harbour Community Trust}
+
+\block(cover-title){Annual review 2026}
+
+\block(cover-note){What we did this year, what it cost and what we plan next.\newline
+Published March 2027}}
+}
+
+\paginate(report){
+\block(contents-title){Contents}
+
+\contents(depth: 2)
+
+\heading(break-before: page){Summary}
+
+This was our busiest year yet. We ran 1,240 sessions at the harbour hall and the boatyard, up by a third on last year, and welcomed more than 3,000 people through our doors.\footnote{Counted at the door; people who came more than once are counted each time.}
+
+\block(key-figure){1,240 sessions · 3,000 visitors · 96 volunteers · £412,000 raised}
+
+Our finances are sound. Income rose by 12% and we ended the year with reserves covering five months of running costs, as our policy requires.
+
+\heading{Our year in numbers}
+
+\heading(level: 2){Sessions}
+
+Sessions grew in every quarter, with the strongest growth in the youth sailing programme, which doubled after the new pontoon opened in June.
+
+\figure(sessions){
+\image("images/bar-chart.svg", width: 110mm, alt: "Bar chart: sessions a year from 2022 to 2026, rising each year, highest in 2026")
+\caption{Sessions a year, 2022 to 2026. The darker bar is this year.}
+}
+
+\heading(level: 2){Money}
+
+\table(money, column-widths: [1fr, 30mm, 30mm], header-rows: 1){
+\row{ | 2025 | 2026}
+\row{Grants | £182,000 | £205,000}
+\row{Donations | £96,000 | £118,000}
+\row{Hall hire and fees | £90,000 | £89,000}
+\caption{Income by source.}
+}
+
+\heading{Looking ahead}
+
+Next year we will refit the boatyard workshop, start a winter programme for older residents and train twenty new volunteer instructors.\footnote{The workshop refit is funded by a grant from the Coastal Communities Fund, awarded in January 2027.}
+}
