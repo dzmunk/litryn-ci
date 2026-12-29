@@ -1,0 +1,42 @@
+-- Spanning paragraphs: span: all sets a paragraph across every column of its frame. The columns
+-- above it are balanced first, so the text reads down each column to the span and goes on in a
+-- new band of columns below it; a span at the top of a page is a title over its columns. span: 2
+-- spans two of the three columns, at the start edge, the rest of its band beside it empty. With
+-- column-balance the last band balances too.
+\style(headline, span: all, font-size: 22pt, leading: 26pt, space-after: 10pt)
+\style(quote, span: all, font-size: 14pt, leading: 18pt, italic: true, space-before: 8pt,
+  space-after: 10pt)
+\style(note, span: 2, font-size: 9.5pt, leading: 12.5pt, italic: true, space-after: 8pt)
+\document(font-size: 9.5pt, leading: 12.5pt, space-after: 5pt, size: a5,
+  margin: 15mm)
+
+\paginate(article, columns: 3, gutter: 5mm, column-balance: true){
+\block(headline){The harbour at first light}
+
+The harbour wakes before the town does. By five the first trawlers are nosing out past the
+breakwater, their lights still on, and the gulls that slept on the warehouse roofs lift off in
+ones and twos to follow them. On the quay the ice plant hums, and a forklift backs and turns
+between the stacks of empty fish boxes with its warning bell going.
+
+The harbour master keeps a log of every boat that leaves and returns, written by hand in a ledger
+whose cover has gone soft with salt. He writes the time, the name, the skipper and the berth, and
+after the name a word for the weather as he sees it from the window of the tower: fair, fresh,
+dirty, thick.
+
+\block(quote){The words have not changed in the forty years the ledgers go back.}
+
+At high water the inner basin is full to the top of the steps, and the boats that stay in ride
+level with the quay. At low water they sit on the mud, leaning on their legs or on each other, and
+the steps go down green and slippery to a channel no wider than a lane.
+
+The market opens at seven. The catch comes up from the boats in boxes, is weighed, labelled and
+set out in rows on the wet concrete, and the buyers walk the rows with their notebooks, lifting a
+fish here and there to look at its eye and its gills. By nine the floor is hosed down and the
+lorries have gone.
+
+\block(note){The ledgers are kept in the tower and may be read on request.}
+
+What does not sell goes to the smokehouse at the end of the quay, where it is split, salted and
+hung over oak chips for a night and a day. The smell carries the length of the harbour when the
+wind is in the west, and visitors follow it to the door.
+}
