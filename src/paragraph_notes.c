@@ -949,10 +949,14 @@ static cursor text_start(litryn_paragraph_start_reader *starts, const builder *b
                               : b->text_end;
 }
 
-/* Where the text before its paragraph pi left it, before the first region of a run that pi opens: a
- * table's row may start further on. */
+/* Where the text before its paragraph pi, or before its notes, left it, before the first region of
+ * a run that pi opens: a table's row may start further on. */
 static cursor text_left(litryn_paragraph_start_reader *starts, const builder *b, size_t pi)
 {
+    if (pi == b->notes_from)
+    {
+        return b->text_end;
+    }
     const litryn_optimizer_bands *s = b->result->bands;
     const litryn_optimizer_run *run = litryn_optimizer_run_at(s, pi, false);
     if (run->paragraph == pi)
@@ -1090,12 +1094,24 @@ static litryn_result walked_parts(area_filler *a, const litryn_driver_sequence *
     bool past = false;
     for (size_t k = 0; k < stretches->count && !past; ++k)
     {
-        const size_t p = stretches->range[k].start + stretches->moved[k];
+        size_t p = stretches->range[k].start + stretches->moved[k];
         const size_t met = p + stretches->range[k].length;
-        const cursor at = text_left(&starts, b, p);
-        if (p >= b->notes_from || at.region >= regions)
+        if (p >= b->notes_from)
         {
-            break; /* In the notes, or the text before it was overset already. */
+            if (stretches->range[k].start >= litryn_optimizer_reuse_texts(b))
+            {
+                break; /* In the notes. */
+            }
+            /* The text's end went: its areas are those of what is before that now, its last
+             * columns' where they balance. */
+            const litryn_optimizer_run *last = litryn_optimizer_last_run(b->result->bands);
+            const bool balanced = last->balanced && last->balanced->balance.extent;
+            p = balanced ? last->balanced_paragraph : b->notes_from;
+        }
+        const cursor at = text_left(&starts, b, p);
+        if (at.region >= regions)
+        {
+            break; /* The text before it was overset already. */
         }
         if (open && at.region != a->region)
         {

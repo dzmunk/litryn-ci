@@ -38,13 +38,13 @@ try {
         const absent = '\\include("absent.litryn")';
         const shown = (source) => JSON.stringify(source.replaceAll('\n', ''));
         // Undo, or Redo, pressed until the text is `source`: each takes a word of what was typed.
-        const press = async (command, source) => {
+        const press = async (button, source) => {
             for (let i = 0; i < 9 && app.snapshot().projection !== source; ++i) {
                 const { revision } = app.snapshot();
                 await b.wait(() =>
-                    b.evaluate(`!document.querySelector(${jsHook(command)}).disabled`),
+                    b.evaluate(`!document.querySelector(${JSON.stringify(button)}).disabled`),
                 );
-                await click(hook(command));
+                await click(button);
                 await b.wait(() => app.snapshot().revision !== revision);
             }
         };
@@ -136,7 +136,7 @@ try {
                 app.snapshot().projection === committed.projection,
             'Retry retains source/history without recommit',
         );
-        await press('edit.undo', inStory('Hello world.'));
+        await press(hook('edit.undo'), inStory('Hello world.'));
         await b.wait(
             () =>
                 app.snapshot().projection === inStory('Hello world.') &&
@@ -147,7 +147,7 @@ try {
                 `!document.querySelector(${jsHook('edit.redo')}).disabled&&document.querySelector(".cm-content").textContent===${shown(inStory('Hello world.'))}`,
             ),
         );
-        await press('edit.redo', inStory('Hello world.') + absent);
+        await press(hook('edit.redo'), inStory('Hello world.') + absent);
         await b.wait(
             () =>
                 app.snapshot().projection === inStory('Hello world.') + absent &&

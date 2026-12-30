@@ -1333,7 +1333,7 @@ static litryn_result stops_notes(walker *w)
     {
         return LITRYN_OK;
     }
-    const size_t text = b->reuse_was - (was->notes ? was->notes->paragraphs : 0);
+    const size_t text = litryn_optimizer_reuse_texts(b);
     for (size_t k = 0; k <= b->edits.count; ++k)
     {
         const litryn_edit_gap gap = litryn_edit_index_gap(&b->edits, k, b->reuse_was);

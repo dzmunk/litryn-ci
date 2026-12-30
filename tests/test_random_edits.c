@@ -350,9 +350,10 @@ static void put_words(writer *w, random_state *r, size_t count)
     }
 }
 
-static void put_note(writer *w, random_state *r)
+/* A footnote, or, `ends`, an endnote at times. */
+static void put_note(writer *w, random_state *r, bool ends)
 {
-    put(w, "\\footnote{");
+    put(w, ends && random_below(r, 2) ? "\\endnote{" : "\\footnote{");
     put_words(w, r, 3 + random_below(r, random_below(r, 8) ? 12 : 90));
     if (!random_below(r, 6))
     {
@@ -511,7 +512,7 @@ static void put_cell(writer *w, random_state *r, const char *option)
         put_words(w, r, random_below(r, 14));
         if (what < 28)
         {
-            put_note(w, r);
+            put_note(w, r, false);
         }
         return;
     }
@@ -613,11 +614,13 @@ static void put_rich_table(writer *w, random_state *r)
     put(w, random_below(r, 4) ? "\n}" : "}");
 }
 
-/* How many of a document's paragraphs have a footnote. */
+/* How many of a document's paragraphs have a footnote; ENDS: some, endnotes among them, which its
+ * text's end collects (put_end). */
 typedef enum note_use
 {
     NOTES_NONE,
     NOTES_SOME,
+    NOTES_ENDS,
     NOTES_EVERYWHERE
 } note_use;
 
@@ -632,7 +635,7 @@ static void put_paragraph(writer *w, random_state *r, note_use notes)
     put_words(w, r, half);
     if (notes == NOTES_EVERYWHERE || (notes && !random_below(r, 3)))
     {
-        put_note(w, r);
+        put_note(w, r, notes == NOTES_ENDS);
     }
     put(w, " ");
     if (!random_below(r, 8))
@@ -662,7 +665,7 @@ static void put_lined(writer *w, random_state *r, note_use notes)
         put_words(w, r, 1 + random_below(r, verse ? 500 : 12));
         if (i == noted)
         {
-            put_note(w, r);
+            put_note(w, r, notes == NOTES_ENDS);
         }
     }
     put(w, capped ? ".}" : ".");
@@ -705,6 +708,14 @@ enum
     LINE_USES
 };
 
+static void put_blanks(writer *w, random_state *r, size_t count)
+{
+    for (; count; --count)
+    {
+        put(w, random_below(r, 2) ? "\n" : "   \n");
+    }
+}
+
 /* What stands before a line of a construct, `level` deep, that begins where a line ended (`begun`)
  * or in one. */
 static void put_line(writer *w, random_state *r, size_t lines, size_t level, bool begun)
@@ -714,10 +725,7 @@ static void put_line(writer *w, random_state *r, size_t lines, size_t level, boo
         return;
     }
     put(w, begun ? "" : "\n");
-    for (size_t blanks = lines == LINES_APART ? 1 + random_below(r, 2) : 0; blanks; --blanks)
-    {
-        put(w, random_below(r, 2) ? "\n" : "   \n");
-    }
+    put_blanks(w, r, lines == LINES_APART ? 1 + random_below(r, 2) : 0);
     put_indent(w, level);
 }
 
@@ -1018,6 +1026,30 @@ static void put_block(writer *w, random_state *r, const document_shape *shape)
     put(w, "\n\n");
 }
 
+/* What ends a document's text: a paragraph, at times with a call as others have one, the endnotes
+ * where some are written, and at times blank lines. */
+static void put_end(writer *w, random_state *r, const document_shape *shape)
+{
+    put(w, "The last words.");
+    if (shape->problems && random_below(r, 2))
+    {
+        put(w, " ");
+        put_problem(w, r);
+    }
+    if (shape->calls && random_below(r, 2))
+    {
+        put(w, " ");
+        put_call(w, r, shape->noting);
+    }
+    put(w, "\n");
+    if (shape->notes == NOTES_ENDS)
+    {
+        put_line(w, r, LINES_APART, random_below(r, 3), true);
+        put(w, "\\endnotes\n");
+    }
+    put_blanks(w, r, random_below(r, 2) ? 1 + random_below(r, 3) : 0);
+}
+
 /* The marks between the edited ends and the text between them. */
 static const char front_end[] = "\\heading(level: 2){The middle begins}\n\n";
 static const char back_start[] = "\\heading(level: 2){The end begins}\n\n";
@@ -1077,7 +1109,14 @@ static text document_make(uint64_t seed, const document_shape *shape, size_t fro
         {
             put_block(&w, &r, shape);
         }
-        put(&w, !part ? front_end : part == 1 ? back_start : "The last words.\n");
+        if (part < 2)
+        {
+            put(&w, part ? back_start : front_end);
+        }
+        else
+        {
+            put_end(&w, &r, shape);
+        }
     }
     if (shape->objects && !random_below(&objects, 4))
     {
@@ -1262,7 +1301,8 @@ static text document_of_texts(uint64_t seed, const document_shape *shape)
                 put_block(&w, &r, shape);
             }
         }
-        put(&w, "The last words.\n}\n");
+        put_end(&w, &r, shape);
+        put(&w, "}\n");
         ++texts;
     }
     put(&w, "\\let(end: 1)\n"); /* What stands after the last text is no text's. */
@@ -2041,12 +2081,15 @@ static bool edit_make(edit *e, edit_kind kind, const text *t, random_state *r, s
     if (kind == EDIT_END)
     {
         /* From a place near its end on the document is taken away and typed again, as one that is
-         * written from its beginning, whose bodies have no closer yet. */
-        const size_t written = t->length < 300 ? t->length : 300;
-        size_t at = written < 2 ? 0 : t->length - 1 - random_below(r, written - 1);
-        while (at && ((unsigned char)t->bytes[at] & 0xc0u) == 0x80u)
+         * written from its beginning, whose bodies have no closer yet; two characters or more, as
+         * one typed over itself is no edit. */
+        size_t at = t->length;
+        for (size_t k = 2 + random_below(r, 299); k && at; --k)
         {
-            --at;
+            do
+            {
+                --at;
+            } while (at && ((unsigned char)t->bytes[at] & 0xc0u) == 0x80u);
         }
         put(&w, t->bytes + at);
         one_change(e, at, t->length);
@@ -2166,13 +2209,19 @@ static bool edit_make(edit *e, edit_kind kind, const text *t, random_state *r, s
         {
             put_table(&w, r);
         }
-        put(&w, last && random_below(r, 2) ? "\n   \n   " : ""); /* Blank lines end the body. */
+        if (last && random_below(r, 2))
+        {
+            put(&w, "\n");
+            put_blanks(&w, r, 1 + random_below(r, 3)); /* They end the body. */
+        }
         one_change(e, at, at);
         return true;
     }
     if (kind == EDIT_NOTE_DELETE)
     {
-        const size_t at = find_from(t, from + random_below(r, to - from), to, "\\footnote{");
+        static const char *const marks[] = {"\\footnote{", "\\endnote{"};
+        const char *mark = pick(r, marks, sizeof(marks) / sizeof(marks[0]));
+        const size_t at = find_from(t, from + random_below(r, to - from), to, mark);
         const size_t end = at == SIZE_MAX ? at : find_from(t, at, to, "}");
         if (end == SIZE_MAX)
         {
@@ -2277,7 +2326,7 @@ static bool edit_make(edit *e, edit_kind kind, const text *t, random_state *r, s
             break;
         }
         case EDIT_NOTE:
-            put_note(&w, r);
+            put_note(&w, r, find_from(t, at, t->length, "\\endnotes") != SIZE_MAX);
             break;
         case EDIT_PROBLEM:
             put(&w, " ");
@@ -3497,7 +3546,8 @@ static bool check_seed(uint64_t seed, size_t edits, document_kind kind, bool boo
     /* One draw to a statement: within one, each compiler orders them its own way and would make
      * another document of the seed. */
     document_shape shape = {0};
-    shape.notes = random_below(&r, 2) ? NOTES_SOME : NOTES_NONE;
+    static const note_use noted[] = {NOTES_NONE, NOTES_NONE, NOTES_SOME, NOTES_ENDS};
+    shape.notes = noted[random_below(&r, sizeof(noted) / sizeof(noted[0]))];
     shape.structure = random_below(&r, 3) != 0;
     shape.contents = !random_below(&r, 4);
     shape.columns = 1 + (unsigned)random_below(&r, 3) / 2;

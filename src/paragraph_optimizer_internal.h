@@ -1468,6 +1468,8 @@ litryn_result litryn_optimizer_notes_finish(litryn_optimizer_builder *);
  * they are. */
 const litryn_driver_sequence *litryn_optimizer_reuse_areas(const litryn_optimizer_builder *,
                                                            size_t *regions);
+/* How many of its paragraphs are the text's: its notes' bodies come after them. */
+size_t litryn_optimizer_reuse_texts(const litryn_optimizer_builder *);
 /* How many note lines were due there where its paragraph `was` started. */
 size_t litryn_optimizer_reuse_due(litryn_optimizer_builder *, size_t was);
 

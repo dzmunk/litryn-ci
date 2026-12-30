@@ -2301,6 +2301,12 @@ const litryn_driver_sequence *litryn_optimizer_reuse_areas(const litryn_optimize
     return was->areas;
 }
 
+size_t litryn_optimizer_reuse_texts(const litryn_optimizer_builder *b)
+{
+    const litryn_plan_generation *was = last_generation(b->request);
+    return b->reuse_was - (was && was->notes ? was->notes->paragraphs : 0);
+}
+
 size_t litryn_optimizer_reuse_due(litryn_optimizer_builder *b, size_t was)
 {
     return read_start(b, store_generation(b->request), was).due;
