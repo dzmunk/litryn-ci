@@ -1,0 +1,71 @@
+-- An academic paper in two columns: title, authors and abstract across the page, numbered
+-- sections, an equation, footnotes and references. Click any text to type over it; numbers and
+-- cross-references update themselves.
+\document(font-family: "Libertinus Serif", math-font: "Libertinus Math", font-size: 10pt,
+  leading: 12.5pt, space-after: 0pt, align: justify, first-indent: 1em, protrusion: true,
+  glyph-scaling: (min: 98%, max: 102%), word-spacing: (max: 150%),
+  margin: (top: 22mm, bottom: 24mm, left: 18mm, right: 18mm), footer: {\page-number})
+
+\style(paper-title, span: all, font-size: 20pt, leading: 24pt, font-weight: 700, align: center,
+  space-after: 10pt)
+\style(authors, span: all, font-size: 11pt, leading: 14pt, align: center, space-after: 2pt)
+\style(affiliation, span: all, font-size: 9pt, leading: 12pt, italic: true, align: center,
+  space-after: 14pt)
+\style(abstract, span: all, font-size: 9pt, leading: 11.5pt, start-indent: 16mm, end-indent: 16mm,
+  space-after: 16pt)
+\style(for: \heading(level: 1), font-size: 11pt, leading: 13pt, numbering: "{n}", caps: small,
+  tracking: 0.04em, space-before: 10pt, space-after: 4pt)
+\style(for: \heading(level: 2), font-size: 10pt, leading: 12.5pt, numbering: "{1}.{n}",
+  italic: true, font-weight: 400, space-before: 6pt, space-after: 2pt)
+\style(for: \list(kind: numbered), font-size: 8.5pt, leading: 10.5pt, numbering: "[{n}]",
+  align: start, first-indent: 0pt, space-after: 2pt)
+
+\paginate(paper, columns: 2, gutter: 7mm, column-balance: true){
+\block(paper-title){Tidal Mixing and Oyster Growth in Shallow Estuaries}
+
+\block(authors){Hannah Okonkwo\footnote{Corresponding author: h.okonkwo@estuary.example} and Pieter van Dalen}
+
+\block(affiliation){Department of Marine Sciences, University of the North Coast}
+
+\block(abstract){\strong{Abstract.} We measured the growth of farmed oysters at twelve sites along a shallow estuary over two years and compared it with the strength of tidal mixing at each site. Growth was fastest where mixing was moderate, and fell off sharply both in sheltered creeks and at exposed channel edges. A simple model relating growth to mixing explains most of the difference between sites and suggests where new farms should be placed.}
+
+\heading{Introduction}
+
+Oyster farms in shallow estuaries depend on the water around them for food and oxygen. Where the tide moves water quickly, food is renewed; where it lingers, the oysters compete for what little reaches them. Yet farms are often placed by habit rather than measurement.
+
+In this paper we ask how strongly tidal mixing governs growth, and whether a simple measure of it could guide where farms are placed.
+
+\heading{Methods}
+
+\heading(level: 2){Sites and measurements}
+
+We chose twelve sites spanning the estuary from its head to its mouth. At each, we hung three trays of juvenile oysters and weighed a sample of fifty every month.
+
+\heading(level: 2){A measure of mixing}
+
+We describe mixing at each site by the ratio of tidal current to water depth, averaged over a spring–neap cycle:
+\equation(mixing, numbering: "({n})"){M = \frac{1}{T}\int_0^T \frac{|u(t)|}{h(t)}\,dt}
+where \(u\) is the current and \(h\) the depth.
+
+\heading{Results}
+
+Growth rose with \(M\) up to a value near 0.4 per hour and fell beyond it. Sites in sheltered creeks grew least, as expected; more surprisingly, the most exposed sites grew little better.\footnote{Shell damage from waves at these sites may explain part of the loss.}
+
+\heading{Discussion}
+
+Why should strong mixing not help further? At the channel edges, currents carry food past the trays faster than the oysters can filter it, and the coarse sediment they carry wears at the shells. Growth there is limited not by supply but by the time each oyster has to feed.
+
+Our measure leaves out temperature and salinity, which also vary along the estuary. Both changed little between neighbouring sites, however, while growth changed a great deal, so we believe mixing is the larger effect. A third year of data, now being collected, will test the model at four new sites.
+
+\heading{Conclusion}
+
+Moderate tidal mixing gives the best growth. The measure in equation 1 is cheap to estimate from tide tables and a depth chart, and could help farmers choose sites before they invest.
+
+\heading(numbering: none){References}
+
+\list(kind: numbered){
+\item{Andersen, K. and Lee, S. (2019). Food supply and growth of suspended oysters. \emph{Journal of Shellfish Research}, 38(2), 211–224.}
+\item{Moreau, P. (2021). Tidal currents in shallow estuaries. \emph{Estuarine Science}, 14, 55–71.}
+\item{Okonkwo, H. (2024). Siting aquaculture with open data. \emph{Coastal Management}, 52(1), 3–19.}
+}
+}
