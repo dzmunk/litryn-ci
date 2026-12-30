@@ -1,0 +1,10 @@
+Hyphenation patterns for Portuguese (pt), version 1.4 2024-07-13.
+Copyright (C) 1987, 1994, 1996, 2015 Pedro J. de Rezende, 1996, 2015 J. Joao Dias Almeida, 2024 Leonardo Araujo and Aline Benevides
+Authors: Pedro J. de Rezende, J. Joao Dias Almeida, Leonardo Araujo, Aline Benevides.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-pt.tex is the original source, and upstream/hyph-pt.pat.txt and upstream/hyph-pt.hyp.txt its plain patterns and exceptions, copied unchanged.
+Litryn's packs/pt.hyph is generated from hyph-pt.pat.txt and hyph-pt.hyp.txt by tools/compile_hyphenation.py,
+leaving out the 1 pattern over the hyphen-minus (docs/TEXT_COMPOSITION.md "Alphabets").
+
+Licence: BSD-3-Clause; see LICENSE.

@@ -1,0 +1,2 @@
+# Exact upstream snapshots retain their original whitespace and checksums.
+data/GraphemeBreakTest.txt -text whitespace=-blank-at-eol

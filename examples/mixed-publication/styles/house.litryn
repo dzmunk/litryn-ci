@@ -1,0 +1,6 @@
+-- The house library: shared numbers and styles any publication in this project can use.
+\let(rule: 1pt)
+\let(body-size: 10.5pt)
+
+\style(body, font-size: body-size, leading: body-size * 4 / 3, space-after: 6pt)
+\style(lead, base: body, font-size: body-size * 3 / 2, font-weight: 700)

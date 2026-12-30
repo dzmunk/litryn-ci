@@ -1,0 +1,5 @@
+# Preserve exact pinned upstream bytes; project README uses normal checks.
+utf8proc/utf8proc.c -text whitespace=-blank-at-eol,-blank-at-eof
+utf8proc/utf8proc.h -text whitespace=-blank-at-eol,-blank-at-eof
+utf8proc/utf8proc_data.c -text whitespace=-blank-at-eol,-blank-at-eof
+utf8proc/LICENSE.md -text whitespace=-blank-at-eol,-blank-at-eof
