@@ -1,0 +1,56 @@
+-- Meeting notes: who came, what was decided and who does what next. Click any line to type over
+-- it; press Enter in the actions table's last row and add a row from the table's menu.
+\document(font-family: "IBM Plex Sans", font-size: 10pt, leading: 15pt, space-after: 6pt,
+  margin: (top: 20mm, bottom: 20mm, left: 22mm, right: 22mm), footer: {Minutes · Website relaunch
+  \tab\tab Page \page-number of \page-count})
+\let(ink: (r: 22, g: 27, b: 34), indigo: (r: 79, g: 70, b: 229), wash: (r: 238, g: 240, b: 255),
+  muted: (r: 100, g: 108, b: 120), hairline: (paint: (gray: 20%), width: 0.5pt))
+
+\style(kicker, font-size: 8.5pt, font-weight: 600, caps: all, tracking: 0.14em, color: indigo,
+  space-after: 4pt)
+\style(title, font-size: 24pt, leading: 29pt, font-weight: 600, color: ink, space-after: 12pt)
+\style(facts, font-size: 9pt, leading: 14pt, color: muted, fill: wash, inset: 10pt,
+  tab-stops: 24mm, space-after: 18pt)
+\style(for: \heading, font-size: 12pt, leading: 16pt, font-weight: 600, color: ink,
+  space-before: 16pt, space-after: 6pt)
+\style(decision, font-weight: 600, color: indigo, stroke: (left: (paint: indigo, width: 2pt)),
+  inset: (left: 10pt, top: 2pt, bottom: 2pt), space-before: 4pt, space-after: 10pt)
+\style(actions, font-size: 9.5pt)
+\style(actions-head, font-size: 8pt, caps: all, tracking: 0.1em, color: muted)
+\style(for: \footer, color: muted)
+
+\paginate(minutes){
+\block(kicker){Minutes}
+
+\block(title){Website relaunch: weekly check-in}
+
+\block(facts){Date \tab Tuesday 16 March 2027, 10:00–10:45\newline
+Place \tab Room 4B and video call\newline
+Present \tab Aisha Khan (chair), Leo Martins, Hannah Becker, Tom Price\newline
+Apologies \tab Grace Liu}
+
+\heading{1. Progress since last week}
+
+The new home page and the product pages are finished and in testing. Leo reported that the search page is a week behind because the old product data needs cleaning first.
+
+\heading{2. Launch date}
+
+The team discussed whether to launch on 6 April as planned or wait for the search page.
+
+\block(decision){Decision: launch on 6 April with the current search page, and release the new search on 20 April.}
+
+\heading{3. Any other business}
+
+Hannah asked for a short guide for the support team before launch. Agreed.
+
+\heading{Actions}
+
+\table(style: actions, column-widths: [1fr, 30mm, 24mm], header-rows: 1, header-style: actions-head,
+  stroke: (bottom: hairline), row-rule: hairline, cell-inset: (top: 5pt, bottom: 5pt))
+{
+\row{Action | Owner | Due}
+\row{Clean the product data for the new search | Leo Martins | 30 March}
+\row{Write the support team’s launch guide | Hannah Becker | 2 April}
+\row{Tell customers about the launch by email | Tom Price | 5 April}
+}
+}
