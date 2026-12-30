@@ -226,6 +226,11 @@ if(EMSCRIPTEN AND LITRYN_BUILD_LUAJIT AND LITRYN_BUILD_TESTS)
             set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/harfbuzz/test/subset/data/fonts/${font}")
             target_link_options(litryn_editor_session_typography_tests PRIVATE "--embed-file=${fixture}@${fixture}")
         endforeach()
+        # The family a library of its document names.
+        foreach(face CrimsonPro-Variable.ttf CrimsonPro-Italic-Variable.ttf)
+            set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/crimson-pro/${face}")
+            target_link_options(litryn_editor_session_typography_tests PRIVATE "--embed-file=${fixture}@${fixture}")
+        endforeach()
     endif()
 endif()
 

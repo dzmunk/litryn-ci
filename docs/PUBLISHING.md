@@ -2149,7 +2149,9 @@ to the next are a *run*, made together: mostly one paragraph; an item's first wi
 list; a row's, all its cells; the text's last with what closes round it. A table has its first cut
 after the first row with cells, which tells its columns, and none between rows that a cell spans. A
 table Lua made, a figure with its caption, an equation and a listing have no cut inside: each is one
-run, as long as itself.
+run, as long as itself. A note's body is written elsewhere than what it is collected after, and an
+edit between the two moves only one, so they never share a run: blank text before the notes that no
+paragraph holds is left out, and what was read there is the last paragraph's.
 
 A cut hands on, as the prefix value of the chunk before it (`resume_state`), all that what follows
 reads of what came before: the kind of place and how deep it stands; what the last paragraph left

@@ -323,9 +323,10 @@ litryn_result litryn_native_scene_embedding(const litryn_native_scene *, const l
                                             size_t licensed_count,
                                             litryn_native_output_problem *problems, size_t cap,
                                             size_t *count);
-/* The face values (litryn_typesetting_face.value, font_resources.h) every story's glyphs are drawn
- * in, each once, ascending: a variable face's instances in use, read from the scene alone. Replaces
- * *out (a vector of litryn_u64, or zero-filled) on success; on failure *out is unchanged. */
+/* The faces every story's glyphs are drawn in, each once, ascending, by their values without a role
+ * in the text (litryn_font_face_outlines): a variable face's instances in use, read from the scene
+ * alone. Replaces *out (a vector of litryn_u64, or zero-filled) on success; on failure *out is
+ * unchanged. */
 litryn_result litryn_native_scene_face_uses(const litryn_native_scene *, litryn_allocator,
                                             litryn_vector *out);
 #endif

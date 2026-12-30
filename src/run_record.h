@@ -405,9 +405,10 @@ typedef struct litryn_run_record
     const litryn_text_draw *wide_draws;
     const litryn_u64 *faces;  /* Face values. */
     const litryn_u64 *scales; /* Horizontal scales, numerator and denominator. */
-    /* Each face and glyph its draws use, once, in the order of first use: face << 32 | glyph; none
-     * (`unlisted`) when a face value names a variable face's instance, which that packing cannot
-     * hold (font_resources.h), and readers walk the draws instead. */
+    /* Each outline its draws use, once, in the order of first use: face << 32 | glyph, the face
+     * without its role in its text (litryn_font_face_outlines); none (`unlisted`) when a face value
+     * names a variable face's instance, which that packing cannot hold, and readers walk the draws
+     * instead. */
     const litryn_u64 *uses;
     /* What its styles follow from besides its composition: the namespace its faces were found in
      * and the colours and text-strokes over its bytes (from the byte before them when they

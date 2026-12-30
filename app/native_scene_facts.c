@@ -1117,7 +1117,8 @@ litryn_result litryn_native_scene_face_uses(const litryn_native_scene *s, litryn
         litryn_u64 last = 0; /* No face value is zero. */
         for (size_t i = 0; r == LITRYN_OK && i < d->draw_count; ++i)
         {
-            const litryn_u64 face = litryn_text_display_read_draw(&records, i).geometry.face.value;
+            const litryn_u64 face = litryn_font_face_outlines(
+                litryn_text_display_read_draw(&records, i).geometry.face.value);
             if (face == last)
             {
                 continue;

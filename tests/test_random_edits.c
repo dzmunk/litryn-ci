@@ -79,15 +79,17 @@ typedef enum edit_kind
     EDIT_STYLE,
     EDIT_ROW,
     EDIT_LINE,
+    EDIT_END,
     EDIT_KINDS
 } edit_kind;
 
 static const char *const kind_names[EDIT_KINDS] = {
-    "letter", "word",       "erase",       "delete",     "enter",       "join",    "cut",
-    "paste",  "note",       "unnote",      "strong",     "heading",     "list",    "table",
-    "undo",   "redo",       "replace all", "setting",    "broken text", "drag",    "wrap",
-    "drop",   "item split", "item join",   "put inside", "take out",    "problem", "call",
-    "page",   "option",     "anchor",      "picture",    "style",       "row",     "line"};
+    "letter",      "word",     "erase",   "delete", "enter",       "join",
+    "cut",         "paste",    "note",    "unnote", "strong",      "heading",
+    "list",        "table",    "undo",    "redo",   "replace all", "setting",
+    "broken text", "drag",     "wrap",    "drop",   "item split",  "item join",
+    "put inside",  "take out", "problem", "call",   "page",        "option",
+    "anchor",      "picture",  "style",   "row",    "line",        "end written again"};
 
 /* Which edits a run draws: of any text; those within a paragraph or two, which leave it well
  * formed; those with the ones made to the objects text goes around; those with the ones made to
@@ -117,7 +119,7 @@ typedef enum edit_set
     EDIT_SETS
 } edit_set;
 
-/* How often each kind is drawn. */
+/* How often each kind is drawn; EDIT_END is in every set alike (kind_draw). */
 static const unsigned kind_weights[EDIT_SETS][EDIT_KINDS] = {
     [EDITS_ANY] = {20, 6, 8, 5, 12, 8, 3, 4, 5, 3, 3, 3, 2, 2, 8, 4, 2, 1, 3},
     [EDITS_LOCAL] = {20, 6, 8, 5, 12, 8, 3, 4, 5, 3, 3, 3, 2, 2, 8, 4},
@@ -153,6 +155,7 @@ typedef struct change
 typedef struct edit
 {
     edit_kind kind;
+    litryn_u64 pace; /* 0: made at once; else its one insertion is typed (subject_type). */
     size_t count;
     change changes[CHANGES];
     char inserted[INSERT_CAP];
@@ -2035,6 +2038,20 @@ static bool edit_make(edit *e, edit_kind kind, const text *t, random_state *r, s
     {
         return true;
     }
+    if (kind == EDIT_END)
+    {
+        /* From a place near its end on the document is taken away and typed again, as one that is
+         * written from its beginning, whose bodies have no closer yet. */
+        const size_t written = t->length < 300 ? t->length : 300;
+        size_t at = written < 2 ? 0 : t->length - 1 - random_below(r, written - 1);
+        while (at && ((unsigned char)t->bytes[at] & 0xc0u) == 0x80u)
+        {
+            --at;
+        }
+        put(&w, t->bytes + at);
+        one_change(e, at, t->length);
+        return at != 0;
+    }
     if (to < from + 8)
     {
         return false;
@@ -2091,7 +2108,11 @@ static bool edit_make(edit *e, edit_kind kind, const text *t, random_state *r, s
     if (kind == EDIT_CUT || kind == EDIT_PASTE || kind == EDIT_HEADING || kind == EDIT_LIST ||
         kind == EDIT_TABLE || kind == EDIT_JOIN || calling == 2)
     {
-        const size_t at = separator(t, r, from, to);
+        /* What is put in stands behind the last paragraph of a body at times, where its closer
+         * alone follows. */
+        const bool last = kind != EDIT_CUT && kind != EDIT_JOIN && !random_below(r, 4);
+        const size_t at = last ? find_from(t, from + random_below(r, to - from), to, "\n}\n")
+                               : separator(t, r, from, to);
         if (at == SIZE_MAX)
         {
             return false;
@@ -2145,6 +2166,7 @@ static bool edit_make(edit *e, edit_kind kind, const text *t, random_state *r, s
         {
             put_table(&w, r);
         }
+        put(&w, last && random_below(r, 2) ? "\n   \n   " : ""); /* Blank lines end the body. */
         one_change(e, at, at);
         return true;
     }
@@ -2652,10 +2674,12 @@ static size_t units_to(const text *t, size_t *byte, size_t *units, size_t at)
     return *units;
 }
 
-/* The command and its publication: what a key costs, in a function of its own for a profiler to
- * count (callgrind --toggle-collect=measured_edit --dump-after=measured_edit). */
-__attribute__((noinline)) static litryn_result
-measured_edit(subject *t, const litryn_editor_command *command, litryn_editor_receipt *receipt)
+/* The command and, `published`, its publication: what a key costs, in a function of its own for a
+ * profiler to count (callgrind --toggle-collect=measured_edit --dump-after=measured_edit). */
+__attribute__((noinline)) static litryn_result measured_edit(subject *t,
+                                                             const litryn_editor_command *command,
+                                                             bool published,
+                                                             litryn_editor_receipt *receipt)
 {
     const litryn_result r = litryn_editor_session_execute(t->s, command, receipt);
     if (r != LITRYN_OK || receipt->status != LITRYN_OK)
@@ -2666,7 +2690,7 @@ measured_edit(subject *t, const litryn_editor_command *command, litryn_editor_re
     {
         session_trusts(t->s, &t->sequence);
     }
-    return litryn_editor_session_prepare(t->s, &t->report);
+    return published ? litryn_editor_session_prepare(t->s, &t->report) : LITRYN_OK;
 }
 
 static double now_ms(void)
@@ -2676,9 +2700,9 @@ static double now_ms(void)
     return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
 }
 
-/* One edit made and published. False with a reason where the session does not take it as this
- * test's own text does. */
-static bool subject_edit(subject *t, const edit *e, double *ms, const char **why)
+/* One edit made and, `published`, published. False with a reason where the session does not take it
+ * as this test's own text does. */
+static bool subject_edit(subject *t, const edit *e, bool published, double *ms, const char **why)
 {
     litryn_editor_source_change changes[CHANGES];
     litryn_editor_command command = {.sequence = ++t->sequence,
@@ -2717,7 +2741,7 @@ static bool subject_edit(subject *t, const edit *e, double *ms, const char **why
     t->now = next;
     litryn_editor_receipt receipt = {0};
     const double before = now_ms();
-    const litryn_result r = measured_edit(t, &command, &receipt);
+    const litryn_result r = measured_edit(t, &command, published, &receipt);
     *ms = now_ms() - before;
     if (r != LITRYN_OK || receipt.status != LITRYN_OK)
     {
@@ -3092,6 +3116,10 @@ static edit_kind kind_draw(random_state *r, const subject *t, edit_set set)
     {
         return EDIT_UNDO;
     }
+    if (!random_below(r, 30))
+    {
+        return EDIT_END;
+    }
     for (;;)
     {
         size_t total = 0;
@@ -3112,10 +3140,11 @@ static edit_kind kind_draw(random_state *r, const subject *t, edit_set set)
     }
 }
 
-/* A change to the bytes already there makes no step Undo could take back. */
+/* A change to the bytes already there makes no step Undo could take back, but where they are typed
+ * again. */
 static bool edit_is_nothing(const text *t, const edit *e)
 {
-    bool nothing = e->count != 0;
+    bool nothing = e->count != 0 && e->kind != EDIT_END;
     for (size_t i = 0; i < e->count; ++i)
     {
         const change *c = &e->changes[i];
@@ -3144,6 +3173,7 @@ static void edit_draw(edit *e, random_state *r, const subject *t, edit_set set, 
         }
         if (edit_make(e, kind_draw(r, t, set), now, r, from, to) && !edit_is_nothing(now, e))
         {
+            *at_end = *at_end || e->kind == EDIT_END;
             return;
         }
     }
@@ -3356,17 +3386,33 @@ static const char *const document_names[DOCUMENT_KINDS] = {
     " texts", " settings", " edged",   " pictured", " styled",   " tabled", " lined"};
 
 /* What a run did up to a failure that only the edits before the last one show: the text each edit
- * left, the first the one that was opened, and how each was made (step_read). */
+ * left, or each key of one, the first the one that was opened, and how each was made
+ * (steps_replayed). */
 typedef struct run_steps
 {
+    bool kept;                 /* Else nothing is added. */
     litryn_vector texts, hows; /* text; char[4]. */
 } run_steps;
 
 static void steps_add(run_steps *steps, const text *t, const char how[4])
 {
+    if (!steps->kept)
+    {
+        return;
+    }
     const text copy = text_copy(t);
     CHECK(litryn_vector_append(&steps->texts, &copy, 1) == LITRYN_OK &&
           litryn_vector_append(&steps->hows, how, 1) == LITRYN_OK);
+}
+
+/* From `first`, the text that was opened; only what is to be kept is noted. */
+static void steps_begin(run_steps *steps, const text *first)
+{
+    *steps = (run_steps){.kept = getenv("LITRYN_RANDOM_KEEP") != NULL};
+    CHECK(litryn_vector_init(&steps->texts, litryn_allocator_system(), sizeof(text),
+                             _Alignof(text)) == LITRYN_OK &&
+          litryn_vector_init(&steps->hows, litryn_allocator_system(), 4, 1) == LITRYN_OK);
+    steps_add(steps, first, "all");
 }
 
 static void steps_free(run_steps *steps)
@@ -3393,8 +3439,52 @@ static void steps_keep(const run_steps *steps, const char *directory, uint64_t s
     }
 }
 
+/* The same, its text typed a character at a time where it has a pace: faster than pages are made,
+ * so that few keys have a publication of their own, drawn by it. `view` is how the pages in view
+ * are (steps_replayed), for the keys but the last, which `steps` gets. */
+static bool subject_type(subject *t, const edit *e, bool published, char view, run_steps *steps,
+                         const char **why)
+{
+    double ms;
+    if (!e->pace)
+    {
+        return subject_edit(t, e, published, &ms, why);
+    }
+    static edit key;
+    random_state r = {e->pace};
+    const change all = e->changes[0];
+    size_t at = all.from;
+    size_t to = all.to;
+    for (size_t done = 0; done < all.length;)
+    {
+        size_t end = done + 1;
+        while (end < all.length && ((unsigned char)all.insert[end] & 0xc0u) == 0x80u)
+        {
+            ++end;
+        }
+        key.kind = e->kind;
+        one_change(&key, at, to);
+        key.changes[0].insert = all.insert + done;
+        key.changes[0].length = end - done;
+        const bool last = end == all.length;
+        const bool own = last ? published : !random_below(&r, 8);
+        if (!subject_edit(t, &key, own, &ms, why))
+        {
+            return false;
+        }
+        if (!last)
+        {
+            steps_add(steps, &t->now, (const char[4]){view, 'w', own ? 'n' : 'k'});
+        }
+        at += end - done;
+        to = at;
+        done = end;
+    }
+    return true;
+}
+
 /* `edits` random edits of the document of `kind` that `seed` makes, or of one of the files of a
- * book of it, each compared with a new session. */
+ * book of it, compared with a new session. */
 static bool check_seed(uint64_t seed, size_t edits, document_kind kind, bool book)
 {
     static const edit_set sets[DOCUMENT_KINDS] = {
@@ -3474,11 +3564,8 @@ static bool check_seed(uint64_t seed, size_t edits, document_kind kind, bool boo
     static edit e;
     const char *why = NULL;
     size_t k = 0;
-    run_steps steps = {0};
-    CHECK(litryn_vector_init(&steps.texts, litryn_allocator_system(), sizeof(text),
-                             _Alignof(text)) == LITRYN_OK &&
-          litryn_vector_init(&steps.hows, litryn_allocator_system(), 4, 1) == LITRYN_OK);
-    steps_add(&steps, &t.now, "all");
+    run_steps steps;
+    steps_begin(&steps, &t.now);
     for (; k < edits && !why; ++k)
     {
         bool at_end = false;
@@ -3487,18 +3574,25 @@ static bool check_seed(uint64_t seed, size_t edits, document_kind kind, bool boo
          * rest to a later one, as keys typed faster than the pages are completed do. */
         const bool view = random_below(&r, 4) != 0;
         view_set(&t, view, at_end);
+        const char shown = !view ? 'a' : at_end ? 'e' : 's';
+        /* Half of what is put in is typed, and some edits have no publication of their own either.
+         */
+        const bool typed = e.count == 1 && e.changes[0].length > 1 && e.changes[0].length <= 400 &&
+                           (e.kind == EDIT_END || random_below(&r, 2));
+        e.pace = typed ? random_next(&r) | 1u : 0;
+        const bool published = k + 1 == edits || random_below(&r, 6);
         text before = text_copy(&t.now);
-        double ms;
         /* One that sets nothing is always compared: a new session refuses it too. */
-        const bool compared = subject_edit(&t, &e, &ms, &why) &&
+        const bool compared = subject_type(&t, &e, published, shown, &steps, &why) && published &&
                               (k + 1 == edits || random_below(&r, 3) || !subject_ready(&t));
-        const char how[4] = {(char)(!view    ? 'a'
-                                    : at_end ? 'e'
-                                             : 's'),
+        const char how[4] = {shown,
                              (char)(e.kind == EDIT_UNDO   ? 'u'
                                     : e.kind == EDIT_REDO ? 'r'
                                                           : 'w'),
-                             (char)(compared ? 'c' : 'n'), 0};
+                             (char)(!published ? 'k'
+                                    : compared ? 'c'
+                                               : 'n'),
+                             0};
         steps_add(&steps, &t.now, how);
         if (compared)
         {
@@ -3509,14 +3603,18 @@ static bool check_seed(uint64_t seed, size_t edits, document_kind kind, bool boo
             /* Whether the last edit alone shows it, on a session opened at the text before it. */
             const char *alone = NULL;
             static subject again;
+            run_steps keys;
             subject_open(&again, &before, verified, trusts);
-            if (e.count && subject_edit(&again, &e, &ms, &alone))
+            steps_begin(&keys, &before);
+            if (e.count && subject_type(&again, &e, true, shown, &keys, &alone))
             {
                 edit_compared(&again, &done, &alone);
             }
+            steps_add(&keys, &again.now, (const char[4]){shown, 'w', 'c'});
             subject_close(&again);
-            fprintf(stderr, "FAIL seed %llu%s%s edit %zu (%s): %s; %s\n", (unsigned long long)seed,
-                    document_names[kind], book ? " book" : "", k, kind_names[e.kind], why,
+            fprintf(stderr, "FAIL seed %llu%s%s edit %zu (%s%s): %s; %s\n",
+                    (unsigned long long)seed, document_names[kind], book ? " book" : "", k,
+                    kind_names[e.kind], e.pace ? ", typed" : "", why,
                     alone ? "this edit alone shows it" : "only after the edits before it");
             for (size_t i = 0; i < e.count && i < 3; ++i)
             {
@@ -3529,11 +3627,12 @@ static bool check_seed(uint64_t seed, size_t edits, document_kind kind, bool boo
                 keep_text(directory, seed, k, "before", &before);
                 keep_text(directory, seed, k, "after", &t.now);
                 beside_keep(directory, seed);
-                if (!alone)
+                if (!alone || e.pace)
                 {
-                    steps_keep(&steps, directory, seed);
+                    steps_keep(alone ? &keys : &steps, directory, seed);
                 }
             }
+            steps_free(&keys);
         }
         text_free(&before);
     }
@@ -3578,7 +3677,10 @@ static bool cost_seed(uint64_t seed, size_t edits, size_t middle, const document
     for (size_t k = 0; k < edits; ++k)
     {
         bool at_end = false;
-        edit_draw(&e, &r, &t[0], EDITS_LOCAL, &at_end);
+        do
+        {
+            edit_draw(&e, &r, &t[0], EDITS_LOCAL, &at_end);
+        } while (e.kind == EDIT_END); /* It costs what it types. */
         const size_t shortest = t[0].now.length;
         printf("edit %zu %s %s", k, kind_names[e.kind], at_end ? "end" : "start");
         for (size_t i = 0; i < SIZES; ++i)
@@ -3595,7 +3697,7 @@ static bool cost_seed(uint64_t seed, size_t edits, size_t middle, const document
             view_set(&t[i], true, at_end);
             double ms;
             const char *why = NULL;
-            const bool made = subject_edit(&t[i], &carried, &ms, &why);
+            const bool made = subject_edit(&t[i], &carried, true, &ms, &why);
             if (!made)
             {
                 fprintf(stderr, "\nseed %llu edit %zu: %s\n", (unsigned long long)seed, k, why);
@@ -3663,7 +3765,7 @@ static bool replay(const char *path, size_t from, size_t to, const char *insert)
     double ms;
     tally done = {0};
     const char *why = NULL;
-    const bool same = subject_edit(&t, &e, &ms, &why) &&
+    const bool same = subject_edit(&t, &e, true, &ms, &why) &&
                       equals_cold(t.s, &t.report, &t.now, t.trusts, &done, &why);
     printf("%s\n", same ? "a new session's" : why);
     subject_close(&t);
@@ -3672,8 +3774,8 @@ static bool replay(const char *path, size_t from, size_t to, const char *insert)
 
 /* A run's steps again (steps_keep), from the texts they left: a file's name ends in how it came to
  * be. `a`, `s` or `e`: every page exact, or the first two or the last two and then the rest; `w`,
- * `u` or `r`: what differs from the text before it is written, undone or redone; `c` or `n`:
- * compared with a new session or not. The last always is. */
+ * `u` or `r`: what differs from the text before it is written, undone or redone; `c`, `n` or `k`:
+ * compared with a new session or not, or not published. The last always is compared. */
 static bool steps_replayed(char **paths, size_t count)
 {
     static subject t;
@@ -3720,10 +3822,11 @@ static bool steps_replayed(char **paths, size_t count)
         double ms;
         tally done = {0};
         view_set(&t, how[0] != 'a', how[0] == 'e');
-        if (subject_edit(&t, &e, &ms, &why))
+        const bool published = k + 1 == count || how[2] != 'k';
+        if (subject_edit(&t, &e, published, &ms, &why))
         {
             CHECK(t.now.length == next.length && !memcmp(t.now.bytes, next.bytes, next.length));
-            if (k + 1 == count || how[2] == 'c' || !subject_ready(&t))
+            if (published && (k + 1 == count || how[2] == 'c' || !subject_ready(&t)))
             {
                 edit_compared(&t, &done, &why);
             }

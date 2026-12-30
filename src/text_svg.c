@@ -2885,18 +2885,25 @@ static litryn_result glyph_room(writer *w)
     return LITRYN_OK;
 }
 
+/* Where the set holds a glyph drawn in face value `face`, or would: a glyph has one outline
+ * whatever the face's role in its text (font_resources.h). */
+static entry *glyph_at(const glyph_set *s, litryn_u64 face, litryn_u32 glyph)
+{
+    return &s->entries[slot(s->entries, s->slots, litryn_font_face_outlines(face), glyph)];
+}
+
 static litryn_result glyph_add(writer *w, litryn_u64 face, litryn_u32 glyph)
 {
     glyph_set *s = &w->glyphs;
     TRY(glyph_room(w));
-    entry *e = &s->entries[slot(s->entries, s->slots, face, glyph)];
+    entry *e = glyph_at(s, face, glyph);
     if (!e->face)
     {
         if (s->count == w->limits.outlines)
         {
             return LITRYN_ERROR_LIMIT;
         }
-        *e = (entry){.face = face, .glyph = glyph};
+        *e = (entry){.face = litryn_font_face_outlines(face), .glyph = glyph};
         ++s->count;
     }
     return LITRYN_OK;
@@ -2950,8 +2957,7 @@ static void glyphs_listed(writer *w)
     }
     for (size_t k = 0; k < n; ++k)
     {
-        s->entries[slot(s->entries, s->slots, s->list[k].face, (litryn_u32)s->list[k].glyph)].id =
-            k;
+        glyph_at(s, s->list[k].face, (litryn_u32)s->list[k].glyph)->id = k;
     }
 }
 
@@ -2975,8 +2981,7 @@ static litryn_result page_glyphs_listed(writer *w, const litryn_text_display_vie
         for (size_t k = 0; k < r->draw_count; ++k)
         {
             const litryn_text_draw d = litryn_text_display_page_draw(r, k);
-            entry *e =
-                &s->entries[slot(s->entries, s->slots, d.geometry.face.value, d.geometry.glyph)];
+            entry *e = glyph_at(s, d.geometry.face.value, d.geometry.glyph);
             drawn += !e->id;
             e->id = 1;
         }
@@ -3483,10 +3488,9 @@ static litryn_result page_paint(writer *w, const litryn_text_display_view *v, hb
             i = after - 1;
             continue;
         }
-        const glyph_set *s = &w->glyphs;
         const entry named = {g->face.value, g->glyph, 0};
         TRY(literal(w, "<use href=\"#g"));
-        TRY(proof ? integer(w, s->entries[slot(s->entries, s->slots, named.face, named.glyph)].id)
+        TRY(proof ? integer(w, glyph_at(&w->glyphs, named.face, named.glyph)->id)
                   : glyph_name(w, &named));
         TRY(literal(w, "\" data-draw=\"3 "));
         TRY(integer(w, g->line - bases[0]));

@@ -139,6 +139,18 @@ static litryn_result touch(comparison *c, two_spans bytes)
     return litryn_vector_append(&c->touched, &bytes, 1);
 }
 
+/* The items `p` is in, of the followed bodies round it, changed at `bytes`. */
+static void items_touch(reading *w, const pending *p, two_spans bytes)
+{
+    for (size_t i = p->outer; i;)
+    {
+        item_change *item = (item_change *)w->items.data + i - 1;
+        item->change.bytes = item->touched ? joined(item->change.bytes, bytes) : bytes;
+        item->touched = true;
+        i = item->parent;
+    }
+}
+
 static litryn_result differ(comparison *c, const pending *p, two_spans bytes)
 {
     if (c->reading)
@@ -146,13 +158,7 @@ static litryn_result differ(comparison *c, const pending *p, two_spans bytes)
         reading *w = c->reading;
         w->out->stands =
             w->out->stands && !litryn_authored_reads_meet(w->asked, bytes.start[0], bytes.end[0]);
-        for (size_t i = p->outer; i;)
-        {
-            item_change *item = (item_change *)w->items.data + i - 1;
-            item->change.bytes = item->touched ? joined(item->change.bytes, bytes) : bytes;
-            item->touched = true;
-            i = item->parent;
-        }
+        items_touch(w, p, bytes);
         if (bytes.start[0] == bytes.end[0] && bytes.start[1] == bytes.end[1])
         {
             return LITRYN_OK; /* Nothing stood between two nodes both sides have, nor does now. */
@@ -767,11 +773,21 @@ static void read_gap(comparison *c, size_t start, size_t end)
         w->out->stands && (start == end || !litryn_authored_reads_meet(w->asked, start, end));
 }
 
+/* Whether what a node of one handle holds is compared where one side has `a` and the other `b`:
+ * they are one node or, in a reading, a Content node made again, by a closer it had not, whose
+ * children may be those there were. */
+static bool compared_within(const comparison *c, const reuse_node *a, const reuse_node *b)
+{
+    return a->made == b->made ||
+           (c->reading && a->kind == LITRYN_AUTHORED_CONTENT && b->kind == LITRYN_AUTHORED_CONTENT);
+}
+
 /* `found` with the replaced nodes `below` in it, as `met`. A node both sides have, saying what it
- * said, waits to be compared wherever it stands now, and only what lies between two of those
- * differs. Of the other nodes the reading asked, one made again under its handle may still answer
- * (read_node), and one that is gone no longer does, unless it was only looked through: what else
- * the two have is still found, for a text's items are compared one by one. */
+ * said, waits to be compared wherever it stands now, a text made again too, and only what lies
+ * between two of those differs. Of the other nodes the reading asked, one made again under its
+ * handle may still answer (read_node), and one that is gone no longer does, unless it was only
+ * looked through: what else the two have is still found, for a text's items are compared one by
+ * one. */
 static litryn_result read_apart(comparison *c, const pending *found)
 {
     reading *w = c->reading;
@@ -795,7 +811,7 @@ static litryn_result read_apart(comparison *c, const pending *found)
         if (now != 0)
         {
             r = stand(&w->sides, 1, now, &n[1]);
-            both = r == LITRYN_OK && n[0].node->made == n[1].node->made;
+            both = r == LITRYN_OK && compared_within(c, n[0].node, n[1].node);
         }
         for (int s = 0; both && s < 2; ++s)
         {
@@ -1178,13 +1194,17 @@ static litryn_result meet_items(comparison *c, const child_list lists[2])
     return meet_stretch(c, lists, &open);
 }
 
+/* Whether a list's children are held as a sequence (litryn_authored_reuse_sequence). */
+static bool in_sequence(const child_list *l)
+{
+    return l->holder.node->children.start == REUSE_BODY_CHILDREN;
+}
+
 /* What of a Content node's children may differ, as `met`. */
 static litryn_result meet_children(comparison *c, const child_list lists[2])
 {
     c->met.length = 0;
-    const bool held[2] = {lists[0].holder.node->children.start == REUSE_BODY_CHILDREN,
-                          lists[1].holder.node->children.start == REUSE_BODY_CHILDREN};
-    if (held[0] && held[1])
+    if (in_sequence(&lists[0]) && in_sequence(&lists[1]))
     {
         return meet_items(c, lists);
     }
@@ -1195,11 +1215,11 @@ static litryn_result meet_children(comparison *c, const child_list lists[2])
 }
 
 /* Whether node `ref` of each side is one node. */
-static bool same_node(const standing n[2], const reuse_ref ref[2])
+static bool same_node(const comparison *c, const standing n[2], const reuse_ref ref[2])
 {
     return n[0].view->reverse_nodes[ref_slot(ref[0])] ==
                n[1].view->reverse_nodes[ref_slot(ref[1])] &&
-           n[0].node->made == n[1].node->made;
+           compared_within(c, n[0].node, n[1].node);
 }
 
 /* Whether entry `e` of a node is part of what the node is called with, so that what differs in it
@@ -1291,6 +1311,13 @@ static litryn_result compare_children(comparison *c, const pending *p, const sta
     {
         status = c->met.length ? read_only_call(c, c->owner.index) : LITRYN_OK;
         status = status == LITRYN_OK ? read_items(c, p->outer) : status;
+        if (status == LITRYN_OK && in_sequence(&lists[0]) != in_sequence(&lists[1]))
+        {
+            /* A reader took what it is in by its children on one side alone, though none differ. */
+            const two_spans at = {.start = {lists[0].from, lists[1].from},
+                                  .end = {lists[0].from, lists[1].from}};
+            items_touch(c->reading, p, at);
+        }
     }
     if (status == LITRYN_OK)
     {
@@ -1345,7 +1372,7 @@ static litryn_result compare_nodes(comparison *c, const pending *p)
         }
         node_bytes(&n[s], &whole.start[s], &end, &whole.end[s]);
     }
-    if (!same_node(n, p->ref))
+    if (!same_node(c, n, p->ref))
     {
         return c->reading ? compare_other(c, p, n, whole) : differ(c, p, whole);
     }
@@ -1560,7 +1587,7 @@ static litryn_result find_lists(const comparison *c, const litryn_authored_handl
             return status;
         }
     }
-    *one = same_node(n, ref);
+    *one = same_node(c, n, ref);
     return LITRYN_OK;
 }
 

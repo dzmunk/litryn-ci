@@ -169,9 +169,9 @@ litryn_result litryn_text_flow_persistent_empty(litryn_text_flow_builder *, litr
 /* Select the actual typography scope; a changed explicit block scope completes
  * the preceding paragraph. It does not derive boundaries from glyphs or offsets. */
 litryn_result litryn_text_flow_context(litryn_text_flow_builder *, size_t index);
-/* Before an item that opens a block scope of its own: the paragraph open completed, and context
- * `index`'s scope taken with no boundary, which the item's own scope then gives as it would from
- * any other. */
+/* Before an item that opens a block scope of its own: the paragraph open completed, blank text
+ * after it left out, and context `index`'s scope taken with no boundary, which the item's own scope
+ * then gives as it would from any other. */
 litryn_result litryn_text_flow_rescope(litryn_text_flow_builder *, size_t index);
 /* A heading of `level` begins, or, for zero, the one open ends: refused where it is not one
  * paragraph of text, the flow then as after any heading. */

@@ -775,7 +775,9 @@ litryn_result litryn_optimizer_record_find(builder *b, bool whole, size_t *first
     {
         *first = litryn_optimizer_candidates_in(b, start + r->change);
     }
-    if (r->tail && !whole)
+    /* A text with first lines of its own was searched whole: what follows a mandatory break in it
+     * is not what a search of that part alone selects. */
+    if (r->tail && !whole && !r->tail->first_lines.end)
     {
         /* Where equal parts make the two ends overlap, each part is taken once. */
         const size_t settled = start + r->settled;

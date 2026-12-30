@@ -468,7 +468,7 @@ static size_t edge_cells(const litryn_text_itemization_view *iv, size_t at, unsi
     {
         const size_t next = edge ? i - 1 : i + 1;
         const litryn_table_part *row = context_table(iv, i).row;
-        if (!one_table(iv, i, next) ||
+        if (!row || !one_table(iv, i, next) ||
             (context_table(iv, next).row != row && (!edge || !row->covered)))
         {
             return i;

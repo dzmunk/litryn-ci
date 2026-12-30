@@ -279,9 +279,10 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
           composed_scene_visits(fonts) && composed_line_copies(fonts) &&
           composed_standalone_rules(fonts) && composed_form_budget(fonts) &&
           composed_tagged_failures(fonts) && composed_records_have_no_ceiling(fonts) &&
-          composed_reading_bounds(fonts) && composed_line_order_budget(fonts) &&
-          composed_object_streams(fonts) && composed_pdf_needs_pages(fonts) &&
-          composed_marked_pages(fonts) && composed_storage_sweep(fonts));
+          composed_reading_bounds(fonts) && composed_outline_once(fonts) &&
+          composed_line_order_budget(fonts) && composed_object_streams(fonts) &&
+          composed_pdf_needs_pages(fonts) && composed_marked_pages(fonts) &&
+          composed_storage_sweep(fonts));
 #if LITRYN_NATIVE_RASTER
     CHECK(composed_bodies_follow(fonts));
 #endif

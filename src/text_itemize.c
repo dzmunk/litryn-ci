@@ -2127,6 +2127,12 @@ litryn_result litryn_text_flow_rescope(builder *b, size_t index)
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     TRY(end_paragraph(b));
+    /* Blank text that made no paragraph is of what stands before, and not the next one's. */
+    litryn_vector_clear(&b->result->items);
+    litryn_vector_clear(&b->result->mappings);
+    litryn_vector_clear(&b->log);
+    b->pending = 0;
+    b->group = SIZE_MAX;
     b->flow_context = index;
     const size_t scope = scope_of(b, context, index);
     if (scope != b->paragraph_scope)

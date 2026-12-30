@@ -4560,8 +4560,8 @@ static litryn_result emit_pdf_body(writer *w, const litryn_text_display_view *v,
     for (size_t i = 0; i < v->draw_count; ++i)
     {
         const litryn_text_draw drawn = litryn_text_display_read_draw(&records, i);
-        const litryn_text_draw *d = &drawn;
-        entry *e = &entries[slot(entries, slots, d->geometry.face.value, d->geometry.glyph)];
+        const litryn_u64 face = litryn_font_face_outlines(drawn.geometry.face.value);
+        entry *e = &entries[slot(entries, slots, face, drawn.geometry.glyph)];
         if (e->face)
         {
             continue;
@@ -4570,7 +4570,7 @@ static litryn_result emit_pdf_body(writer *w, const litryn_text_display_view *v,
         {
             return LITRYN_ERROR_LIMIT;
         }
-        *e = (entry){d->geometry.face.value, d->geometry.glyph, w->work.outlines++};
+        *e = (entry){face, drawn.geometry.glyph, w->work.outlines++};
     }
     for (size_t i = 0; i < w->graphic_count; ++i)
     {

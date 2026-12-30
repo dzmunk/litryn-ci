@@ -13,17 +13,20 @@ const directory = temporaryDirectory('litryn-program-files-');
 const data = path.join(path.dirname(built), 'litryn-data');
 const name = path.basename(built);
 
-// The program with each of the build's folders named as long, where nothing is.
+// The program with each of the build's folders named as long, where nothing is. Their first name is
+// changed, not the last: a linker keeps `font-bundle` as the end of a longer text that ends so.
 const bytes = fs.readFileSync(built);
 for (const folder of [checkout, bundle]) {
-    const written = Buffer.from(folder);
+    const from = folder.indexOf('/') + 1;
+    const to = folder.indexOf('/', from);
+    const nowhere = folder.slice(0, from) + 'x'.repeat(to - from) + folder.slice(to);
     let found = 0;
-    for (let at = bytes.indexOf(written); at >= 0; at = bytes.indexOf(written, at)) {
-        bytes.fill('x', at + written.lastIndexOf('/') + 1, at + written.length);
+    for (let at = bytes.indexOf(folder); at >= 0; at = bytes.indexOf(folder, at)) {
+        bytes.write(nowhere, at);
         ++found;
     }
     assert(found, `the program names ${folder}`);
-    assert(!fs.existsSync(folder.slice(0, folder.lastIndexOf('/') + 1).padEnd(folder.length, 'x')));
+    assert(!fs.existsSync(nowhere));
 }
 const place = (folder) => {
     const at = path.join(directory, folder, name);

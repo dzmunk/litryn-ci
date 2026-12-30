@@ -3208,18 +3208,28 @@ static int range_order(const void *left, const void *right)
                                 : (a->end < b->end) - (a->end > b->end);
 }
 
-/* The text's change stated for the next round: the bytes of what the rounds found to stand in are
- * among those it touched, for in its last realization something else stands there, however little
- * of that changed. A change is stated in the document's own file, so a call another file holds
- * leaves none stated. */
-static litryn_result restate(evaluation_rounds *x)
+/* The change of the story's text `text` stated for the next round: the bytes of what the rounds
+ * found to stand in are among those it touched, for in its last realization something else stands
+ * there, however little of that changed. They are stated where they lie from the text's beginning,
+ * which what changed before the text moved. A change is stated in the document's own file: a
+ * call outside the text, or in another file's, leaves none stated. */
+static litryn_result restate(evaluation_rounds *x, litryn_authored_handle text)
 {
     const litryn_story_change *asked = &x->asked->change;
     litryn_story_change *change = &x->request.change;
     const litryn_content_stand_in *in = x->stand_ins.items;
+    const litryn_authored_result *authored = x->request.document.authored;
+    litryn_content_realized last;
+    litryn_authored_origin body;
+    litryn_result s = litryn_evaluated_realized(x->asked->last, &last);
+    s = s == LITRYN_OK ? litryn_content_text_extent(authored, text, &body) : s;
+    if (s != LITRYN_OK)
+    {
+        return s;
+    }
     litryn_vector calls;
-    litryn_result s = litryn_vector_init(&calls, x->allocator, sizeof(litryn_edit_range),
-                                         _Alignof(litryn_edit_range));
+    s = litryn_vector_init(&calls, x->allocator, sizeof(litryn_edit_range),
+                           _Alignof(litryn_edit_range));
     for (size_t i = 0; s == LITRYN_OK && change->stated && i < x->stand_ins.count; ++i)
     {
         if (litryn_content_stand_in_of(&x->asked->document, in[i].call))
@@ -3227,11 +3237,16 @@ static litryn_result restate(evaluation_rounds *x)
             continue;
         }
         litryn_authored_origin o = {0};
-        s = litryn_authored_result_whole(x->request.document.authored, in[i].call, &o);
-        const litryn_edit_range range = {
-            .start = o.start, .end = o.start + o.length, .length = o.length};
-        change->stated = s == LITRYN_OK && !o.source_entry;
-        s = s == LITRYN_OK ? litryn_vector_append(&calls, &range, 1) : s;
+        s = litryn_authored_result_whole(authored, in[i].call, &o);
+        change->stated = s == LITRYN_OK && !o.source_entry && !body.source_entry &&
+                         o.start >= body.start && o.start + o.length <= body.start + body.length;
+        if (change->stated)
+        {
+            const size_t start = last.text_start + (o.start - body.start);
+            const litryn_edit_range range = {
+                .start = start, .end = start + o.length, .length = o.length};
+            s = litryn_vector_append(&calls, &range, 1);
+        }
     }
     litryn_edit_range *all = calls.data;
     if (s == LITRYN_OK && change->stated)
@@ -3329,7 +3344,7 @@ static litryn_result run_rounds(evaluation_rounds *x, litryn_document_report *ou
         }
         driven += walked;
         x->request.change.stated = walked && x->changed && driven < DRIVEN && !x->reading;
-        s = x->request.change.stated ? restate(x) : LITRYN_OK;
+        s = x->request.change.stated ? restate(x, out->identity.story_content) : LITRYN_OK;
         if (s != LITRYN_OK)
         {
             return s;

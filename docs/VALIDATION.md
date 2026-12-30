@@ -135,9 +135,12 @@ one at the caret each leaves and holds the source to the bytes a person would wr
 The CTests `litryn.random_edits_KIND` (label `fuzz`, editor profile) make random edits of random
 documents (letters, breaks, joins, pastes, notes, lists, tables, Undo, Replace All, malformed text)
 and hold each publication to a new session's: its facts, every editing cell, the PDF and the
-problems at their source ranges with their messages. Three edits in four are first published as
-while one types, two pages at the edited end exact and the others pending, and completed then: a
-page exact before looks as it did. The tests count what they compared, refuse a document that does
+problems at their source ranges with their messages. Half of what is put in is typed a character at
+a time, faster than pages are made: one key in eight has a publication of its own, and one edit in
+six has none. At times the document's end is taken away and typed again, its closers last, as one is
+written from its beginning. Three edits in four are first published as while one types, two pages at
+the edited end exact and the others pending, and completed then: a page exact before looks as it
+did. The tests count what they compared, refuse a document that does
 not open, and first check that a one-letter difference is found. An edit whose own build is refused
 where a later one is taken fails too. Each seed edits a document of the test's kind: under `_seeds`,
 any text; under `_noted`, one whose every paragraph has a footnote; under `_wrapped`, one whose text

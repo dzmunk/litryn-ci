@@ -458,7 +458,9 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                 try {
                     await journey();
                 } catch (error) {
-                    const kept = await recordsOf(evaluate);
+                    // What the page reported comes with it: a wait that ran out names no cause.
+                    const pageErrors = errors.map((entry) => entry.params?.text ?? '');
+                    const kept = { ...(await recordsOf(evaluate)), pageErrors };
                     console.error(
                         redactBrowserText(JSON.stringify({ ...kept, failed: error.message })),
                     );

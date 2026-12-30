@@ -35,8 +35,19 @@ try {
         await b.key('a', ['Control']);
         const inStory = (text) => storySource('', text);
         const unheld = '\uE800';
-        const absent = '\\include("absent.litryn")\n';
+        const absent = '\\include("absent.litryn")';
         const shown = (source) => JSON.stringify(source.replaceAll('\n', ''));
+        // Undo, or Redo, pressed until the text is `source`: each takes a word of what was typed.
+        const press = async (command, source) => {
+            for (let i = 0; i < 9 && app.snapshot().projection !== source; ++i) {
+                const { revision } = app.snapshot();
+                await b.wait(() =>
+                    b.evaluate(`!document.querySelector(${jsHook(command)}).disabled`),
+                );
+                await click(hook(command));
+                await b.wait(() => app.snapshot().revision !== revision);
+            }
+        };
         await b.type(inStory('Hello world.'));
         await b.wait(
             () =>
@@ -96,11 +107,11 @@ try {
         );
         // A document that names a file there is not cannot be set.
         await click('.cm-content');
-        await b.key('Home', ['Control']);
+        await b.key('End', ['Control']);
         await b.type(absent);
         await b.wait(
             () =>
-                app.snapshot().projection === absent + inStory('Hello world.') &&
+                app.snapshot().projection === inStory('Hello world.') + absent &&
                 app.snapshot().preview === 'outdated',
         );
         // Not a wait for the current page: the outdated page retires.
@@ -125,7 +136,7 @@ try {
                 app.snapshot().projection === committed.projection,
             'Retry retains source/history without recommit',
         );
-        await click(hook('edit.undo'));
+        await press('edit.undo', inStory('Hello world.'));
         await b.wait(
             () =>
                 app.snapshot().projection === inStory('Hello world.') &&
@@ -136,22 +147,22 @@ try {
                 `!document.querySelector(${jsHook('edit.redo')}).disabled&&document.querySelector(".cm-content").textContent===${shown(inStory('Hello world.'))}`,
             ),
         );
-        await click(hook('edit.redo'));
+        await press('edit.redo', inStory('Hello world.') + absent);
         await b.wait(
             () =>
-                app.snapshot().projection === absent + inStory('Hello world.') &&
+                app.snapshot().projection === inStory('Hello world.') + absent &&
                 app.snapshot().preview === 'outdated',
         );
         // Host commitment precedes the source-widget acknowledgement. Repair the
         // displayed new source, not an overlapping draft against the old widget.
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(".cm-content").textContent===${shown(absent + inStory('Hello world.'))}`,
+                `document.querySelector(".cm-content").textContent===${shown(inStory('Hello world.') + absent)}`,
             ),
         );
         await click('.cm-content');
-        await b.key('Home', ['Control']);
-        await b.key('ArrowDown', ['Shift']);
+        await b.key('End', ['Control']);
+        await b.key('Home', ['Shift']);
         await b.key('Delete');
         try {
             await b.wait(
@@ -173,8 +184,8 @@ try {
         // Han text Tinos lacks is set in the release fallback's CJK face, standing in for the
         // listed family: its face value carries that role (bits 56 and up), and the page installs
         // and paints it with its own outline.
+        await b.key('Home', ['Control']);
         await b.key('ArrowDown');
-        await b.key('Home');
         await b.type('日');
         await b.wait(
             () =>

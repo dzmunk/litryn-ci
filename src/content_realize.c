@@ -2203,13 +2203,28 @@ static litryn_result settle(builder *b)
     return litryn_text_flow_context(f, body->context);
 }
 
+/* What was read ahead is the last paragraph's of the run being made, if it has one. */
+static void read_behind(builder *b)
+{
+    const size_t count = litryn_text_build_count(&b->flow.result->chunks);
+    const text_cut *cuts = b->cuts.data;
+    chunk_read *reads = b->reads.data;
+    const bool made = b->cuts.length && cuts[b->cuts.length - 1].chunk < count;
+    for (size_t k = b->reads.length; made && k && reads[k - 1].chunk >= count; --k)
+    {
+        reads[k - 1].chunk = count - 1;
+    }
+}
+
 /* Before a note's body, or past the last, where context `index`'s body collects them: the paragraph
  * open complete and that body's scope taken again, with no boundary: the note's own scope then
  * gives the one it gives after any other (litryn_text_flow_rescope). A footnote's text is set apart
- * from what it is collected after, nothing of which goes on into it. */
+ * from what it is collected after, nothing of which goes on into it. A note is written elsewhere
+ * than what it is collected after, so its body begins a run: nothing is held over for it. */
 static litryn_result before_note(builder *b, size_t index, bool footnote)
 {
     TRY(litryn_text_flow_rescope(&b->flow, index));
+    read_behind(b);
     if (footnote)
     {
         b->flow.separated = b->flow.generated_cr = false;

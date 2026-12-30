@@ -22,7 +22,9 @@ enum
     LITRYN_ASKED_COUNT = 1u << 4,    /* and how many; */
     LITRYN_ASKED_BLANK = 1u << 5,    /* whether it is blank text, */
     LITRYN_ASKED_IS_BLANK = 1u << 6, /* which it is. */
-    /* The reader updates its chunks from differences between this body's children. */
+    /* The reader updates its chunks from differences between this body's children. One of them that
+     * holds a body whose own are held as a sequence in one result alone
+     * (litryn_authored_reuse_sequence) differs. */
     LITRYN_ASKED_ITEMS = 1u << 7,
     LITRYN_ASKED_ONLY = 1u << 8, /* Which call is all a text holds (litryn_authored_only_call), */
     LITRYN_ASKED_IS_ONLY = 1u << 9, /* whether one is, and of that call, that it is; */

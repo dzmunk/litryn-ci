@@ -1044,15 +1044,14 @@ void litryn_run_uses_release(litryn_run_uses *s)
     *s = (litryn_run_uses){.allocator = s->allocator};
 }
 
-/* The faces and glyphs of the scratch's draws, each once in the order of first use, or none
- * (unlisted). */
+/* The outlines of the scratch's draws, each once in the order of first use, or none (unlisted). */
 static litryn_result list_uses(litryn_run_scratch *s)
 {
     s->uses.count = 0;
     s->unlisted = false;
     for (size_t i = 0; i < s->draw_count; ++i)
     {
-        if (s->draws[i].geometry.face.value > UINT32_MAX)
+        if (litryn_font_face_outlines(s->draws[i].geometry.face.value) > UINT32_MAX)
         {
             s->unlisted = true;
             return LITRYN_OK;
@@ -1062,7 +1061,7 @@ static litryn_result list_uses(litryn_run_scratch *s)
     for (size_t i = 0; i < s->draw_count; ++i)
     {
         const litryn_glyph_geometry_glyph *g = &s->draws[i].geometry;
-        litryn_run_uses_add(&s->uses, g->face.value << 32 | g->glyph);
+        litryn_run_uses_add(&s->uses, litryn_font_face_outlines(g->face.value) << 32 | g->glyph);
     }
     return LITRYN_OK;
 }

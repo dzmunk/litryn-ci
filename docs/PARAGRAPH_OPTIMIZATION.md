@@ -2469,7 +2469,7 @@ frontier is the kept one's (`paragraph_record.c`, `paragraph_resume.c`; `resumed
   unequal measures is one part. After an edit the parts that end before the first changed input and
   those that start past the edit's inputs are not searched: their lines are those of the plan the
   paragraph had, up to the mandatory break before the parts between and from the one after them on
-  (`litryn_optimizer_record_take`). A letter in a listing searches the line it is in, and in a verse
+  (`litryn_optimizer_record_take`), unless that plan was searched whole, for its first lines. A letter in a listing searches the line it is in, and in a verse
   its stanza. Each part between them resumes from the kept searches of the part that started where
   it does and of the one that ended where it does.
 - **Kept.** Each search of a part in the interactive index is kept: the setting pass, every
@@ -2489,7 +2489,7 @@ frontier is the kept one's (`paragraph_record.c`, `paragraph_resume.c`; `resumed
     first ones and what bounds a search of them, and what only the paragraph's [first
     lines](#first-lines) read (its first indent, a given end, its drop cap and their measures). The
     third is not asked of a record taken past both paragraphs' first lines, so the second half of a
-    paragraph with a drop cap, which Enter leaves without one, takes the lines it had.
+    paragraph with a drop cap, which Enter leaves without one, resumes from the searches it had.
   - Each search, with its pass, whether it barred automatic hyphens and its bound, in chunks, one
     at each checkpoint: checkpoints stand at least 16 lines apart
     (`KEPT_LINES`), and further where the frontier kept at one would cost more than 1,024 bytes

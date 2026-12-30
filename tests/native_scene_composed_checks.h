@@ -2244,6 +2244,44 @@ static bool composed_line_order_budget(litryn_font_opentype *fonts)
     return true;
 }
 
+/* A letter has one outline however its text came to the font: by its own name, in place of a
+ * family there is not, or as the nearest to a weight the family has not. */
+static bool composed_outline_once(litryn_font_opentype *fonts)
+{
+    static const char source[] =
+        COMPOSED_HEAD "\\story(s,through:[f]){a\\format(font-family:\"Nowhere\"){a}"
+                      "\\format(font-weight:300){a}}\n"
+                      "\\page(p,width:6in,height:9in){\n"
+                      "  \\frame(f,x:1in,y:1in,width:2in,height:1in)\n"
+                      "}\n";
+    composed c = {0};
+    CHECK(composed_create(&c, source, fonts, litryn_allocator_system()));
+    const litryn_native_scene *scene = litryn_native_publication_scene(c.publication);
+    for (unsigned runs = 0; runs < 2; ++runs)
+    {
+        litryn_text_svg_limits limits = svg_limits();
+        limits.glyph_runs = runs;
+        litryn_vector svg;
+        litryn_text_svg_work work;
+        CHECK(scene_svg(scene, litryn_allocator_system(), limits, &svg, &work) == LITRYN_OK);
+        CHECK(work.glyphs == 3 && work.outlines == 1 && scene_occurrences(&svg, "<path id=") == 1);
+        litryn_vector_destroy(&svg);
+    }
+    litryn_vector pdf;
+    litryn_text_svg_work work;
+    CHECK(scene_pdf(scene, litryn_allocator_system(), svg_limits(), &pdf, &work) == LITRYN_OK);
+    CHECK(work.glyphs == 3 && work.outlines == 1);
+    litryn_vector_destroy(&pdf);
+    litryn_vector faces = {0};
+    CHECK(litryn_native_scene_face_uses(scene, litryn_allocator_system(), &faces) == LITRYN_OK);
+    CHECK(faces.length == 1 && *(const litryn_u64 *)faces.data == 1);
+    litryn_vector_destroy(&faces);
+    composed_destroy(&c);
+    puts("PASS outlines: a letter's once, and its font's name once, whether the font was named, "
+         "stands in or is the nearest");
+    return true;
+}
+
 /* Only a page whose paint and reading orders differ needs the extents of its lines. */
 static bool composed_reading_bounds(litryn_font_opentype *fonts)
 {
