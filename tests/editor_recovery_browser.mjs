@@ -34,8 +34,9 @@ try {
         await click('.cm-content');
         await b.key('a', ['Control']);
         const inStory = (text) => storySource('', text);
-        const missing = '\uE800';
-        const shown = (text) => JSON.stringify(inStory(text).replaceAll('\n', ''));
+        const unheld = '\uE800';
+        const absent = '\\include("absent.litryn")\n';
+        const shown = (source) => JSON.stringify(source.replaceAll('\n', ''));
         await b.type(inStory('Hello world.'));
         await b.wait(
             () =>
@@ -63,13 +64,43 @@ try {
         await b.evaluate(
             `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow;w.__events=[];for(const t of ['focus','keydown','beforeinput','input'])w.addEventListener(t,e=>w.__events.push({t,trusted:e.isTrusted,type:e.inputType,data:e.data,key:e.key,cancelable:e.cancelable,composing:e.isComposing,hasFocus:w.document.hasFocus(),focus:w.document.activeElement?.outerHTML.slice(0,120)}),true);})()`,
         );
-        // A private-use character no listed family and no release fallback face holds: a missing
-        // font. (U+E800 lies past WebDriver's own key codes, U+E000 to U+E05D.)
+        // A private-use character no listed family and no release fallback face holds: a box stands
+        // for it, told as a missing font. (U+E800 lies past WebDriver's own key codes, U+E000 to
+        // U+E05D.)
         const before = app.snapshot();
-        await b.type(missing);
+        await b.type(unheld);
         await b.wait(
             () =>
-                app.snapshot().projection === inStory(missing + 'Hello world.') &&
+                app.snapshot().projection === inStory(unheld + 'Hello world.') &&
+                app.snapshot().preview === 'current',
+        );
+        await awaitPublication(b);
+        const told = app.snapshot();
+        check(
+            BigInt(told.revision) === BigInt(before.revision) + 1n &&
+                told.cursor === before.cursor + 1 &&
+                told.problems.map((problem) => problem.code).join() === '3421',
+            `A character no font holds is one history step, told once: ${JSON.stringify(told.problems)}`,
+        );
+        await click(hook('edit.undo'));
+        await b.wait(
+            () =>
+                app.snapshot().projection === inStory('Hello world.') &&
+                app.snapshot().preview === 'current' &&
+                !app.snapshot().problems.length,
+        );
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(".cm-content").textContent===${shown(inStory('Hello world.'))}`,
+            ),
+        );
+        // A document that names a file there is not cannot be set.
+        await click('.cm-content');
+        await b.key('Home', ['Control']);
+        await b.type(absent);
+        await b.wait(
+            () =>
+                app.snapshot().projection === absent + inStory('Hello world.') &&
                 app.snapshot().preview === 'outdated',
         );
         // Not a wait for the current page: the outdated page retires.
@@ -77,11 +108,6 @@ try {
             b.evaluate(
                 `!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.isActive()`,
             ),
-        );
-        check(
-            BigInt(app.snapshot().revision) === BigInt(before.revision) + 1n &&
-                app.snapshot().cursor === before.cursor + 1,
-            'Missing-font visual commit retains exactly one history step',
         );
         const committed = app.snapshot();
         await b.evaluate(
@@ -107,26 +133,25 @@ try {
         );
         await b.wait(() =>
             b.evaluate(
-                `!document.querySelector(${jsHook('edit.redo')}).disabled&&document.querySelector(".cm-content").textContent===${shown('Hello world.')}`,
+                `!document.querySelector(${jsHook('edit.redo')}).disabled&&document.querySelector(".cm-content").textContent===${shown(inStory('Hello world.'))}`,
             ),
         );
         await click(hook('edit.redo'));
         await b.wait(
             () =>
-                app.snapshot().projection === inStory(missing + 'Hello world.') &&
+                app.snapshot().projection === absent + inStory('Hello world.') &&
                 app.snapshot().preview === 'outdated',
         );
         // Host commitment precedes the source-widget acknowledgement. Repair the
         // displayed new source, not an overlapping draft against the old widget.
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector(".cm-content").textContent===${shown(missing + 'Hello world.')}`,
+                `document.querySelector(".cm-content").textContent===${shown(absent + inStory('Hello world.'))}`,
             ),
         );
         await click('.cm-content');
         await b.key('Home', ['Control']);
-        await b.key('ArrowDown');
-        await b.key('Home');
+        await b.key('ArrowDown', ['Shift']);
         await b.key('Delete');
         try {
             await b.wait(
@@ -148,6 +173,8 @@ try {
         // Han text Tinos lacks is set in the release fallback's CJK face, standing in for the
         // listed family: its face value carries that role (bits 56 and up), and the page installs
         // and paints it with its own outline.
+        await b.key('ArrowDown');
+        await b.key('Home');
         await b.type('日');
         await b.wait(
             () =>
@@ -168,7 +195,7 @@ try {
                 committedRevision: committed.revision,
                 committedSource: committed.projection,
                 retryNoRecommit: true,
-                undoRedoWhileFontFailure: true,
+                undoRedoWhileOutdated: true,
                 sourceRepair: true,
                 faceStandingIn: true,
                 finalRevision: app.snapshot().revision,

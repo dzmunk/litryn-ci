@@ -1275,6 +1275,7 @@ static void edited_as_opened(const char *root, const char *const *paths, size_t 
 {
     edited files[2];
     char uris[2][4200];
+    CHECK(count <= COUNT(files));
     for (unsigned hurry = 0; hurry <= 160; hurry += 80)
     {
         const bool utf8 = seed % 2;
