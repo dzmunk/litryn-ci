@@ -1,0 +1,64 @@
+/* The list of what can be written at Source's caret, with what is said of the option chosen under it,
+   and the note on the name under the pointer. */
+.completion,
+.completion__note {
+    background: var(--c-panel);
+    color: var(--c-fg);
+    border: var(--line-width) solid var(--c-line);
+    border-radius: var(--r-2);
+    box-shadow: var(--shadow-pop);
+    font-family: var(--font-ui);
+    font-size: var(--fs-sm);
+    line-height: 1.5;
+    max-width: var(--completion-max);
+}
+.completion {
+    min-width: var(--completion-min);
+}
+.completion__list {
+    position: relative;
+    list-style: none;
+    margin: 0;
+    padding: var(--s-2) 0;
+    max-height: var(--completion-height);
+    overflow: auto;
+}
+.completion__option {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--s-6);
+    padding: var(--s-1) var(--s-4);
+    cursor: pointer;
+}
+.completion__option[aria-selected='true'] {
+    background: var(--c-accent-weak);
+    color: var(--c-accent-text);
+}
+.completion__aside {
+    color: var(--c-fg-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.completion__about {
+    border-top: var(--line-width) solid var(--c-line);
+    padding: var(--s-3) var(--s-4);
+    max-height: var(--completion-about);
+    overflow: auto;
+}
+.completion__note {
+    padding: var(--s-3) var(--s-4);
+    max-height: var(--completion-height);
+    overflow: auto;
+}
+.completion__said {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.completion__said + .completion__said {
+    margin-top: var(--s-2);
+}
+.completion__code {
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+}

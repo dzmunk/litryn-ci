@@ -1,0 +1,56 @@
+-- A modern newsletter in two columns. The masthead spans both columns; articles flow from one
+-- column into the next and onto new pages as you write. Click any text to type over it.
+\document(font-family: "Source Serif 4", font-size: 10pt, leading: 14.5pt, space-after: 6pt,
+  margin: (top: 16mm, bottom: 20mm, left: 18mm, right: 18mm),
+  footer: {Riverside Neighbours · Spring 2027 \tab\tab \page-number})
+\let(green: (r: 22, g: 101, b: 82), leaf: (r: 214, g: 236, b: 224), ink: (r: 26, g: 30, b: 34))
+
+\style(masthead, span: all, font-family: "Inter", font-size: 44pt, leading: 48pt, font-weight: 800,
+  tracking: -0.02em, color: white, fill: green, inset: (top: 14pt, bottom: 12pt, left: 14pt),
+  align: start, space-after: 0pt)
+\style(issue, span: all, font-family: "Inter", font-size: 8.5pt, font-weight: 600, caps: all,
+  tracking: 0.14em, color: green, stroke: (bottom: (paint: green, width: 1.5pt)),
+  inset: (top: 6pt, bottom: 6pt), space-after: 14pt, tab-stops: (at: end, align: end))
+\style(for: \heading, font-family: "Inter", font-size: 16pt, leading: 19pt, font-weight: 700,
+  color: ink, space-before: 10pt, space-after: 6pt)
+\style(lede, font-size: 11.5pt, leading: 16pt, italic: true, space-after: 8pt)
+\style(pull-quote, font-family: "Inter", font-size: 13pt, leading: 18pt, font-weight: 600,
+  color: green, fill: leaf, inset: 10pt, space-before: 6pt, space-after: 12pt)
+\style(for: \footer, font-family: "Inter", color: green)
+
+\paginate(newsletter, columns: 2, gutter: 8mm, column-balance: true){
+\block(masthead){Riverside Neighbours}
+
+\block(issue){The residents’ newsletter \tab Spring 2027 · Issue 14}
+
+\heading{The towpath reopens in May}
+
+\block(lede){After eight months of repairs, the path between Mill Bridge and the lock will be open again for walkers and cyclists from the first weekend in May.}
+
+The council’s contractors have rebuilt the river wall along a quarter-mile stretch that collapsed in last winter’s floods, and laid a new surface wide enough for prams and wheelchairs. New lamps light the section under the railway bridge, which many of you told us felt unsafe after dark.
+
+There will be a small opening on Saturday 3 May at ten o’clock by the lock-keeper’s cottage, with tea and cake from the Rowing Club. Everyone is welcome.
+
+\block(pull-quote){“It’s the path my children learned to ride their bikes on. We’ve really missed it.”}
+
+\heading{Spring clean-up day}
+
+Join your neighbours on Sunday 13 April to clear litter from the riverbank and the play park. Gloves, bags and litter pickers are provided; meet at the bandstand at half past nine. Last year forty-two volunteers filled sixty bags in a morning.
+
+\heading{Garden swap}
+
+Bring seedlings, cuttings and spare pots to the community hall on Saturday 26 April, between ten and twelve, and take home something new for your garden or window box.
+
+\heading{Dates for your diary}
+
+\list{
+\item{\strong{12 April} Residents’ meeting, community hall, 7 pm}
+\item{\strong{13 April} Spring clean-up, meet at the bandstand}
+\item{\strong{26 April} Garden swap, community hall}
+\item{\strong{3 May} Towpath opening at the lock}
+}
+
+\heading{Get in touch}
+
+Have news for the next issue? Write to the editor at news@riverside.example or leave a note in the box at the library. The deadline for the summer issue is 30 May.
+}
