@@ -1,0 +1,43 @@
+-- A modern flyer for a class or a course: a big headline, three reasons to come and a clear call
+-- to action. Click any text to type over it; the coloured shapes are ordinary rectangles.
+\document(size: a4, font-family: "Source Sans 3")
+\let(ink: (r: 17, g: 24, b: 39), violet: (r: 109, g: 40, b: 217), lilac: (r: 237, g: 233, b: 254),
+  lime: (r: 190, g: 242, b: 100))
+
+\style(tag, font-size: 11pt, font-weight: 700, caps: all, tracking: 0.16em, color: violet)
+\style(headline, font-family: "Inter", font-size: 54pt, leading: 60pt, font-weight: 800, tracking: -0.02em, color: ink,
+  space-after: 14pt)
+\style(lede, font-size: 16pt, leading: 23pt, color: (r: 75, g: 85, b: 99))
+\style(point-num, font-size: 30pt, leading: 34pt, font-weight: 800, color: violet, space-after: 6pt)
+\style(point-head, font-size: 15pt, leading: 19pt, font-weight: 700, color: violet, space-after: 4pt)
+\style(point, font-size: 11.5pt, leading: 16pt, color: ink)
+\style(call, font-size: 22pt, leading: 26pt, font-weight: 800, color: ink, space-after: 4pt)
+\style(call-detail, font-size: 12pt, leading: 17pt, color: ink)
+
+\page(flyer){
+  \rectangle(x: 0mm, y: 0mm, width: 210mm, height: 12mm, fill: violet)
+  \frame(tag, x: 20mm, y: 28mm, width: 170mm, text-style: tag){Evening course · Starts 5 October}
+  \frame(main, x: 20mm, y: 38mm, width: 160mm){\block(headline){Learn to code in ten weeks}
+
+\block(lede){A friendly course for complete beginners. Build your first website and a small app, one evening a week, with people who are learning too.}}
+  \rectangle(x: 20mm, y: 128mm, width: 170mm, height: 80mm, fill: lilac, corner: 6mm)
+  \frame(first, x: 30mm, y: 140mm, width: 46mm, text-style: point){\block(point-num){01}
+
+\block(point-head){No experience needed}
+
+We start from the very beginning and go at your pace.}
+  \frame(second, x: 82mm, y: 140mm, width: 46mm, text-style: point){\block(point-num){02}
+
+\block(point-head){Small groups}
+
+Twelve people a class, two tutors, plenty of help.}
+  \frame(third, x: 134mm, y: 140mm, width: 46mm, text-style: point){\block(point-num){03}
+
+\block(point-head){Real projects}
+
+Leave with a website and an app you made yourself.}
+  \rectangle(x: 20mm, y: 222mm, width: 170mm, height: 44mm, fill: lime, corner: 6mm)
+  \frame(call, x: 32mm, y: 232mm, width: 150mm){\block(call){Book your place: codeclass.example}
+
+\block(call-detail){Thursdays 6:30–8:30 pm · Central Library, Room 2 · £120, or £60 concessions}}
+}

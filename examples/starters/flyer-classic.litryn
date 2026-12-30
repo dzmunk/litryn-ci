@@ -1,0 +1,30 @@
+-- A classic flyer for a garden open day, with a drawn sprig of leaves. Click any text to type over
+-- it; select the leaves to move or resize them, or place your own picture instead.
+\document(size: a4, font-family: "Crimson Pro", align: center, hyphenate: false)
+\let(cream: (r: 250, g: 246, b: 236), moss: (r: 52, g: 88, b: 62), clay: (r: 176, g: 98, b: 64),
+  ink: (r: 44, g: 42, b: 38))
+
+\style(kicker, font-size: 13pt, caps: all, tracking: 0.3em, color: clay, space-after: 10pt)
+\style(headline, font-size: 64pt, leading: 66pt, font-weight: 600, color: moss, space-after: 14pt)
+\style(lede, font-size: 17pt, leading: 24pt, italic: true, color: ink, space-after: 30pt)
+\style(details, font-size: 15pt, leading: 22pt, color: ink, space-after: 4pt)
+\style(when, font-size: 20pt, leading: 26pt, font-weight: 600, color: clay, caps: all,
+  tracking: 0.08em, space-after: 6pt)
+\style(small-print, font-size: 11pt, leading: 15pt, italic: true, color: moss)
+
+\page(flyer){
+  \rectangle(area: page, fill: cream)
+  \rectangle(x: 12mm, y: 12mm, width: 186mm, height: 273mm, stroke: (paint: moss, width: 0.75pt))
+  \image("images/leaves.svg", x: 70mm, y: 28mm, width: 70mm, alt: "")
+  \frame(main, x: 25mm, y: 112mm, width: 160mm){\block(kicker){The village gardens}
+
+\block(headline){Open Garden Weekend}
+
+\block(lede){Twelve private gardens open their gates for one weekend only, from cottage borders to a walled kitchen garden.}
+
+\block(when){14 & 15 June · 11 am – 5 pm}
+
+\block(details){Tickets £8 for all gardens, children free\newline
+Maps and teas at the village hall}}
+  \frame(note, x: 25mm, y: 262mm, width: 160mm, text-style: small-print){All proceeds go to the Ashby Hospice. Dogs on leads welcome.}
+}

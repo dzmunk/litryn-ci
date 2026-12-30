@@ -1,0 +1,22 @@
+
+\command(identity, takes: inline){
+  return doc.forward(body)
+}
+\command(generated){
+  return doc.text("Generated text is read-only. Inspect it to reveal its invocation.")
+}
+\command(repeat, takes: inline){
+  return doc.content({doc.forward(body), doc.forward(body)})
+}
+
+\paginate(text){
+This directly authored root paragraph is visually editable. Select \strong{bold} or \emph{italic} words across formatting boundaries. Combining sample: café. Bidi sample: abc אבג xyz.
+
+\identity{This uniquely forwarded input is also editable.}
+
+\generated
+
+\repeat{Repeated input stays read-only. }
+
+\blankline
+}
