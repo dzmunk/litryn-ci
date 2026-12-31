@@ -47,6 +47,7 @@ globalThis.litrynComposition = {
             },
         });
     },
+    NOWHERE: { viewport: [0, 0], list: [0, 0], ends: [0, 0] },
     createTransport: (deps) =>
         record('transport', {
             deps,
@@ -96,7 +97,7 @@ const replaced = {
     'core/visual_input.ts': ['createVisualInputService'],
     'core/files.ts': ['createFilesService'],
     'core/load_caret.ts': ['createLoadCaret'],
-    'transport.ts': ['createTransport'],
+    'transport.ts': ['createTransport', 'NOWHERE'],
     'core/session.ts': ['createSessionService'],
     'ui.ts': ['createUi'],
     'dependencies.ts': ['createDependencies'],
