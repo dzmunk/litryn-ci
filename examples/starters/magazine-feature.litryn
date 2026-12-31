@@ -1,0 +1,45 @@
+-- A magazine feature page: a picture across the top, a headline and standfirst, and the article in
+-- two columns with a drop capital and a pull quote. Click any text to type over it; select the
+-- picture to replace it with your own photograph.
+\document(size: a4, font-family: "Source Serif 4", font-size: 9.5pt, leading: 13.5pt,
+  space-after: 0pt, align: justify, first-indent: 1em, protrusion: true,
+  glyph-scaling: (min: 98%, max: 102%), word-spacing: (max: 150%))
+\let(ink: (r: 20, g: 22, b: 28), rust: (r: 190, g: 80, b: 40), muted: (r: 105, g: 105, b: 110))
+
+\style(section, font-family: "Inter", font-size: 8pt, font-weight: 700, caps: all, tracking: 0.25em,
+  color: rust)
+\style(headline, font-family: "Inter", font-size: 32pt, leading: 40pt, font-weight: 800,
+  tracking: -0.02em, color: ink, space-after: 8pt)
+\style(standfirst, font-size: 13pt, leading: 18pt, italic: true, color: muted, align: start,
+  first-indent: 0pt, space-after: 8pt)
+\style(byline, font-family: "Inter", font-size: 8pt, font-weight: 600, caps: all, tracking: 0.12em,
+  color: ink, first-indent: 0pt)
+\style(opening, drop-cap: 3, drop-cap-style: cap)
+\style(cap, font-family: "Inter", font-weight: 800, color: rust)
+\style(pull-quote, font-family: "Inter", font-size: 13pt, leading: 17pt, font-weight: 700,
+  color: rust, align: start, first-indent: 0pt, indent-after: false, stroke: (top: (paint: rust,
+  width: 2pt)), inset: (top: 8pt), space-before: 8pt, space-after: 10pt)
+\style(folio, font-family: "Inter", font-size: 7.5pt, color: muted, tab-stops: (at: end, align: end))
+
+\page(feature){
+  \group(x: 0mm, y: 0mm, width: 210mm, height: 118mm, fit: cover, clip: bounds){
+    \image("images/mountains.svg", alt: "Mountains above a lake at sunset")
+  }
+  \frame(section, x: 18mm, y: 128mm, width: 174mm, text-style: section){Travel · The far north}
+  \frame(head, x: 18mm, y: 136mm, width: 174mm){\block(headline){Where the summer never ends}
+
+\block(standfirst){On the Lofoten islands the sun does not set for seven weeks. We spent them walking, fishing and trying to sleep.}
+
+\block(byline){Words by Ingrid Solberg}}
+  \frame(article, x: 18mm, y: 184mm, width: 174mm, height: 96mm, columns: 2, gutter: 7mm,
+    column-balance: true){\block(opening){At half past one in the morning the light over Reine is the colour of apricots, and nobody is in bed. Children are jumping off the harbour wall. An old man in a red cap is painting his boat. The cafés, which close at ten, have simply left their chairs out, and people sit on them with coffee from flasks and watch the mountains turn gold.}
+
+We had come for a week and stayed for five. It is hard to leave a place where the day does not end, and harder still to explain to anyone at home why you have not slept properly for a month and feel wonderful.
+
+\block(pull-quote){“Nobody tells you how much you will miss the dark.”}
+
+The walking is some of the best in Europe: short, steep paths from sea level to sharp summits, with views that make the climb feel like nothing. The fishing is better still. And in the evenings, which are not evenings at all, the islands feel like the edge of the world.
+
+We left on the first night the sun touched the sea. Everyone on the ferry went out on deck to watch it, and nobody said a word.}
+  \frame(folio, x: 18mm, y: 287mm, width: 174mm, text-style: folio){Northern Journal · Summer 2027 \tab 23}
+}

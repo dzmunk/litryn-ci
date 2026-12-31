@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2in" height="2in" viewBox="-100 -100 200 200">
+  <!-- An original Litryn drawing: a compass rose, for the placed SVG example. -->
+  <defs>
+    <radialGradient id="face" cx="0" cy="0" r="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fdf6e3"/>
+      <stop offset="0.85" stop-color="#eadcb8"/>
+      <stop offset="1" stop-color="#c8b27c"/>
+    </radialGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a6f97"/>
+      <stop offset="1" stop-color="#013a63"/>
+    </linearGradient>
+    <clipPath id="inside">
+      <circle r="70"/>
+    </clipPath>
+  </defs>
+  <circle r="96" fill="url(#face)" stroke="#5c4a24" stroke-width="3"/>
+  <circle r="84" fill="none" stroke="#5c4a24" stroke-width="1.5" stroke-dasharray="2 4.597"/>
+  <g clip-path="url(#inside)" opacity="0.35">
+    <rect x="-70" y="10" width="140" height="60" fill="url(#sea)"/>
+    <path d="M-70 18 q17.5 -8 35 0 t35 0 t35 0 t35 0" fill="none" stroke="#fff" stroke-width="2"/>
+  </g>
+  <g fill="#7a1f1f" stroke="#3b0f0f" stroke-width="1" stroke-linejoin="round">
+    <path d="M0 -88 L12 -12 L0 0 Z"/>
+    <path d="M0 -88 L-12 -12 L0 0 Z" fill="#c0392b"/>
+    <g transform="rotate(90)"><path d="M0 -70 L10 -10 L0 0 Z" fill="#34495e"/>
+      <path d="M0 -70 L-10 -10 L0 0 Z" fill="#5d6d7e"/></g>
+    <g transform="rotate(180)"><path d="M0 -70 L10 -10 L0 0 Z" fill="#34495e"/>
+      <path d="M0 -70 L-10 -10 L0 0 Z" fill="#5d6d7e"/></g>
+    <g transform="rotate(270)"><path d="M0 -70 L10 -10 L0 0 Z" fill="#34495e"/>
+      <path d="M0 -70 L-10 -10 L0 0 Z" fill="#5d6d7e"/></g>
+  </g>
+  <g transform="rotate(45)" fill="#b7950b">
+    <path id="point" d="M0 -50 L6 -6 L0 0 L-6 -6 Z"/>
+    <use href="#point" transform="rotate(90)"/>
+    <use href="#point" transform="rotate(180)"/>
+    <use href="#point" transform="rotate(270)"/>
+  </g>
+  <circle r="6" fill="#fdf6e3" stroke="#3b0f0f" stroke-width="1.5"/>
+  <path d="M-5 -78 h10 l-10 -12 h10" fill="none" stroke="#3b0f0f" stroke-width="1.6"
+    stroke-linecap="round" stroke-linejoin="round" transform="translate(0 -2)"/>
+</svg>
