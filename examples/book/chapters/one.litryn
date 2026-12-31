@@ -1,0 +1,23 @@
+-- Chapter one of the book in ../book.litryn. Opened alone it composes by itself; in the book its
+-- heading takes the book's numbering and its pages follow the opening pages. It is longer than
+-- the main file: each file's text is read in its own bytes, wherever its offsets fall.
+\paginate(river){
+\heading(weir){The weir}
+
+Below the weir the river widens and slows. The banks are soft, the water brown with the silt of
+the fields above, and the path keeps to the higher ground on the left bank for most of a mile.
+
+The weir itself is older than the mill it once fed. Its stones were laid without mortar, and in a
+dry summer the gaps between them show as dark lines across the falling water.
+
+\heading(ford){The ford}
+
+Where the path drops to the water there is a ford, used by cattle and by nobody else. On the far
+side the alders begin, and the river runs between them in long reaches with little to break the
+surface but the rise of a fish.
+
+Below the alders the river bends twice, first east towards the old brickworks and then south
+again, and in each bend a shingle bar grows through the summer and is carried off by the first
+autumn flood. Herons stand on the bars in the early morning, each a long way from the next, and
+lift away downstream as anyone comes near.
+}

@@ -1,0 +1,9 @@
+Hyphenation patterns for modern and medieval Latin (la), version 3.201 2016-08-28.
+Copyright (C) 1999-2016 Claudio Beccari
+Authors: Claudio Beccari.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-la.tex is the original source, and upstream/hyph-la.pat.txt its plain patterns, copied unchanged.
+Litryn's packs/la.hyph is generated from hyph-la.pat.txt by tools/compile_hyphenation.py.
+
+Licence: MIT, chosen among those the file offers (MIT, LPPL-1.3c); see LICENSE.

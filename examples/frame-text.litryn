@@ -1,0 +1,18 @@
+-- A designed page. The article is a story running through two frames; the headline and the
+-- caption are written in their own frames, which need no story of their own; the caption's
+-- frame needs no id either.
+\document(font-size: 11pt)
+
+\page(poster, width: 6in, height: 9in){
+  \frame(headline, x: 0.75in, y: 0.75in, width: 4.5in, height: 0.75in){\strong{Harbour lights return}}
+  \frame(left, x: 0.75in, y: 1.75in, width: 2.1in, height: 2.6in)
+  \frame(right, x: 3.15in, y: 1.75in, width: 2.1in, height: 5in)
+  \line(x: 0.75in, y: 7in, to: (x: 4.5in, y: 0in), stroke: (paint: (r: 40, g: 60, b: 80), width: 0.5pt))
+  \frame(x: 0.75in, y: 7.2in, width: 4.5in, height: 0.75in){\emph{The lamps are lit again from the first of October.}}
+}
+
+\story(article, through: [left, right]){After three dark winters the harbour board has restored the old lamps along the east quay. The work began in spring with the iron posts, which were taken down one by one, cleaned and painted in the original deep green.
+
+New glass was cut to the old patterns, and each lamp now holds a warm light that matches the photographs in the town archive. Volunteers kept a record of every post, and the record is on show in the library through the winter.
+
+The lamps are lit every evening from dusk until midnight. On the first Saturday of each month the quay stays lit until two, for the late ferry and the fishing boats coming home.}
