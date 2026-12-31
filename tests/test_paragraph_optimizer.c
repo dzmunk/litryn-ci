@@ -7309,7 +7309,7 @@ static bool resumed_random_edits(uint64_t seed, bool hyphens, bool edged, size_t
             memcpy(text + at + added, tail, n - at - cut + 1);
             n += added - cut;
         }
-        char where[64];
+        char where[96];
         snprintf(where, sizeof(where), "random paragraph %llu%s%s, edit %zu",
                  (unsigned long long)seed, hyphens ? " with hyphens" : "",
                  edged ? " with edges" : "", e);
