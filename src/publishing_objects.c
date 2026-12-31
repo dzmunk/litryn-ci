@@ -1479,7 +1479,7 @@ bool litryn_publish_drawn_name(const char *command)
 }
 
 /* A path's segments (LANGUAGE §3), which exist only in a `\\path` body. */
-bool litryn_publish_segment_name(const char *command)
+static bool segment_name(const char *command)
 {
     return !strcmp(command, "move") || !strcmp(command, "to") || !strcmp(command, "close");
 }
@@ -1760,7 +1760,7 @@ litryn_result litryn_publish_path_body(collector *c, litryn_authored_handle body
         {
             TRY(litryn_publish_simple_name(c, item, &command, &simple));
         }
-        if (!simple || !litryn_publish_segment_name(command))
+        if (!simple || !segment_name(command))
         {
             return hinted(c, at, LITRYN_PUBLISHING_HINT_PATH_FORM);
         }

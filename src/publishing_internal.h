@@ -1281,8 +1281,6 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h, size_
 
 bool litryn_publish_drawn_name(const char *command);
 
-bool litryn_publish_segment_name(const char *command);
-
 litryn_result litryn_publish_graphic_geometry(const litryn_publishing_graphic *g);
 
 litryn_result litryn_publish_none_value(collector *c, litryn_authored_handle h, bool *out);
