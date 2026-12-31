@@ -119,7 +119,7 @@ typedef struct litryn_paragraph_own_scoring
 } litryn_paragraph_own_scoring;
 
 /* The most words of a paragraph's identity a setup record holds (litryn_paragraph_setup). */
-#define LITRYN_PARAGRAPH_SETUP_WORDS 15u
+#define LITRYN_PARAGRAPH_SETUP_WORDS 16u
 
 /* A paragraph's flow inputs as one immutable record (litryn_paragraph_flow.setup_at), made and
  * checked by its maker as litryn_paragraph_setup_check states, so the composer reads it unchecked:
@@ -140,8 +140,9 @@ typedef struct litryn_paragraph_setup
      * first lines have of their own: its strut above and below, all ones where its line takes no
      * height (record.hanging_end), its indent, its box's left and right insets (the left moves its
      * lines), its end indent, its lanes, their gutter and their measure, the columns it spans and
-     * their measure, whether it stands on the baseline grid, that grid's increment and start, and
-     * its quarter-turned cell's measure. */
+     * their measure, whether it stands on the baseline grid, that grid's increment and start, its
+     * quarter-turned cell's measure, and its strut's ascent, which a line without text has for its
+     * own (litryn_paragraph_vertical.ascent). */
     litryn_u64 identity[LITRYN_PARAGRAPH_SETUP_WORDS];
     /* Its leading in em (litryn_line_geometry_strut.leading) where its text's sizes give its lines
      * other leadings than its strut, which keys read too; an em of zero for every other. */

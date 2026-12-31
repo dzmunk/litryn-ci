@@ -706,8 +706,9 @@ of one that is not position-free for another reason, includes the incoming regio
 cursor, region count, the wraps' blocks and shapes from there on and exact remaining widths/heights
 (including the virtual suffix's width), paragraph spacing, and optional exact per-paragraph
 environment words, and a changed earlier paragraph invalidates successors until both their inputs
-and incoming flow state converge exactly. The native frame producer supplies resolved strut
-above/below values; the global identity still certifies font/metric and policy behavior. With
+and incoming flow state converge exactly. The native frame producer supplies the resolved strut's
+above, below and ascent, the last being all that a line without text shows of its font under a fixed
+leading; the global identity still certifies font/metric and policy behavior. With
 `reuse_verify`, the callback receives the current composition to check the selected vertical facts.
 No owner pointer or page editing permission is retained.
 

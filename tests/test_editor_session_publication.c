@@ -2926,6 +2926,57 @@ static bool covered_line_goes_on(void)
     return true;
 }
 
+/* A column's first line stands by the height of its letters, which a line without text has of its
+ * font: under a `leading` that stays, another font size moves it all the same, and what follows. */
+static bool empty_first_line_follows_its_font(void)
+{
+    static const char *const tops[] = {
+        "\\block(leading: 15pt){\n\n}\n\n", "One.\n\n\\break\n\n\\block(leading: 15pt){\n\n}\n\n",
+        "\\block(leading: 15pt){\\list{\\item{}\n\\item{One.}}}\n\n"};
+
+    static const struct
+    {
+        const char *from, *to;
+    } edits[] = {{"12pt", "10pt"}, {"10pt", "14pt"}, {"Tinos", "Arimo"}};
+
+    const litryn_live_native_policy saved = session_native;
+    session_keeps();
+    litryn_live_policy policy = session_policy();
+    policy.native = &session_native;
+    for (size_t i = 0; i < sizeof(tops) / sizeof(*tops); ++i)
+    {
+        char source[512];
+        const int length = snprintf(source, sizeof(source),
+                                    "\\style(basic, font-family: \"Tinos\", font-size: 12pt)\n"
+                                    "\\document(style: basic)\n"
+                                    "\\paginate(text, width: 4in, height: 3in, margin: 0.5in){\n"
+                                    "%sOne line of text.\n}\n",
+                                    tops[i]);
+        CHECK(length > 0 && (size_t)length < sizeof(source));
+        test_allocator_state memory = {0};
+        litryn_editor_session *s = NULL;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 8, &policy,
+                                                      source, (size_t)length, NULL, 0, NULL,
+                                                      &s) == LITRYN_OK);
+        for (size_t e = 0; e <= sizeof(edits) / sizeof(*edits); ++e)
+        {
+            litryn_live_report report;
+            CHECK((!e || edit_in(s, edits[e - 1].from, edits[e - 1].to, e)) &&
+                  litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+            if (!equals_cold(s, &report))
+            {
+                fprintf(stderr, "text %zu, edit %zu\n", i, e);
+                return false;
+            }
+        }
+        litryn_editor_session_destroy(s);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    session_native = saved;
+    return true;
+}
+
 /* Which decorations each page takes (LANGUAGE §7), as the published graph paints them: a list
  * sets every page and a record only the keys it names, merged over the inherited value; `first`
  * is where a paginate or a `break-before` starts a page, never a `\break` alone, which opens a
@@ -3274,6 +3325,7 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(literal_visual_edits());
     SESSION_CASE(flow_counts_tried_first());
     SESSION_CASE(covered_line_goes_on());
+    SESSION_CASE(empty_first_line_follows_its_font());
     SESSION_CASE(fit_plan_binding());
     SESSION_CASE(fit_gives_room());
     SESSION_CASE(fit_allocation_failures());

@@ -1,6 +1,7 @@
 #include "affine.h"
 #include "layout_unit.h"
 #include "path_geometry.h"
+#include "path_segments.h"
 #include "test.h"
 #include <math.h>
 #include <stdlib.h>
@@ -343,7 +344,7 @@ static bool rounded_rectangles(void)
               LITRYN_OK &&
           count == 5);
     CHECK(litryn_path_rectangle_segments(IN(1), IN(1), IN(3), IN(2), plain) == LITRYN_OK &&
-          !memcmp(s, plain, sizeof(plain)));
+          same_segments(s, plain, 5));
     /* Half the shorter side: the short edges vanish, two arcs meet; one corner alone. */
     litryn_layout_unit big[4] = {IN(9), IN(9), IN(9), IN(9)};
     litryn_path_corners_clamp(IN(2), IN(1), big);
@@ -385,16 +386,6 @@ static bool rounded_rectangles(void)
     return true;
 }
 
-static bool same_segment(const litryn_path_segment *a, const litryn_path_segment *b)
-{
-    bool same = a->verb == b->verb;
-    for (size_t p = 0; p < 3; ++p)
-    {
-        same = same && a->x[p] == b->x[p] && a->y[p] == b->y[p];
-    }
-    return same;
-}
-
 /* A box broken at one edge (a paragraph box across columns, LANGUAGE §6): the rounded outline
  * open there, from the open edge's end round to its start, each corner that closes the same arc as
  * the closed outline's; the open edge's corners must be square. */
@@ -418,7 +409,7 @@ static bool rounded_open_outlines(void)
     {
         for (size_t j = 0; open[i].verb == LITRYN_PATH_CUBIC && j < closed_count; ++j)
         {
-            arcs += same_segment(&open[i], &closed[j]);
+            arcs += same_segments(&open[i], &closed[j], 1);
         }
     }
     CHECK(arcs == 2);
@@ -434,7 +425,7 @@ static bool rounded_open_outlines(void)
     {
         for (size_t j = 0; open[i].verb == LITRYN_PATH_CUBIC && j < closed_count; ++j)
         {
-            arcs += same_segment(&open[i], &closed[j]);
+            arcs += same_segments(&open[i], &closed[j], 1);
         }
     }
     CHECK(arcs == 2);
@@ -473,7 +464,7 @@ static bool corner_arcs(void)
         litryn_path_segment whole, halves[2], moved[2];
         CHECK(litryn_path_corner_arc(centre[c][0], centre[c][1], r, c, false, &whole) ==
                   LITRYN_OK &&
-              same_segment(&whole, &rounded[at[c]]));
+              same_segments(&whole, &rounded[at[c]], 1));
         CHECK(litryn_path_corner_arc(centre[c][0], centre[c][1], r, c, true, halves) == LITRYN_OK);
         CHECK(halves[0].verb == LITRYN_PATH_CUBIC && halves[1].verb == LITRYN_PATH_CUBIC &&
               halves[1].x[2] == whole.x[2] && halves[1].y[2] == whole.y[2]);

@@ -2070,6 +2070,7 @@ def module_check() -> None:
     if dependencies(ROOT / "src/paragraph_results.h") != {
         ROOT / "src/blocks.h",
         ROOT / "src/stage_work.h",
+        ROOT / "include/litryn/types.h",
         ROOT / "include/litryn/vector.h",
     } or dependencies(ROOT / "src/paragraph_results.c") != {rows}:
         raise SystemExit("paragraph results acquired unrelated authority")

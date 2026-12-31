@@ -183,7 +183,8 @@ static litryn_result line_start(const litryn_text_itemization_view *text,
                                 const litryn_line_compose_line *line, litryn_u32 entry,
                                 size_t *start)
 {
-    const litryn_text_place *place = litryn_text_place_at(at, text->chunks, line->paragraph);
+    const litryn_text_place *place =
+        litryn_text_place_of_paragraph(at, text->chunks, line->paragraph);
     const litryn_text_paragraph own = litryn_text_place_paragraph(place);
     size_t context = own.context;
     *start = place->base.source;

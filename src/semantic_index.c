@@ -525,7 +525,10 @@ static litryn_result title_origin(const walker *w, litryn_authored_origin origin
     }
     if (!*blank)
     {
-        title->length = at + origin.length;
+        /* A space it begins with is none after one, as after a line's end, nor at the start. */
+        const size_t none = bytes[0] == ' ' && (!at || bytes[-1] == ' ') ? 1 : 0;
+        memmove(bytes, bytes + none, origin.length - none);
+        title->length = at + origin.length - none;
         TRY(title_shown(title, at));
     }
     return LITRYN_OK;

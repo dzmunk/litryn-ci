@@ -2,6 +2,7 @@
 #define LITRYN_PARAGRAPH_RESULTS_H
 
 #include "blocks.h"
+#include "litryn/types.h"
 #include "litryn/vector.h"
 #include "stage_work.h"
 

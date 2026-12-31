@@ -533,6 +533,7 @@ static litryn_result prepare(const setup_walk *w, size_t i, setup_record *row, u
             identity[13] = (litryn_u64)f->flow.grid_start;
         }
         identity[14] = (litryn_u64)r->cell_measure; /* A quarter-turned cell's measure. */
+        identity[15] = record->hanging_end ? UINT64_MAX : (litryn_u64)strut.ascent;
     }
     if (p->has_cap)
     {

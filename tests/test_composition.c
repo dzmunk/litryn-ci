@@ -8,6 +8,7 @@
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
 #include "page_geometry.h"
+#include "path_segments.h"
 #include "png_fixture.h"
 #include "publishing.h"
 #include "test.h"
@@ -3151,8 +3152,7 @@ static bool clip_outline(void)
     const litryn_publishing_shape *row = &d.view.shapes[e->clip];
     litryn_path_segment ring[6];
     CHECK(litryn_path_ellipse_segments(I, 2 * I, 3 * I, 3 * I, ring) == LITRYN_OK);
-    CHECK(row->segment_count == 6 &&
-          !memcmp(d.view.path_segments + row->segments, ring, sizeof(ring)));
+    CHECK(row->segment_count == 6 && same_segments(d.view.path_segments + row->segments, ring, 6));
     doc_close(&d);
     /* Two overlapping squares and a line: one ring around both squares, (0, 0) to (3in, 2in). A
      * fitted group's outline is in its box's coordinates: there, halved. */

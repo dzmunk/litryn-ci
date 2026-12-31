@@ -493,9 +493,9 @@ static void an_index_lists_what_shows(void)
          "\\command(made, returns: blocks){\n"
          "  return doc.heading{level = 1, body = doc.content{'Three', doc.newline(), 'Four',\n"
          "      doc.space(), doc.tab(), 'Five', doc.space('thin'), 'Six', doc.newline()}}\n}\n"
-         "\\paginate(s){\\title{A\\newline()B}\n\n\\heading{One\\newline()Two\\newline()}\n\n"
-         "\\made}\n",
-         "heading 'One Two'; *heading 'Three Four Five\u2009Six'; title 'A B'"},
+         "\\paginate(s){\\title{A\\newline()B\\newline C}\n\n\\author{Ann\\newline  Bell}\n\n"
+         "\\heading{One\\newline()Two\\newline()}\n\n\\made}\n",
+         "heading 'One Two'; *heading 'Three Four Five\u2009Six'; title 'A B C'; by 'Ann Bell'"},
         {"titles holding characters that end a line and what is no text, written and made",
          "\\command(made, returns: blocks){\n"
          "  return doc.heading{level = 1, body = 'Three\\226\\128\\169Four\\1'}\n}\n"
