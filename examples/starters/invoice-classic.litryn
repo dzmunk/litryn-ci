@@ -1,0 +1,50 @@
+-- A classic invoice in a book face, with a ruled table of work and a total. Click any cell or line
+-- to type over it; add rows from the table's menu.
+\document(font-family: "Crimson Pro", font-size: 11.5pt, leading: 15pt, space-after: 3pt,
+  margin: (top: 22mm, bottom: 22mm, left: 24mm, right: 24mm))
+\let(ink: (r: 34, g: 34, b: 38), forest: (r: 36, g: 74, b: 58), muted: (r: 110, g: 106, b: 100),
+  hairline: (paint: (gray: 30%), width: 0.4pt))
+
+\style(business, font-size: 26pt, leading: 30pt, caps: small, tracking: 0.06em, color: forest,
+  align: center, space-after: 2pt)
+\style(details, font-size: 9.5pt, color: muted, align: center, space-after: 26pt)
+\style(doc-title, font-size: 15pt, caps: all, tracking: 0.3em, color: ink, align: center,
+  stroke: (top: hairline, bottom: hairline), inset: (top: 6pt, bottom: 6pt), space-after: 20pt)
+\style(label, font-size: 10pt, italic: true, color: muted, space-after: 1pt)
+\style(items, align: end, figures: lining, figure-spacing: tabular)
+\style(items-head, italic: true, font-weight: 400, color: forest)
+\style(item, align: start)
+\style(total, font-weight: 700, color: forest)
+\style(note, font-size: 10.5pt, italic: true, color: muted, space-before: 30pt, align: center)
+
+\paginate(invoice){
+\block(business){Thornfield Bindery}
+
+\block(details){3 Mill Lane, Hebden Bridge HX7 8AD · 01422 555 230 · orders@thornfield.example}
+
+\block(doc-title){Invoice}
+
+\table(stroke: none, cell-inset: 0pt, column-widths: [1fr, 1fr]){
+\row{\cell{\block(label){Invoice to}
+
+The Calder Valley Library\newline
+Northgate, Halifax HX1 1UN} | \cell(align: end){\block(label){Invoice no. 0417}
+
+Date: 9 October 2027\newline
+Payment due: 9 November 2027}}
+}
+
+\blankline
+
+\table(style: items, column-widths: [1fr, 14mm, 26mm, 26mm], header-rows: 1, header-style: items-head,
+  stroke: (top: hairline, bottom: hairline), row-rule: hairline, cell-inset: (top: 5pt, bottom: 5pt))
+{
+\row{\cell(style: item){Work} | Qty | Each | Amount}
+\row{\cell(style: item){Rebinding in quarter leather, parish registers 1790–1850} | 6 | £85.00 | £510.00}
+\row{\cell(style: item){Conservation boxes, made to measure} | 6 | £24.00 | £144.00}
+\row{\cell(style: item){Repair of torn leaves with Japanese tissue} | 38 | £3.50 | £133.00}
+\row(style: total){\cell(style: item){Total} | | | £787.00}
+}
+
+\block(note){With thanks. Please make cheques payable to Thornfield Bindery, or pay by transfer to sort code 20-45-77, account 4310 9922.}
+}

@@ -1,0 +1,9 @@
+Hyphenation patterns for Serbo-Croatian, Latin script (sh-latn), version 2.02 22 June 2008.
+Copyright (C) 1990, 2008 Dejan Muhamedagić
+Authors: Dejan Muhamedagić.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-sh-latn.tex is the original source, and upstream/hyph-sh-latn.pat.txt and upstream/hyph-sh-latn.hyp.txt its plain patterns and exceptions, copied unchanged.
+Litryn's packs/sh-latn.hyph is generated from hyph-sh-latn.pat.txt and hyph-sh-latn.hyp.txt by tools/compile_hyphenation.py.
+
+Licence: LPPL-1.3c; see LICENSE.
