@@ -934,6 +934,12 @@ try {
                 await choose(fieldControl('object.mask'), 'fade');
                 await b.wait(async () => (await source()).includes('\\group(mask: fade){'));
                 await ready();
+                // The picture stays chosen in the group that masks it.
+                await b.wait(() =>
+                    b.evaluate(
+                        `document.querySelector(${JSON.stringify(fieldControl('object.mask'))})?.value==='fade'`,
+                    ),
+                );
                 await undoTo(cursor);
                 await b.wait(async () => (await source()) === masterExample);
                 console.log(JSON.stringify({ stage, copies: 2 }));

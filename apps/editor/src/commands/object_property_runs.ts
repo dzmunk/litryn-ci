@@ -4,7 +4,14 @@
 import { refusal, say } from '../messages/say';
 import { appearanceNode, transformTarget, wrapFrame, wrapNode } from '../edits/object_change';
 import { transformEdit, transformHeld, type Transform } from '../edits/object_transform';
-import type { PublishingState, ShadePart, TreeField, TreeValue, WrapEdge } from '../protocol';
+import type {
+    PublishingChange,
+    PublishingState,
+    ShadePart,
+    TreeField,
+    TreeValue,
+    WrapEdge,
+} from '../protocol';
 import type { ModelKey, ObjectSubject } from '../state/slices';
 import { pressedGraph, seenGraph } from './pressed';
 import { change } from './property_commands';
@@ -98,41 +105,37 @@ export function setTree(mode: TreeMode) {
             const live = session.current!;
             const part = 'part' in property ? property.part : undefined;
             const edge = 'edge' in property ? property.edge : undefined;
-            if (mode === 'transform') {
-                const intent = {
-                    kind: 'page-tree',
-                    action: 'transform',
-                    ids,
-                    field,
-                    value,
-                    ...(part ? { part } : {}),
-                } as const;
-                context.events.emit('object-change', intent);
-                try {
-                    await session.changePublishing(intent, live.document, live.revision);
-                } catch (error) {
-                    context.events.emit('object-change', null);
-                    throw error;
-                }
-                return;
-            }
-            await session.changePublishing(
-                mode === 'appearance' && field === 'mask'
-                    ? value === null
-                        ? { kind: 'page-tree', action: 'mask', ids, value: null }
-                        : { kind: 'page-tree', action: 'mask', ids, name: String(value) }
-                    : {
+            const intent: PublishingChange =
+                mode === 'transform'
+                    ? {
                           kind: 'page-tree',
-                          action: 'set',
+                          action: 'transform',
                           ids,
                           field,
-                          part,
                           value,
-                          ...(edge ? { edge } : {}),
-                      },
-                live.document,
-                live.revision,
-            );
+                          ...(part ? { part } : {}),
+                      }
+                    : mode === 'appearance' && field === 'mask'
+                      ? value === null
+                          ? { kind: 'page-tree', action: 'mask', ids, value: null }
+                          : { kind: 'page-tree', action: 'mask', ids, name: String(value) }
+                      : {
+                            kind: 'page-tree',
+                            action: 'set',
+                            ids,
+                            field,
+                            part,
+                            value,
+                            ...(edge ? { edge } : {}),
+                        };
+            // A turn or a mask can put the object in a group of its own: the choice follows it.
+            context.events.emit('object-change', intent);
+            try {
+                await session.changePublishing(intent, live.document, live.revision);
+            } catch (error) {
+                context.events.emit('object-change', null);
+                throw error;
+            }
         });
     };
 }

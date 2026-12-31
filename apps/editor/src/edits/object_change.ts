@@ -102,14 +102,17 @@ export function followObject(
 ) {
     const carried = followCarried(graph, change, live);
     if (carried) return carried;
-    const transform =
-        change.kind === 'page-tree' && change.action === 'transform' && change.value !== null;
-    const from = transform ? change.ids[0] : change.kind === 'image-edit' ? change.imageId : '';
+    const wraps =
+        change.kind === 'page-tree' &&
+        (change.action === 'transform'
+            ? change.value !== null
+            : change.action === 'mask' && !!change.name);
+    const from = wraps ? change.ids[0] : change.kind === 'image-edit' ? change.imageId : '';
     if (!from?.startsWith('#')) return null;
     const index = Number(from.slice(1));
     const leaf = graph.nodes[index];
     let digest: string | undefined;
-    if (transform) {
+    if (wraps) {
         const target = transformTarget(graph, index);
         if (!target || target.group) return null;
     } else if (change.kind === 'image-edit') {
@@ -140,7 +143,7 @@ export function followObject(
         )
             return null;
         if (
-            transform
+            wraps
                 ? node.reveal.length !== leaf.reveal.length
                 : next.images.find((row) => objectKey(row) === to)?.digest !== digest
         )

@@ -20,6 +20,15 @@ const turn: PublishingChange = {
     value: { negative: false, numerator: '90', denominator: '1' },
 };
 
+test('a masked object follows its new group as a turned one does, and one unmasked none', () => {
+    const mask: PublishingChange = { kind: 'page-tree', action: 'mask', ids: ['#0'], name: 'fade' };
+    const follow = followObject(graph(leaf), mask, live);
+    assert.deepEqual(follow?.(graph(group, wrapped), nextKey), { from: '#0', to: '#1' });
+    assert.equal(followObject(graph(group, wrapped), { ...mask, ids: ['#1'] }, live), null);
+    const off: PublishingChange = { kind: 'page-tree', action: 'mask', ids: ['#0'], value: null };
+    assert.equal(followObject(graph(leaf), off, live), null);
+});
+
 test('the child follows a single new wrapper only on the next reading of this source', () => {
     const follow = followObject(graph(leaf), turn, live);
     if (!follow) throw Error('A single leaf should follow its new group');
