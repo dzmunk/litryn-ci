@@ -1,0 +1,28 @@
+-- Modern business cards, 85 by 55 mm: the front and the back as two pages. Click any line to type
+-- over it; the coloured block and the dot are ordinary shapes you can recolour.
+\document(width: 85mm, height: 55mm, font-family: "Inter", hyphenate: false)
+\let(ink: (r: 17, g: 24, b: 39), mint: (r: 16, g: 185, b: 129), mist: (r: 243, g: 244, b: 246))
+
+\style(name, font-size: 12pt, leading: 15pt, font-weight: 700, color: ink, space-after: 1pt)
+\style(title, font-size: 7.5pt, leading: 10pt, font-weight: 500, color: mint, space-after: 7pt)
+\style(details, font-size: 6.8pt, leading: 10pt, color: (r: 75, g: 85, b: 99))
+\style(brand, font-size: 18pt, leading: 22pt, font-weight: 800, tracking: -0.02em, color: white)
+\style(web, font-size: 7pt, leading: 10pt, font-weight: 500, color: white)
+
+\page(front){
+  \rectangle(area: page, fill: mist)
+  \rectangle(x: 0mm, y: 0mm, width: 4mm, height: 55mm, fill: mint)
+  \frame(card, x: 10mm, y: 11mm, width: 68mm){\block(name){Daniel Kim}
+
+\block(title){Full-stack developer}
+
+\block(details){+1 415 555 0137\newline
+daniel@kimcode.example\newline
+kimcode.example}}
+}
+\page(back){
+  \rectangle(area: page, fill: ink)
+  \ellipse(x: 10mm, y: 13mm, width: 6mm, height: 6mm, fill: mint)
+  \frame(brand, x: 10mm, y: 24mm, width: 68mm, text-style: brand){kimcode}
+  \frame(web, x: 10mm, y: 42mm, width: 68mm, text-style: web){Websites and apps, made well}
+}
