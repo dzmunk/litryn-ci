@@ -271,12 +271,18 @@ litryn_result litryn_content_occurrences_mark(litryn_content_occurrences *o)
                                                     : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
+/* The occurrence the innermost placement open stands at, NULL for none open. */
+static const litryn_content_occurrence *placed_in(const litryn_content_occurrences *o)
+{
+    const litryn_content_component *in = litryn_content_calls_innermost(&o->calls);
+    return in ? litryn_content_occurrences_get(o, in->occurrence) : NULL;
+}
+
 /* The placements open that what stands at `level` is past end; at none, all. */
 static void placements_end(litryn_content_occurrences *o, size_t level)
 {
-    for (const litryn_content_component *in;
-         (in = litryn_content_calls_innermost(&o->calls)) != NULL &&
-         litryn_content_occurrences_get(o, in->occurrence)->level >= level;)
+    for (const litryn_content_occurrence *x = placed_in(o); x && x->level >= level;
+         x = placed_in(o))
     {
         litryn_content_calls_close(&o->calls);
     }
