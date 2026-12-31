@@ -1,0 +1,10 @@
+#unsent-text {
+    padding: var(--s-3) 0;
+    border-bottom: var(--line-width) solid var(--c-line);
+}
+#unsent-text textarea {
+    display: block;
+    width: 100%;
+    margin: var(--s-2) 0;
+    resize: vertical;
+}
