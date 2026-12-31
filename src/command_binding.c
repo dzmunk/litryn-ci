@@ -160,8 +160,29 @@ static bool quantity_valued(litryn_command_type type)
     return type >= LITRYN_COMMAND_SCALAR && type <= LITRYN_COMMAND_ANGLE;
 }
 
-/* An item is a tag byte, then a quantity's bytes, a boolean's byte, or a string's or symbol's
- * length (a size_t's bytes) and its bytes. Nothing is aligned: each part is copied out. */
+enum
+{
+    RATIONAL_BYTES = 2 * sizeof(litryn_u64) + 1
+};
+
+static void write_rational(unsigned char *at, litryn_quantity_rational value)
+{
+    memcpy(at, &value.numerator, sizeof(litryn_u64));
+    memcpy(at + sizeof(litryn_u64), &value.denominator, sizeof(litryn_u64));
+    at[2 * sizeof(litryn_u64)] = value.negative ? 1u : 0u;
+}
+
+static litryn_quantity_rational read_rational(const unsigned char *at)
+{
+    litryn_quantity_rational value = {.negative = at[2 * sizeof(litryn_u64)] != 0};
+    memcpy(&value.numerator, at, sizeof(litryn_u64));
+    memcpy(&value.denominator, at + sizeof(litryn_u64), sizeof(litryn_u64));
+    return value;
+}
+
+/* An item is a tag byte, then a quantity's fields (a length's two rationals, another's one), a
+ * boolean's byte, or a string's or symbol's length (a size_t's bytes) and its bytes. Nothing is
+ * aligned: each part is copied out. Equal items have equal bytes. */
 litryn_result litryn_command_list_append(litryn_vector *bytes, const litryn_command_value *item)
 {
     if (bytes == NULL || item == NULL)
@@ -171,10 +192,20 @@ litryn_result litryn_command_list_append(litryn_vector *bytes, const litryn_comm
     const unsigned char tag = (unsigned char)item->type;
     if (quantity_valued(item->type))
     {
-        unsigned char q[1 + sizeof(litryn_quantity)];
+        const litryn_quantity *value = &item->as.quantity;
+        if (value->kind != (litryn_quantity_kind)(item->type - LITRYN_COMMAND_SCALAR))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const bool length = item->type == LITRYN_COMMAND_LENGTH;
+        unsigned char q[1 + 2 * RATIONAL_BYTES];
         q[0] = tag;
-        memcpy(q + 1, &item->as.quantity, sizeof(litryn_quantity));
-        return litryn_vector_append(bytes, q, sizeof(q));
+        write_rational(q + 1, length ? value->as.length.absolute : value->as.scalar);
+        if (length)
+        {
+            write_rational(q + 1 + RATIONAL_BYTES, value->as.length.em);
+        }
+        return litryn_vector_append(bytes, q, 1 + (length ? 2 : 1) * (size_t)RATIONAL_BYTES);
     }
     if (item->type == LITRYN_COMMAND_BOOLEAN)
     {
@@ -213,12 +244,24 @@ bool litryn_command_list_next(litryn_command_bytes list, size_t *cursor, litryn_
     *out = (litryn_command_value){.type = type};
     if (quantity_valued(type))
     {
-        if (left < 1 + sizeof(litryn_quantity))
+        const bool length = type == LITRYN_COMMAND_LENGTH;
+        const size_t size = 1 + (length ? 2 : 1) * (size_t)RATIONAL_BYTES;
+        if (left < size)
         {
             return false;
         }
-        memcpy(&out->as.quantity, at + 1, sizeof(litryn_quantity));
-        *cursor += 1 + sizeof(litryn_quantity);
+        const litryn_quantity_rational first = read_rational(at + 1);
+        out->as.quantity.kind = (litryn_quantity_kind)(type - LITRYN_COMMAND_SCALAR);
+        if (length)
+        {
+            out->as.quantity.as.length = (litryn_quantity_length){
+                .absolute = first, .em = read_rational(at + 1 + RATIONAL_BYTES)};
+        }
+        else
+        {
+            out->as.quantity.as.scalar = first;
+        }
+        *cursor += size;
         return true;
     }
     if (type == LITRYN_COMMAND_BOOLEAN)
@@ -258,17 +301,14 @@ size_t litryn_command_list_count(litryn_command_bytes list)
     return count;
 }
 
-/* A list's bytes are whole items, each valid: quantities of their kind, strict UTF-8 text. */
+/* A list's bytes are whole items, each valid: reduced quantities, strict UTF-8 text. */
 static bool list_valid(litryn_command_bytes list)
 {
     size_t cursor = 0;
     litryn_command_value item;
     while (litryn_command_list_next(list, &cursor, &item))
     {
-        if ((quantity_valued(item.type) &&
-             (!litryn_quantity_is_valid(item.as.quantity) ||
-              item.as.quantity.kind !=
-                  (litryn_quantity_kind)(item.type - LITRYN_COMMAND_SCALAR))) ||
+        if ((quantity_valued(item.type) && !litryn_quantity_is_valid(item.as.quantity)) ||
             (bytes_valued(item.type) &&
              !litryn_presentation_valid_text(item.as.string.data, item.as.string.length, false,
                                              NULL)))

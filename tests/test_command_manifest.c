@@ -739,11 +739,71 @@ static bool any_number_of_choices_and_items(void)
     return true;
 }
 
+/* Equal items of a list have equal bytes, whatever lay in their records between the fields, and
+ * read back as they were. */
+static bool equal_items_have_equal_bytes(void)
+{
+    static const unsigned char before[] = {0xaa, 0x55};
+    const litryn_quantity_rational first = {.numerator = 3, .denominator = 2};
+    const litryn_quantity_rational second = {.numerator = 5, .denominator = 7, .negative = true};
+    litryn_vector lists[2];
+    for (size_t k = 0; k < 2; ++k)
+    {
+        CHECK(litryn_vector_init(&lists[k], litryn_allocator_system(), 1, 1) == LITRYN_OK);
+        for (int type = LITRYN_COMMAND_BOOLEAN; type <= LITRYN_COMMAND_ANGLE; ++type)
+        {
+            litryn_command_value item;
+            memset(&item, before[k], sizeof(item));
+            item.type = (litryn_command_type)type;
+            if (type == LITRYN_COMMAND_BOOLEAN)
+            {
+                item.as.boolean = true;
+                CHECK(litryn_command_list_append(&lists[k], &item) == LITRYN_OK);
+                continue;
+            }
+            litryn_quantity *value = &item.as.quantity;
+            value->kind = (litryn_quantity_kind)(type - LITRYN_COMMAND_SCALAR);
+            litryn_quantity_rational *at[] = {&value->as.length.absolute, &value->as.length.em};
+            for (size_t i = 0; i < (type == LITRYN_COMMAND_LENGTH ? 2u : 1u); ++i)
+            {
+                const litryn_quantity_rational *from = i ? &second : &first;
+                at[i]->numerator = from->numerator;
+                at[i]->denominator = from->denominator;
+                at[i]->negative = from->negative;
+            }
+            CHECK(litryn_command_list_append(&lists[k], &item) == LITRYN_OK);
+        }
+    }
+    CHECK(lists[0].length == lists[1].length &&
+          !memcmp(lists[0].data, lists[1].data, lists[0].length));
+    const litryn_command_bytes list = {.data = lists[0].data, .length = lists[0].length};
+    size_t cursor = 0;
+    litryn_command_value item;
+    CHECK(litryn_command_list_next(list, &cursor, &item) && item.as.boolean);
+    for (int type = LITRYN_COMMAND_SCALAR; type <= LITRYN_COMMAND_ANGLE; ++type)
+    {
+        CHECK(litryn_command_list_next(list, &cursor, &item) &&
+              item.type == (litryn_command_type)type &&
+              item.as.quantity.kind == (litryn_quantity_kind)(type - LITRYN_COMMAND_SCALAR) &&
+              litryn_quantity_rational_same(item.as.quantity.as.length.absolute, first));
+        CHECK(type != LITRYN_COMMAND_LENGTH ||
+              litryn_quantity_rational_same(item.as.quantity.as.length.em, second));
+    }
+    CHECK(!litryn_command_list_next(list, &cursor, &item) && cursor == list.length);
+    item = (litryn_command_value){.type = LITRYN_COMMAND_RATIO,
+                                  .as.quantity.kind = LITRYN_QUANTITY_LENGTH};
+    CHECK(litryn_command_list_append(&lists[0], &item) == LITRYN_ERROR_INVALID_ARGUMENT);
+    litryn_vector_destroy(&lists[0]);
+    litryn_vector_destroy(&lists[1]);
+    return true;
+}
+
 int main(void)
 {
     if (!reads_declarations() || !binds_with_declared_schema() || !refuses_located() ||
         !reserves_every_built_in() || !any_number_and_length_of_commands() || !atomic() ||
-        !evaluates_value_functions() || !reads_input_kinds() || !any_number_of_choices_and_items())
+        !evaluates_value_functions() || !reads_input_kinds() ||
+        !any_number_of_choices_and_items() || !equal_items_have_equal_bytes())
         return 1;
     puts("PASS non-executing command manifest");
     return 0;
