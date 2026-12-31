@@ -1,0 +1,21 @@
+#problems {
+    flex: none;
+    max-height: 25vh;
+    overflow: auto;
+    background: var(--c-panel);
+    border-top: var(--line-width) solid var(--c-line);
+    padding: var(--s-4) var(--s-6);
+    font-size: var(--fs-sm);
+}
+#problems header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+#problem-list {
+    padding: var(--s-3) 0;
+}
+.problems-panel__said {
+    margin: 0;
+    white-space: pre-wrap;
+}

@@ -1,0 +1,72 @@
+-- A thesis or dissertation: a title page, an abstract, a generated contents list and numbered
+-- chapters, each opening on a new page with its title in the running head. Footnotes, figures
+-- and tables are numbered for you. Click any text to type over it.
+\document(font-family: "Crimson Pro", font-size: 12pt, leading: 18pt, space-after: 0pt,
+  align: justify, first-indent: 1.5em, protrusion: true, glyph-scaling: (min: 98%, max: 102%),
+  margin: (top: 30mm, bottom: 30mm, left: 35mm, right: 25mm),
+  header: (first: none, rest: {\ref(\heading(level: 1), show: title)}), footer: {\page-number})
+\let(ink: (r: 30, g: 30, b: 36), claret: (r: 120, g: 28, b: 48))
+
+\style(thesis-title, font-size: 26pt, leading: 32pt, align: center, color: ink, space-after: 24pt)
+\style(thesis-author, font-size: 15pt, leading: 20pt, caps: small, tracking: 0.08em, align: center,
+  space-after: 48pt)
+\style(thesis-details, font-size: 12pt, leading: 18pt, italic: true, align: center)
+\style(front-title, font-size: 18pt, leading: 22pt, caps: small, tracking: 0.08em, color: claret,
+  space-after: 18pt)
+\style(for: \heading(level: 1), font-size: 22pt, leading: 28pt, font-weight: 600, color: claret,
+  numbering: "Chapter {n}", break-before: page, space-before: 36pt, space-after: 24pt)
+\style(for: \heading(level: 2), font-size: 13pt, leading: 18pt, font-weight: 600, numbering: "{1}.{n}",
+  space-before: 14pt, space-after: 6pt)
+\style(for: \contents(level: 1), font-weight: 600, space-before: 8pt)
+\style(for: \header, italic: true, align: end)
+\style(for: \caption, font-size: 10pt, leading: 14pt, align: center)
+
+\page(title-page, header: none, footer: none){
+  \frame(title, x: 35mm, y: 70mm, width: 150mm){\block(thesis-title){Light and Labour: Gas Lighting and the Working Day in Northern Mills, 1820–1870}
+
+\block(thesis-author){Eleanor Hughes}
+
+\block(thesis-details){A thesis submitted for the degree of\newline
+Doctor of Philosophy\newline\newline
+Department of History\newline
+University of Manchester\newline
+September 2027}}
+}
+
+\paginate(thesis){
+\block(front-title){Abstract}
+
+This thesis asks how the arrival of gas lighting changed the length and rhythm of the working day in the cotton and woollen mills of Lancashire and Yorkshire. Drawing on mill records, factory inspectors’ reports and workers’ own accounts, it argues that light did not simply lengthen the day but remade it.
+
+\block(front-title, break-before: page){Contents}
+
+\contents(depth: 2)
+
+\heading{Introduction}
+
+Before 1820 most mills closed at dusk in winter. Within a generation they ran into the night all year round.\footnote{Factory Inspectors’ Reports, 1836, p. 14.} This chapter sets out the questions the thesis asks and the sources it uses.
+
+\heading(level: 2){The question}
+
+Historians have treated gas lighting as a background condition of industrial work. Here it is placed at the centre.
+
+\heading(level: 2){Sources}
+
+The thesis draws on the records of eleven mills, of which four survive almost complete for the whole period.
+
+\table(sources, column-widths: [1fr, 30mm, 30mm], header-rows: 1){
+\row{Mill | Records from | Records to}
+\row{Low Moor Mill, Clitheroe | 1818 | 1872}
+\row{Saltaire, Shipley | 1853 | 1890}
+\row{Quarry Bank, Styal | 1784 | 1959}
+\caption{Mills with records for the whole period.}
+}
+
+\heading{Lighting the mill}
+
+The first gas plants were built by mill owners themselves, often before the towns around them had street lighting.
+
+\heading(level: 2){The first installations}
+
+Write the chapter here. Each new chapter heading starts a new page and appears in the contents.
+}
