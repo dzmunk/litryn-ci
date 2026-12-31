@@ -205,12 +205,16 @@ if(EMSCRIPTEN AND LITRYN_BUILD_LUAJIT AND LITRYN_BUILD_TESTS)
         endforeach()
     endforeach()
     if(TARGET litryn_publication_locality_tests)
-        # A family that sets "ffi" as one glyph and as three letters alike, and one whose slanted
-        # digits are of two widths.
+        # A family that sets "ffi" as one glyph and as three letters alike, one whose slanted digits
+        # are of two widths, and two a text changes to while its later pages are pending.
         foreach(face source-serif-4/SourceSerif4-Variable.ttf
                      source-serif-4/SourceSerif4-Italic-Variable.ttf
                      source-sans-3/SourceSans3-Variable.ttf
-                     source-sans-3/SourceSans3-Italic-Variable.ttf)
+                     source-sans-3/SourceSans3-Italic-Variable.ttf
+                     crimson-pro/CrimsonPro-Variable.ttf
+                     crimson-pro/CrimsonPro-Italic-Variable.ttf
+                     ibm-plex-mono/IBMPlexMono-Regular.ttf ibm-plex-mono/IBMPlexMono-Italic.ttf
+                     ibm-plex-mono/IBMPlexMono-Bold.ttf ibm-plex-mono/IBMPlexMono-BoldItalic.ttf)
             set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/${face}")
             target_link_options(litryn_publication_locality_tests PRIVATE "--embed-file=${fixture}@${fixture}")
         endforeach()
