@@ -1,0 +1,22 @@
+-- A square social media post, 1080 by 1080 pixels when exported at 180 pixels per inch. Click the
+-- text to type over it; the wave picture is a file beside this source that you can replace.
+\document(width: 6in, height: 6in, font-family: "Inter")
+\let(foam: (r: 236, g: 248, b: 248), deep: (r: 8, g: 60, b: 70), sun: (r: 255, g: 183, b: 77))
+
+\style(badge, font-size: 10pt, font-weight: 700, caps: all, tracking: 0.18em, color: deep, fill: sun,
+  inset: (top: 4pt, bottom: 4pt, left: 8pt, right: 8pt), box-width: text)
+\style(headline, font-size: 54pt, leading: 52pt, font-weight: 900, tracking: -0.03em, color: deep,
+  space-before: 14pt, space-after: 10pt)
+\style(lede, font-size: 15pt, leading: 20pt, color: deep)
+\style(handle, font-size: 11pt, font-weight: 600, color: white)
+
+\page(post){
+  \rectangle(area: page, fill: foam)
+  \image("images/waves.svg", x: 0in, y: 3.6in, width: 6in, alt: "")
+  \frame(main, x: 0.5in, y: 0.55in, width: 5in){\block(badge){Now open}
+
+\block(headline){The Swim Shack}
+
+\block(lede){Sea swimming lessons, hot drinks and a sauna on the beach. Every morning from 7.}}
+  \frame(handle, x: 0.5in, y: 5.35in, width: 5in, text-style: handle){@theswimshack · swimshack.example}
+}

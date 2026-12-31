@@ -1,0 +1,27 @@
+#publishing-tools {
+    flex: 0 0 var(--col-rail);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--s-1);
+    padding: var(--s-3) 0;
+    border-right: var(--line-width) solid var(--c-line);
+    background: var(--c-panel);
+}
+#publishing-tools button {
+    width: var(--h-tool);
+    height: var(--h-tool);
+    padding: 0;
+}
+/* The rail's groups: type, shapes, pictures. */
+#tool-rectangle,
+#tool-image {
+    margin-top: var(--s-4);
+}
+#publishing-tools svg {
+    width: var(--icon-tool);
+    height: var(--icon-tool);
+}
+body[data-workspace='write'] #publishing-tools {
+    display: none !important;
+}

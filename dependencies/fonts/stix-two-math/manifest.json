@@ -1,0 +1,12 @@
+{
+  "upstream": "https://github.com/stipub/stixfonts",
+  "revision": "37308d44583ef882dc8b544aaa2e80ac8c406ebf",
+  "paths": [
+    "OFL.txt",
+    "fonts/static_otf/STIXTwoMath-Regular.otf"
+  ],
+  "sha256": {
+    "OFL.txt": "bec17cee6412788db45fd2644b301afbc99cc5d372ddd3345dc4a7bfdefb9f04",
+    "STIXTwoMath-Regular.otf": "f2076b9f1676438439dd41e23676f5ab99056e83d6b8f8c27841591ef2ccfa72"
+  }
+}
