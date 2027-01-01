@@ -265,7 +265,8 @@ static bool viewer(litryn_vector *name)
     static const char leaf[] = "/pdftoppm";
     for (const char *dir = getenv("PATH"); dir && *dir;)
     {
-        const size_t n = strcspn(dir, ":");
+        const char *end = strchr(dir, ':');
+        const size_t n = end ? (size_t)(end - dir) : strlen(dir);
         if (*dir == '/')
         {
             name->length = 0;
@@ -279,7 +280,7 @@ static bool viewer(litryn_vector *name)
                 return true;
             }
         }
-        dir += n + (dir[n] != 0);
+        dir = end ? end + 1 : NULL;
     }
     return false;
 }

@@ -1764,7 +1764,9 @@ static int trust_gate(job *j)
     litryn_compile_scope *scope = j->trial ? j->trial->scope : NULL;
     if (scope && j->o.evaluate && (j->graph.result || scope->recorded))
     {
-        unsigned char bodies[32], declarations[32], uses[32];
+        unsigned char bodies[32];
+        unsigned char declarations[32];
+        unsigned char uses[32];
         litryn_result r = litryn_live_lua_digest(j->allocator, j->source, j->lowered, j->libraries,
                                                  bodies, declarations);
         if (r == LITRYN_OK && j->graph.result)

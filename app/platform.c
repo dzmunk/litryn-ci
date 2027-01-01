@@ -68,7 +68,9 @@ static bool keyed(const char *text, size_t length, const char *key, uint64_t *ou
 
 uint64_t litryn_platform_cgroup_reclaimable(const char *stat, size_t length)
 {
-    uint64_t inactive, dirty, writeback;
+    uint64_t inactive;
+    uint64_t dirty;
+    uint64_t writeback;
     if (!keyed(stat, length, "inactive_file ", &inactive) ||
         !keyed(stat, length, "file_dirty ", &dirty) ||
         !keyed(stat, length, "file_writeback ", &writeback) || dirty > inactive ||

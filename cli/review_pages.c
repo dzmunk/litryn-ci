@@ -50,13 +50,15 @@ litryn_result litryn_trial_paint(litryn_allocator scratch, const litryn_native_s
 
 static int by_number(const void *a, const void *b)
 {
-    const review_page *x = a, *y = b;
+    const review_page *x = a;
+    const review_page *y = b;
     return (x->number > y->number) - (x->number < y->number);
 }
 
 static int by_paint(const void *a, const void *b)
 {
-    const review_page *x = a, *y = b;
+    const review_page *x = a;
+    const review_page *y = b;
     const int order = memcmp(x->paint, y->paint, sizeof(x->paint));
     return order ? order : by_number(a, b);
 }
@@ -66,7 +68,8 @@ static int by_paint(const void *a, const void *b)
 litryn_result litryn_trial_pages(litryn_page_selection *out, litryn_vector *before,
                                  litryn_vector *after)
 {
-    review_page *old = before->data, *now = after->data;
+    review_page *old = before->data;
+    review_page *now = after->data;
     /* Prefer exact positional matches. When a change makes a page look like its neighbour,
      * the unchanged neighbour must not take its place in the review list. */
     if (before->length == after->length)

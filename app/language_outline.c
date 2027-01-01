@@ -301,7 +301,8 @@ static litryn_result read_title(outline *o, const litryn_language_call *call, bo
     }
 
     const char *title = "";
-    size_t start, end;
+    size_t start;
+    size_t end;
     litryn_syntax_node_info info;
     litryn_result r = LITRYN_OK;
     if (litryn_syntax_tree_node(view->syntax, node, &info) != LITRYN_OK)

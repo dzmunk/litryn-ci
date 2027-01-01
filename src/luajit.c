@@ -5298,7 +5298,8 @@ static litryn_result run(litryn_allocator allocator, const litryn_luajit_request
     if (reader)
     {
         /* Return before allocating any VM or reading any script. */
-        if (e.status == LITRYN_OK && result->view.outcome != LITRYN_LUAJIT_INVALID_SITE)
+        if (e.status == LITRYN_OK && e.command &&
+            result->view.outcome != LITRYN_LUAJIT_INVALID_SITE)
         {
             e.status = read_held(&e, reader, user);
         }

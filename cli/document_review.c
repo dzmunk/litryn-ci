@@ -50,14 +50,14 @@ static const unsigned char *data(const litryn_vector *v)
 
 static bool boundary(const litryn_vector *bytes, size_t at)
 {
-    return at == bytes->length || (data(bytes)[at] & 0xc0u) != 0x80u;
+    return at >= bytes->length || (data(bytes)[at] & 0xc0u) != 0x80u;
 }
 
 static size_t line_breaks(const litryn_vector *bytes, size_t from, size_t to)
 {
     const unsigned char *s = data(bytes);
     size_t count = 0;
-    for (size_t i = from; i < to; ++i)
+    for (size_t i = from; i < to && i < bytes->length; ++i)
     {
         count += s[i] == '\n' || (s[i] == '\r' && (i + 1 == bytes->length || s[i + 1] != '\n'));
     }
@@ -110,7 +110,8 @@ static bool locate(const litryn_vector *bytes, const litryn_vector *old, size_t 
     else if (w)
     {
         litryn_json_put(w, "Change %zu — old text found several times. Give a start byte.", number);
-        size_t line = 1, from = 0;
+        size_t line = 1;
+        size_t from = 0;
         for (size_t i = 0; i < count; ++i)
         {
             if (i == sizeof(matches) / sizeof(*matches))
@@ -146,7 +147,8 @@ static bool identify(litryn_tool_document *d, const litryn_json *json, size_t it
             number);
         return false;
     }
-    size_t at = 0, to = 0;
+    size_t at = 0;
+    size_t to = 0;
     const litryn_vector *s = &d->bytes;
     if (start == LITRYN_JSON_NONE)
     {
@@ -184,7 +186,8 @@ static bool identify(litryn_tool_document *d, const litryn_json *json, size_t it
 /* Insertions at a boundary precede the text starting there. Keep their request order. */
 static int by_start(const void *a, const void *b)
 {
-    const change *x = a, *y = b;
+    const change *x = a;
+    const change *y = b;
     if (x->start != y->start)
     {
         return x->start < y->start ? -1 : 1;
@@ -538,9 +541,11 @@ static bool position(const litryn_vector *old, const litryn_vector *now, const c
 static bool rebase(const litryn_tool_document *d, litryn_vector *out, litryn_json_writer *w)
 {
     const litryn_proposal *p = &d->pending;
-    const litryn_vector *old = &p->original, *now = &d->bytes;
+    const litryn_vector *old = &p->original;
+    const litryn_vector *now = &d->bytes;
     const size_t common = old->length < now->length ? old->length : now->length;
-    size_t prefix = 0, suffix = 0;
+    size_t prefix = 0;
+    size_t suffix = 0;
     while (prefix < common && data(old)[prefix] == data(now)[prefix])
     {
         ++prefix;
