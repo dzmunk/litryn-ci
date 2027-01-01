@@ -1,0 +1,9 @@
+Hyphenation patterns for American English (en-us), version 2005-05-30.
+Copyright (C) 1990, 2004, 2005 Gerard D.C. Kuiken
+Authors: Gerard D.C. Kuiken.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-en-us.tex is the original source, and upstream/hyph-en-us.pat.txt and upstream/hyph-en-us.hyp.txt its plain patterns and exceptions, copied unchanged.
+Litryn's packs/en-us.hyph is generated from hyph-en-us.pat.txt and hyph-en-us.hyp.txt by tools/compile_hyphenation.py.
+
+Licence: LicenseRef-hyph-en-us; see LICENSE.
