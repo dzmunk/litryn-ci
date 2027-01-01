@@ -18,6 +18,22 @@ const problemsOf = (wrong: number) =>
         return { key, code: 2005, at: from, length, from, to: from + length };
     });
 
+/** What there is to say of each problem asked about, once `told`. */
+const answersAfter = (told: Promise<void>) => async (asked: readonly { from: number }[]) => {
+    await told;
+    return asked.map(({ from }) => ({ command: from, stands: 'text' }));
+};
+/** The dialog as the page writes it, in this document. */
+function written() {
+    const parsed = new DOMParser().parseFromString(page, 'text/html');
+    const dialog = document.importNode(
+        parsed.querySelector<HTMLDialogElement>('#export-dialog')!,
+        true,
+    );
+    document.body.append(dialog);
+    return dialog;
+}
+
 /** The dialog over a document of `pages` pages and the stories `opening` and `notes`, the second
  * without room where `overset`, and of `wrong` lines each a call to no command; its answers are what
  * preflight finds. */
@@ -29,12 +45,7 @@ function dialogOver({
     wrong = 0,
     told = Promise.resolve(),
 } = {}) {
-    const parsed = new DOMParser().parseFromString(page, 'text/html');
-    const dialog = document.importNode(
-        parsed.querySelector<HTMLDialogElement>('#export-dialog')!,
-        true,
-    );
-    document.body.append(dialog);
+    const dialog = written();
     const shownStories: string[] = [];
     const stories = ['opening', 'notes'].map((id) => ({ id }));
     const graph = {
@@ -48,10 +59,7 @@ function dialogOver({
     const ports = {
         commands: { run: async () => ({ kind: 'ok' }) },
         view: new EditorView({ doc: wrongLine.repeat(wrong) }),
-        queryProblems: async (asked: readonly { from: number }[]) => {
-            await told;
-            return asked.map(({ from }) => ({ command: from, stands: 'text' }));
-        },
+        queryProblems: answersAfter(told),
         current: {
             compositionView: 'Publication',
             authorized,
