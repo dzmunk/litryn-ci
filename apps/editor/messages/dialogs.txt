@@ -1,0 +1,13 @@
+# Dialogs: Local recovery's panel and the Edit Style dialog.
+
+# Local recovery: what its copies are, and its state line.
+dialogs.recovery-about Copies stay in this browser on this site. They hold the document's text, not Undo history or the choice to run its scripts. Clearing the browser's data, or a private window, can remove them: keep downloaded files.
+dialogs.recovery-off Recovery copies are off. They do not replace saving to a file.
+dialogs.recovery-none No recovery copies are kept.
+dialogs.recovery-unavailable This browser cannot keep recovery copies here. Editing goes on as usual.
+
+# The dialog that asks for a link's address, a formula or a table's size.
+dialogs.ask-empty Fill in every field first.
+
+# Edit Style.
+dialogs.library-style This style belongs to the library {library} and is changed in that library's own file. To change it in this document alone, click in a paragraph with it and choose New Style from Selection… in the Style Actions of Properties: that makes a style of the document's own from it.

@@ -1,0 +1,55 @@
+-- Flow charts: lines that go between named objects. Each box is a \frame without width or height,
+-- so it is as large as its text and its inset. A \group with arrange: puts the boxes in a column or
+-- a row, and a line from: one to: another follows them wherever they go. In the style `arrow`,
+-- route: elbow makes level and upright pieces, and what a line holds is its label.
+\let(deep: (r: 31, g: 78, b: 121), foam: (r: 226, g: 236, b: 242), rust: (r: 180, g: 80, b: 40))
+
+\document(font-size: 10pt)
+
+\style(step, inset: 3mm, corner: 1mm, fill: foam, stroke: deep)
+\style(choice, base: step, fill: \tint(rust, amount: 20%), stroke: rust)
+\style(said, font-size: 8pt, italic: true)
+\style(arrow, route: elbow, corner: 1mm, stroke: (paint: deep, end: arrow), label-style: said)
+
+\page(entry, size: a5, margin: 15mm){
+  \frame(title, x: 15mm, y: 15mm, width: 118mm){\format(font-size: 16pt){A ship at the harbour mouth}}
+  \group(x: 15mm, y: 32mm, arrange: column, gap: 12mm){
+    \frame(calls, style: step){A ship calls the harbour office}
+    \frame(free, style: choice){Is a berth free?}
+    \group(arrange: row, gap: 18mm){
+      \frame(pilot, style: step){Send the pilot}
+      \frame(roads, style: step){Anchor in the roads}
+    }
+    \frame(moor, style: step){Moor at the quay}
+    \line(from: calls, to: free, style: arrow)
+    \line(from: free, to: pilot, style: arrow){Yes}
+    \line(from: free, to: roads, style: arrow){No}
+    \line(from: pilot, to: moor, style: arrow)
+    \line(from: roads.right, to: free.right, style: arrow){An hour later}
+  }
+}
+
+\paginate(text, size: a5, margin: 15mm){
+A drawing stands in running text as well, in its own paragraph or in a figure with a caption. It
+takes the room of everything it shows, its lines and their labels too.
+
+\figure{
+  \group(arrange: row, gap: 16mm){
+    \frame(ebb, style: step){Ebb}
+    \frame(slack, style: step){Slack water}
+    \frame(flood, style: step){Flood}
+    \line(from: ebb, to: slack, style: arrow){turns}
+    \line(from: slack, to: flood, style: arrow){rises}
+    \line(from: flood, to: ebb, style: arrow){after six hours}
+  }
+  \caption{The tide, round and round}
+}
+
+Without route: elbow a line goes straight from one object to the other:
+
+\group(width: 60mm, height: 16mm){
+  \ellipse(buoy, x: 0mm, y: 8mm, width: 8mm, height: 8mm, fill: rust)
+  \rectangle(light, x: 52mm, y: 0mm, width: 6mm, height: 12mm, fill: deep)
+  \line(from: buoy, to: light, stroke: (paint: deep, dash: [2pt, 2pt])){two cables}
+}
+}
