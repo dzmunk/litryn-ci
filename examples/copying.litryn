@@ -1,0 +1,30 @@
+-- Copying and pasting: what is copied in a page carries its source beside its plain text. Pasted
+-- in Litryn, here or in another document, its formats, formulas, pictures, lists and tables come
+-- back; pasted anywhere else it is the text. An id this document already has stays where it is and
+-- the pasted copy has none, so what refers to it still finds the first.
+\document(font-size: 11pt, leading: 15pt, size: a5, margin: 18mm)
+
+\paginate(body){
+\heading(tides){The tide table}
+
+High water comes \strong{an hour later} each day, \(h = a \cos t\) at its simplest.
+
+A star \image("resources/star.png", height: 9pt) marks a spring tide.
+
+\list(kind: numbered){
+\item{Read the table.}
+\item(summer){Add \emph{an hour} in summer.}
+\item{Leave on the ebb.}
+}
+
+\table{
+\row{Monday | 06:12}
+\row{Tuesday | 07:04}
+}
+
+\figure{\rectangle(width: 30mm, height: 8mm, fill: (r: 30, g: 90, b: 160))\caption{High water}}
+
+\heading(notes, level: 2){Notes}
+
+Paste here.
+}
