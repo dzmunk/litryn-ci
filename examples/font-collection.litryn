@@ -1,0 +1,14 @@
+-- Font collections (LANGUAGE "Fonts"): one .ttc file holds several faces, and each \font names
+-- its face by index:, counting from 0. Here Tinos Regular is face 0 and Tinos Bold face 1 of one
+-- file. An index past the collection's last face, or any index but 0 on a file of one face, is
+-- refused at the value (3361).
+\font("Tinos", file: "resources/Tinos-Pair.ttc", index: 0)
+\font("Tinos", file: "resources/Tinos-Pair.ttc", index: 1, font-weight: 700)
+\document(leading: 16pt)
+
+\paginate(text, size: a6, margin: 14mm){
+\heading(collection){A font collection}
+
+One file holds both faces of this text. Its regular words are set in the collection's first face,
+and \strong{its strong words in the second}, each named by its index.
+}

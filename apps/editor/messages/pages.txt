@@ -1,0 +1,12 @@
+# Properties › Page: a text flow's page box and a page's numbering.
+
+pages.choose-paper Choose a named paper.
+pages.columns Use a whole number of columns, 1 or more.
+pages.paginate-refused This text flow cannot take that value here.
+pages.numbering-format A page's numbering format is its text and then {n} (or {n:i}, {n:I}, {n:a}, {n:A}, {n:*}), with {{ or }} for a brace, and Start at is a whole number from 1.
+
+# The Page menu: what it does not do on the page.
+pages.margin-text This command needs a header or footer written in this file, with one line of source and matching braces in each field. For several paragraphs, edit on the page or in Source.
+pages.margin-text-none Open a document whose pages compose to give it a header or footer.
+pages.margin-typed This header or footer cannot be edited here. Open the file that contains it and double-click its text, or edit it in Source.
+pages.page-number-shown This page's footer already has a page number. It's written in {owner}.
