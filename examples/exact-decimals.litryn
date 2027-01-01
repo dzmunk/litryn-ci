@@ -1,0 +1,19 @@
+\command(tenths, inputs: (size: 11.5pt)){
+  -- A Lua number meeting a length is the nearest decimal with nine fractional digits, so the
+  -- binary rounding of 0.1 + 0.2 never reaches the page.
+  local exact = (0.1 + 0.2) * inch == 0.3 * inch
+  local third = 1/3 * inch == doc.decimal('0.333333333', 'in')
+  return doc.format({
+      font_size = size,
+      body = (exact and 'Tenths add to exactly 0.3' or 'Unexpected')
+          .. (third and ', and a third is 0.333333333.' or '.'),
+  })
+}
+
+\paginate(text){
+A Lua number becomes the nearest decimal with nine fractional digits when it meets a length, so (0.1 + 0.2) * inch is exactly 0.3in although 0.1 + 0.2 is not 0.3 in Lua, and (180 - 10) / 3 * mm is the same length on every machine. doc.decimal("0.1", "in") reads its digits exactly, the same value as the source spelling 0.1in.
+
+\tenths
+
+\tenths(size: 0.1in + 3pt)
+}
