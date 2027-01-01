@@ -7,7 +7,7 @@ import {
     requireProjectProfile,
     PROJECT_LIMIT,
 } from '../editor/host/project.mjs';
-import { COMPOSITION_FIELD } from '../editor/host/protocol_constants.mjs';
+import { COMPOSITION_FIELD, FRAME_FIELDS } from '../editor/host/protocol_constants.mjs';
 import { compositionWireValue } from '../editor/host/composition_values.mjs';
 export const SDK_VERSION = 1;
 // No byte, offset or count ceiling (DEVELOPMENT "No artificial limits"): shapes are checked, sizes only for safe integers.
@@ -306,11 +306,7 @@ function command(value) {
         if (!value.values || typeof value.values !== 'object' || Array.isArray(value.values))
             fail();
         const names = Object.keys(value.values);
-        if (
-            !names.length ||
-            names.some((k) => !['x', 'y', 'width', 'height', 'inset', 'gutter'].includes(k))
-        )
-            fail();
+        if (!names.length || names.some((k) => !FRAME_FIELDS.includes(k))) fail();
         for (const key of names) {
             const length = value.values[key];
             // A frame's x and y may carry their sign.
