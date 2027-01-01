@@ -1,0 +1,9 @@
+Hyphenation patterns for Welsh (cy), version 1996.
+Copyright (C) 1996 Yannis Haralambous
+Authors: Yannis Haralambous.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-cy.tex is the original source, and upstream/hyph-cy.pat.txt its plain patterns, copied unchanged.
+Litryn's packs/cy.hyph is generated from hyph-cy.pat.txt by tools/compile_hyphenation.py.
+
+Licence: MIT, chosen among those the file offers (MIT, LPPL-1.3c); see LICENSE.
