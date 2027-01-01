@@ -1,0 +1,21 @@
+{
+    "about": "Numbers of the editor modules that break a rule of tools/editor_architecture.mjs; they only fall (docs/EDITOR_APP.md, Enforcement).",
+    "metrics": {"lines":"module longer than 400 lines","function":"longest function over 60 lines","dom":"DOM lookups or markup outside the allowed modules","storage":"localStorage outside state/preferences.ts","writers":"store writers outside main.ts","hooks":"test hooks that are not literals","tips":"the browser's own tooltip set beside the kit's (ui/kit/tooltip.ts)","layer":"value imports against the layer table","cycle":"imports inside an import cycle","colours":"colour literals outside tokens.css","pixels":"raw pixel lengths outside tokens.css","selectors":"classes not prefixed by their component"},
+    "files": {
+        "core/problem_names.ts": {"layer":1},
+        "core/recovery_store.ts": {"function":136},
+        "dependencies.ts": {"lines":814,"function":713,"dom":12},
+        "dom.ts": {"dom":1},
+        "image_repair.ts": {"function":71},
+        "layers_panel.ts": {"lines":1166,"function":1129,"dom":41},
+        "outline_mount.ts": {"dom":2},
+        "outline_panel.ts": {"lines":455,"function":416,"dom":24},
+        "publishing.ts": {"lines":1424,"function":1360,"dom":32},
+        "style.css": {"pixels":5},
+        "testing/text_properties_fixture.ts": {"writers":4},
+        "ui.ts": {"lines":546,"function":481,"dom":27},
+        "ui/dialogs/dependencies.css": {"pixels":2,"selectors":3},
+        "ui/pages/layers.css": {"pixels":6,"selectors":22},
+        "ui/shell/menu_bar.css": {"pixels":1}
+    }
+}

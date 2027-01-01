@@ -1,0 +1,50 @@
+-- A classic recipe page: the dish, a note about it, then the ingredients and the method. Click any
+-- line to type over it; press Enter in a list to add an ingredient or a step.
+\document(size: a5, font-family: "Literata", font-size: 9.5pt, leading: 14pt, space-after: 4pt,
+  margin: (top: 18mm, bottom: 18mm, left: 18mm, right: 18mm))
+\let(ink: (r: 46, g: 40, b: 36), tomato: (r: 178, g: 58, b: 44), muted: (r: 120, g: 110, b: 100))
+
+\style(kicker, font-size: 8pt, caps: all, tracking: 0.25em, color: tomato, align: center,
+  space-after: 4pt)
+\style(dish, font-size: 26pt, leading: 31pt, italic: true, color: ink, align: center, space-after: 6pt)
+\style(facts, font-size: 8.5pt, color: muted, align: center, stroke: (top: (paint: muted,
+  width: 0.4pt), bottom: (paint: muted, width: 0.4pt)), inset: (top: 5pt, bottom: 5pt),
+  space-after: 12pt)
+\style(intro, italic: true, color: ink, space-after: 10pt)
+\style(for: \heading, font-size: 9pt, font-weight: 700, caps: all, tracking: 0.18em, color: tomato,
+  space-before: 10pt, space-after: 6pt)
+\style(for: \list, space-after: 3pt)
+\style(tip, font-size: 9pt, leading: 13pt, italic: true, color: muted, space-before: 10pt)
+
+\paginate(recipe){
+\block(kicker){From Nonna’s kitchen}
+
+\block(dish){Lemon and ricotta pasta}
+
+\block(facts){Serves 4 · Ready in 20 minutes · Vegetarian}
+
+\block(intro){The quickest supper we know, and the one we cook most: bright with lemon, creamy without cream, on the table before the kettle has cooled.}
+
+\heading{Ingredients}
+
+\list{
+\item{400 g spaghetti or linguine}
+\item{250 g ricotta}
+\item{1 unwaxed lemon, zest and juice}
+\item{50 g parmesan, finely grated, plus more to serve}
+\item{A handful of basil leaves}
+\item{Olive oil, salt and black pepper}
+}
+
+\heading{Method}
+
+\list(kind: numbered){
+\item{Cook the pasta in plenty of well-salted boiling water until just tender.}
+\item{Meanwhile, beat the ricotta with the lemon zest, half the juice, the parmesan and a good grind of pepper.}
+\item{Scoop out a mug of the cooking water, then drain the pasta and return it to the pan.}
+\item{Stir in the ricotta mixture with a splash of the water until glossy. Taste, and add more lemon juice or salt.}
+\item{Serve at once, scattered with basil and more parmesan.}
+}
+
+\block(tip){Tip: a handful of peas or spinach can go into the pan for the last minute of cooking.}
+}

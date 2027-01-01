@@ -1,0 +1,76 @@
+{
+    "name": "litryn",
+    "displayName": "Litryn",
+    "description": "Litryn documents: problems and what mends them, completion, hover, go to definition and the outline, from the program litryn.",
+    "version": "0.0.0",
+    "publisher": "litryn",
+    "private": true,
+    "type": "module",
+    "categories": [
+        "Programming Languages"
+    ],
+    "engines": {
+        "vscode": "^1.91.0"
+    },
+    "main": "./extension.cjs",
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": "limited",
+            "description": "The program is the one your own settings name. It runs no Lua and writes no file.",
+            "restrictedConfigurations": [
+                "litryn.path"
+            ]
+        },
+        "virtualWorkspaces": false
+    },
+    "contributes": {
+        "languages": [
+            {
+                "id": "litryn",
+                "aliases": [
+                    "Litryn"
+                ],
+                "extensions": [
+                    ".litryn"
+                ],
+                "configuration": "./language-configuration.json"
+            }
+        ],
+        "grammars": [
+            {
+                "language": "litryn",
+                "scopeName": "text.litryn",
+                "path": "./litryn.tmLanguage.json"
+            }
+        ],
+        "configuration": {
+            "title": "Litryn",
+            "properties": {
+                "litryn.path": {
+                    "type": "string",
+                    "default": "litryn",
+                    "scope": "machine-overridable",
+                    "markdownDescription": "The program `litryn`: its name, where it is on the `PATH`, or its whole path."
+                },
+                "litryn.main": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "window",
+                    "markdownDescription": "The main file of the document that the chapters and libraries you write belong to: its whole path, or from the first open folder. Needed only where more than one document uses them or its file stands above that folder."
+                }
+            }
+        }
+    },
+    "scripts": {
+        "check": "tsc",
+        "build": "node build.mjs",
+        "test": "node test.mjs"
+    },
+    "devDependencies": {
+        "@types/node": "20.19.43",
+        "@types/vscode": "1.91.0",
+        "esbuild": "0.28.2",
+        "typescript": "7.0.2",
+        "vscode-languageclient": "12.0.0"
+    }
+}
