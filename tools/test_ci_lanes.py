@@ -56,10 +56,10 @@ class CiLaneTests(unittest.TestCase):
         loads = [sum(cost[n] for n in p) for p in parts]
         self.assertLessEqual(max(loads) - min(loads), max(cost.values()))
 
-    def test_cost_data_stops_at_the_failed_list(self):
+    def test_cost_data_holds_passed_tests_and_stops_at_the_failed_list(self):
         with tempfile.TemporaryDirectory(prefix="litryn-ci-costs-") as directory:
             path = Path(directory) / "CTestCostData.txt"
-            path.write_text("litryn.a 3 2.5\nlitryn.b c 1 7\nbad\n---\nlitryn.a\n")
+            path.write_text("litryn.a 3 2.5\nlitryn.b c 1 7\nlitryn.d 0 0\nbad\n---\nlitryn.d\n")
             self.assertEqual(ci_lanes.read_costs(path), {"litryn.a": 2.5, "litryn.b c": 7.0})
             self.assertEqual(ci_lanes.read_costs(Path(directory) / "missing"), {})
 

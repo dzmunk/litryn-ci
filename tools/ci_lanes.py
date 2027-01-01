@@ -120,6 +120,7 @@ def scope(args: argparse.Namespace) -> int:
 
 
 def read_costs(path: Path) -> dict[str, float]:
+    """The seconds of each test that has passed: CTest writes 0 for one that never did."""
     costs = {}
     if path.is_file():
         for line in path.read_text().splitlines():
@@ -128,9 +129,11 @@ def read_costs(path: Path) -> dict[str, float]:
             fields = line.rsplit(" ", 2)
             if len(fields) == 3:
                 try:
-                    costs[fields[0]] = float(fields[2])
+                    cost = float(fields[2])
                 except ValueError:
                     continue
+                if cost > 0:
+                    costs[fields[0]] = cost
     return costs
 
 

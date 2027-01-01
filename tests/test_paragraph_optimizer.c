@@ -7392,7 +7392,6 @@ static bool resumed_random_paragraphs(void)
         CHECK(resumed_random_edits(seeds[i], false, false, &ways, &resumes) && resumes);
     CHECK(resumed_random_edits(1067, true, false, &ways, &resumes));
     CHECK(ways != 0);
-    CHECK(resumed_from(0, 24, true));
     printf("PASS paragraphs edited at random: %zu selections came another way, every search as one "
            "from its start\n",
            ways);
@@ -9051,7 +9050,8 @@ static bool harfbuzz_prefix_chains(void)
 #endif
 
 /* The default mode's units, which ctest runs in shards (shard_selected), between the random texts
- * with objects, which take longest, and the variants of the first-line search. */
+ * with objects and the random edits of edged paragraphs, which take longest, and the variants of
+ * the first-line search. */
 static bool (*const suite_cases[])(void) = {
     measured_search,
     equal_score_tie,
@@ -9149,14 +9149,18 @@ static bool (*const suite_cases[])(void) = {
 enum
 {
     OBJECT_UNITS = 3, /* Each twenty random texts with objects. */
+    EDGE_UNITS = 4,   /* Each six paragraphs with edges, edited at random. */
     SUITE_CASES = sizeof(suite_cases) / sizeof(*suite_cases),
-    SUITE_UNITS = OBJECT_UNITS + SUITE_CASES + FIRST_LINE_VARIANTS
+    SUITE_UNITS = OBJECT_UNITS + EDGE_UNITS + SUITE_CASES + FIRST_LINE_VARIANTS
 };
 
 static bool optimizer_suite(shard_selection *selection)
 {
     for (uint64_t i = 0; i < OBJECT_UNITS; ++i)
         if (shard_selected(selection) && !objects_in_text(i, 20, OBJECT_UNITS))
+            return false;
+    for (uint64_t i = 0; i < EDGE_UNITS; ++i)
+        if (shard_selected(selection) && !resumed_from(6 * i, 6, true))
             return false;
     for (size_t i = 0; i < SUITE_CASES; ++i)
         if (shard_selected(selection) && !suite_cases[i]())

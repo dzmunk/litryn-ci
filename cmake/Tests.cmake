@@ -712,10 +712,10 @@ if(LITRYN_BUILD_TESTS)
         set_tests_properties(litryn.paragraph_optimizer_retirement_oracle.shards PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
         add_test(NAME litryn.paragraph_optimizer_desired_sides COMMAND litryn_paragraph_optimizer_tests --capacity-desired)
         set_tests_properties(litryn.paragraph_optimizer_desired_sides PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
-        # The default suite in shards (a sanitized Debug tree takes the whole suite in about 65
-        # minutes, the longest shard in about 20); the check proves the shards take every unit
-        # once.
-        set(LITRYN_SUITE_SHARDS 6)
+        # The default suite in shards (with HarfBuzz a sanitized Debug tree on a hosted machine takes
+        # the whole suite in about three hours, the longest shard in about half an hour); the check
+        # proves the shards take every unit once.
+        set(LITRYN_SUITE_SHARDS 12)
         foreach(shard RANGE 1 ${LITRYN_SUITE_SHARDS})
             add_test(NAME litryn.paragraph_optimizer.${shard}
                 COMMAND litryn_paragraph_optimizer_tests --suite ${shard}/${LITRYN_SUITE_SHARDS})
