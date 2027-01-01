@@ -12,11 +12,12 @@
 // clicked near its middle, which chooses it (a click that chooses nothing fails), and the pointer
 // leaves the page: the shot then differs from the one with nothing chosen only on that object's
 // outline (within half its stroke and one pixel) and on its grips (their boxes and strokes, one
-// pixel more): the side and corner grips, the turn handle and a text frame's outlet; a text frame's
-// edge at rest, drawn as above, gives way to them. The object chosen before keeps the presses in its
-// box where nothing that can be chosen lies above it in paint order: an object beneath it is clicked
-// where it alone is. A click that finds no object the session lists, which the editor then says the
-// document makes itself (its last resort), fails too. argv:
+// pixel more): the side and corner grips, the turn handle, a text frame's outlet and a line's ends
+// and turn; a text frame's edge at rest, drawn as above, gives way to them. The object chosen
+// before keeps the presses in its box where nothing that can be chosen lies above it in paint
+// order: an object beneath it is clicked where it alone is. A click that finds no object the
+// session lists, which the editor then says the document makes itself (its last resort), fails too.
+// argv:
 // worker, browser, route (native or wasm). The journey list runs it in Firefox, on both routes:
 // Chrome squashes the page's own paint into the layer of what stands over the glyph canvases, a
 // layer as large as what the tool draws there, and rasterizes it with that layer, so in Chrome a
@@ -232,7 +233,7 @@ function drawnAt(frameSelector, points) {
 // that `crop` takes. A page is drawn with its box's corner at the device pixel nearest it, and all
 // it holds with it, as Firefox draws one: measured on eight examples whose pages stand from 0.05 to
 // 0.5 of a pixel off one, lines drawn on each page stood where that rule puts them to 0.03 pixel.
-function canvasState(frameSelector, rulerSelectors) {
+function canvasState(frameSelector, rulerSelectors, gripSelector) {
     const f = document.querySelector(frameSelector),
         w = f.contentWindow,
         d = w.document;
@@ -384,17 +385,17 @@ function canvasState(frameSelector, rulerSelectors) {
                         closed: true,
                         stroke: stroke(e),
                     };
+                // Round its corners and curves: a point of it every other pixel.
                 const length = e.getTotalLength(),
                     at = toView(e),
-                    a = e.getPointAtLength(0),
-                    b = e.getPointAtLength(length);
-                return { points: [at(a.x, a.y), at(b.x, b.y)], closed: false, stroke: stroke(e) };
+                    pieces = Math.max(1, Math.ceil((length * scaleOf(e)) / 2));
+                const points = Array.from({ length: pieces + 1 }, (_, i) => {
+                    const { x, y } = e.getPointAtLength((length * i) / pieces);
+                    return at(x, y);
+                });
+                return { points, closed: false, stroke: stroke(e) };
             }),
-        grips: [
-            ...chosenLayer.querySelectorAll(
-                '[data-grip], [data-publishing-resize], [data-publishing-outlet], [data-publishing-turn]',
-            ),
-        ]
+        grips: [...chosenLayer.querySelectorAll(gripSelector)]
             .filter((e) => shown(e) || e.localName === 'circle')
             .map((e) => {
                 if (e.localName === 'circle') {
@@ -429,6 +430,8 @@ function canvasState(frameSelector, rulerSelectors) {
         pending: !!w.litrynPreview?.pendingPages?.(),
         guides,
         frames,
+        // The labels of lines: each has a guide, and its line's handle in place of its own.
+        labels: d.querySelectorAll('[data-publishing-line-part="label"]').length,
         rulers,
         chosen,
         pressed: [...d.querySelectorAll(pressable)].filter(
@@ -445,7 +448,7 @@ function canvasState(frameSelector, rulerSelectors) {
 // takes (not one of its grips or its outlet, which resize, turn or thread, nor the box of the object
 // chosen, which keeps a press there unless this one is painted above it: the handles stand in page
 // and paint order).
-function candidates(frameSelector, wanted) {
+function candidates(frameSelector, wanted, gripSelector) {
     const f = document.querySelector(frameSelector),
         d = f.contentDocument;
     const [vw, vh] = [d.documentElement.clientWidth, d.documentElement.clientHeight];
@@ -510,13 +513,7 @@ function candidates(frameSelector, wanted) {
             const [x, y] = [Math.round(left + px), Math.round(top + py)];
             if (below && keeps(x - left, y - top)) continue;
             const under = d.elementFromPoint(x - left, y - top);
-            if (
-                under &&
-                layer.contains(under) &&
-                !under.closest(
-                    '[data-grip], [data-publishing-resize], [data-publishing-outlet], [data-publishing-turn]',
-                )
-            ) {
+            if (under && layer.contains(under) && !under.closest(gripSelector)) {
                 found.set(kind, {
                     kind,
                     key:
@@ -535,6 +532,14 @@ function candidates(frameSelector, wanted) {
 
 // The kinds of object chosen, one of each in view: a group last, as choosing it shows the handles
 // of what it holds.
+// What a chosen object is resized, turned, threaded and, a line, led elsewhere by.
+const GRIPS = [
+    '[data-grip]',
+    '[data-publishing-resize]',
+    '[data-publishing-outlet]',
+    '[data-publishing-turn]',
+    '[data-publishing-line-part]:not([data-publishing-line-part="label"])',
+].join();
 const KINDS = ['text frame', 'shape', 'line', 'picture', 'object in text', 'group'];
 // What a press on something painted that the session lists nothing for says (canvas.made-by-document).
 const LAST_RESORT = 'The document makes this object itself.';
@@ -544,11 +549,12 @@ try {
     await withEditorBrowser(browser, async (b) => {
         const frame = jsHook('preview.frame');
         const strips = JSON.stringify([hook('canvas.ruler-top'), hook('canvas.ruler-left')]);
-        const read = () => b.evaluate(`(${canvasState.toString()})(${frame},${strips})`);
+        const grips = JSON.stringify(GRIPS);
+        const read = () => b.evaluate(`(${canvasState.toString()})(${frame},${strips},${grips})`);
         const there = (points) =>
             b.evaluate(`(${drawnAt.toString()})(${frame}, ${JSON.stringify(points)})`);
         const pick = (kind) =>
-            b.evaluate(`(${candidates.toString()})(${frame}, ${JSON.stringify(kind)})`);
+            b.evaluate(`(${candidates.toString()})(${frame}, ${JSON.stringify(kind)}, ${grips})`);
         const click = async (selector) => {
             await b.reveal(selector);
             await b.clickElement(selector);
@@ -688,13 +694,18 @@ try {
                     s.veiled &&
                     !s.pressed &&
                     !s.caret &&
-                    s.frames.length >= text.guides.length,
+                    s.frames.length + s.labels >= text.guides.length,
             );
             const bShot = await shoot(`${tag}-select`, selecting.view);
             const quiet = allowance(bShot.width, bShot.height);
             // Each text frame's own box, as its guide draws it, is the box its handle draws.
+            let labels = selecting.labels;
             for (const guide of text.guides) {
                 const handle = selecting.frames.find((f) => f.id === guide.id);
+                if (!handle && labels-- > 0) {
+                    quiet.band(guide.corners, guide.stroke); // Gone with the Text tool.
+                    continue;
+                }
                 if (!handle) {
                     failures.push(`${label}: text frame ${guide.id} has a guide and no handle`);
                     continue;

@@ -3299,9 +3299,32 @@ static litryn_editor_session *session_open(litryn_allocator a, litryn_u64 id,
     return s;
 }
 
+/* Filled memory (test_allocator_filled), and how many blocks of it are held. */
+typedef struct held_memory
+{
+    litryn_allocator of;
+    size_t blocks;
+} held_memory;
+
+static void *held_allocate(void *user, size_t size, size_t alignment)
+{
+    held_memory *m = user;
+    void *memory = NULL;
+    m->blocks += litryn_allocate(m->of, size, alignment, &memory) == LITRYN_OK;
+    return memory;
+}
+
+static void held_deallocate(void *user, void *memory, size_t size, size_t alignment)
+{
+    held_memory *m = user;
+    m->blocks -= memory != NULL;
+    litryn_deallocate(m->of, memory, size, alignment);
+}
+
 /* The session under test with the text it should hold and the texts Undo and Redo go to. */
 typedef struct subject
 {
+    held_memory memory; /* Its session's. */
     litryn_live_native_policy native;
     litryn_live_policy policy;
     litryn_editor_session *s;
@@ -3345,16 +3368,20 @@ static void session_trusts(litryn_editor_session *s, litryn_u64 *sequence)
 
 static void subject_open(subject *t, const text *source, bool verify, bool trusts)
 {
-    *t = (subject){.native = session_native, .trusts = trusts, .now = text_copy(source)};
+    *t = (subject){.memory.of = test_allocator_filled(false),
+                   .native = session_native,
+                   .trusts = trusts,
+                   .now = text_copy(source)};
+    const litryn_allocator memory = {&t->memory, held_allocate, held_deallocate};
     t->native.reuse_plans = t->native.update_sections = true;
     t->native.queries = LITRYN_PUBLICATION_QUERIES_ELSEWHERE;
     t->native.glyph_runs = true;
     t->native.publication_reuse =
         verify ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
-    t->native.retention_allocator = test_allocator_filled(false);
+    t->native.retention_allocator = memory;
     t->policy = session_policy();
     t->policy.native = &t->native;
-    t->s = session_open(test_allocator_filled(false), 8, &t->policy, source);
+    t->s = session_open(memory, 8, &t->policy, source);
     if (trusts)
     {
         session_trusts(t->s, &t->sequence);
@@ -3373,6 +3400,7 @@ static void texts_free(text *texts, size_t *count)
 static void subject_close(subject *t)
 {
     litryn_editor_session_destroy(t->s);
+    CHECK(!t->memory.blocks); /* A session closed after its edits holds nothing. */
     texts_free(t->undo, &t->undos);
     texts_free(t->redo, &t->redos);
     text_free(&t->now);

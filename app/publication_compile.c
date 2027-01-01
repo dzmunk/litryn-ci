@@ -431,10 +431,10 @@ static litryn_result refit(litryn_allocator allocator, const litryn_publication_
     return r;
 }
 
-/* One composition with the graph at `at`, `built` when that is it (borrowed: a kept composition's
- * *out holds it), else one built here. Exact: it is *out, and `at` is the report's. Otherwise
- * nothing of it survives but, *estimated, what its placement showed the flows to be instead, in
- * *shown, which is the caller's. */
+/* One composition with the graph at `at`, `built` when that is it, else one built here, which may
+ * be the very graph `minimum` reads. Exact: it is *out, one more holder of its graph, and `at` is
+ * the report's. Otherwise nothing of it survives but, *estimated, what its placement showed the
+ * flows to be instead, in *shown, which is the caller's. */
 static litryn_result
 speculate_at(litryn_allocator allocator, const litryn_publication_compile_request *q,
              const litryn_document_request *minimum, litryn_document_semantics *semantics,
@@ -444,7 +444,8 @@ speculate_at(litryn_allocator allocator, const litryn_publication_compile_reques
 {
     *exact = false;
     *estimated = false;
-    litryn_publishing_report resolved = {.outcome = LITRYN_PUBLISHING_READY, .result = built};
+    litryn_publishing_report resolved = {.outcome = LITRYN_PUBLISHING_READY,
+                                         .result = built ? litryn_publishing_retain(built) : NULL};
     litryn_result r = built ? LITRYN_OK : flow_graph(allocator, q, minimum, at, &resolved);
     litryn_native_publication *publication = NULL;
     /* Seeded with what the graph is at, which each story composed here replaces with its own. */
@@ -517,10 +518,7 @@ speculate_at(litryn_allocator allocator, const litryn_publication_compile_reques
     }
     litryn_native_flow_report_release(&flow);
     litryn_native_publication_destroy(publication);
-    if (!built)
-    {
-        litryn_publishing_report_destroy(&resolved);
-    }
+    litryn_publishing_report_destroy(&resolved);
     litryn_native_publication_report_release(&report->produced);
     report->produced = (litryn_native_publication_report){0};
     return r;
@@ -558,8 +556,7 @@ enum
  * discarded and the ordinary route runs, with nothing from these attempts surviving; except
  * that under verify a failure is the oracle's refusal and is returned in *failed. `graph` is the
  * minimum graph's view, or the view of `built`, the graph at the last ready counts
- * (litryn_publication_compile_expected), which the first attempt then composes with (borrowed: a
- * kept composition's *out holds it). */
+ * (litryn_publication_compile_expected), which the first attempt then composes with. */
 static bool speculate(litryn_allocator allocator, const litryn_publication_compile_request *q,
                       const litryn_document_request *minimum, const litryn_publishing_view *graph,
                       litryn_document_semantics *semantics, litryn_publishing *built,
@@ -619,10 +616,6 @@ static bool speculate(litryn_allocator allocator, const litryn_publication_compi
     if (fitted)
     {
         litryn_deallocate(allocator, fitted, at.grown_count * sizeof(*fitted), _Alignof(int64_t));
-    }
-    if (exact && out->graph == own.result)
-    {
-        own.result = NULL; /* What was kept holds it. */
     }
     litryn_publishing_report_destroy(&own);
     if (r != LITRYN_OK && q->pages == LITRYN_PUBLICATION_REUSE_VERIFY)
@@ -823,7 +816,7 @@ static litryn_result counted_verify(litryn_allocator allocator,
 }
 
 /* The speculation with the caller's graph at the last ready counts (`built`, borrowed), standing
- * for the minimum graph: true when its composition is kept, as *out, which then owns the graph.
+ * for the minimum graph: true when its composition is kept, as *out, which holds its graph.
  * What its text's calls make is collected on it, the same at any counts. Pictures they draw are
  * read by a graph of their own: none is then tried here, and report->drew says so. Under verify
  * the minimum graph is built as well, and a difference in what the route reads of it is the
@@ -923,10 +916,7 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
     const bool counted = built && left.counted && !wraps;
     if (counted && speculate_counted(allocator, q, &document, built, out, report, &failed))
     {
-        if (out->graph != built)
-        {
-            litryn_publishing_destroy(built);
-        }
+        litryn_publishing_destroy(built);
         return LITRYN_OK;
     }
     litryn_publishing_report minimum = {0};

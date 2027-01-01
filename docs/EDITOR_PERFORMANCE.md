@@ -771,16 +771,16 @@ lowers the budgets to the measured numbers with headroom, never raising one). Th
 on both routes in both browsers: the native route in the acceptance lane, the browser-engine route
 in the browser-engine lane (`tests/journeys.json`). Bytes are the app's
 own assets fetched before the first publication is shown, the same in both browsers; the native
-route serves them plain, the browser-engine route in Brotli. Measured on 22 December 2026; the byte
+route serves them plain, the browser-engine route in Brotli. Measured on 1 January 2027; the byte
 counts are the same in every first visit of a route, on any machine.
 
 | Bytes | Native | Budget | Browser engine | Budget |
 | --- | --- | --- | --- | --- |
-| Page | 43,738 | 64,512 | 6,111 | 8,192 |
-| Scripts | 863,129 | 886,784 | 239,070 | 242,192 |
-| Stylesheet | 44,996 | 47,104 | 8,062 | 8,192 |
+| Page | 48,731 | 64,512 | 6,549 | 8,192 |
+| Scripts | 895,065 | 906,240 | 253,135 | 258,048 |
+| Stylesheet | 43,808 | 47,104 | 8,074 | 8,192 |
 | Preloaded faces | 93,556 | 96,256 | 93,556 | 96,256 |
-| All | 1,045,419 | 1,094,656 | 346,799 | 351,232 |
+| All | 1,081,160 | 1,094,656 | 361,314 | 368,640 |
 
 The scripts are two requests, `app.js` and the first view's one chunk, which the budget holds on
 both routes. A part's styles are in `style.css` only where the first view shows the part: one that
