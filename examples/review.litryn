@@ -1,0 +1,12 @@
+\document(margin: 24mm, font-size: 12pt, leading: 16pt)
+\style(for: \heading, color: #0c5658)
+
+\paginate{
+\title{Canal Street workshop}
+
+\heading{Opening hours}
+Open Monday from 10 to 4. Use the blue door beside the bridge.
+
+\heading{Borrow a tool}
+Bring your library card. Return tools to the desk before closing.
+}
