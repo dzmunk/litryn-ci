@@ -37,19 +37,14 @@ function acting(at: ProblemRows): ListActions {
 }
 
 /** What lists problems in `host`, which `scroller` scrolls, once the part that shows them has
- * loaded; null where it cannot. What lists them is done once those in view are drawn, and marks
- * `host` as listing until then (export.css). */
+ * loaded; null where it cannot. What lists them is done once those in view are drawn. */
 export function problemLister(at: ProblemRows, host: HTMLElement, scroller: HTMLElement) {
     let list: ProblemList | undefined;
     return async () => {
         const loaded = await parts().catch(() => null);
         if (!loaded) return null;
         const shown = (list ??= new loaded.ProblemList(host, scroller));
-        return async (listed: readonly Problem[]) => {
-            host.dataset.listing = '';
-            await shown.show(listed, acting(at));
-            delete host.dataset.listing;
-        };
+        return (listed: readonly Problem[]) => shown.show(listed, acting(at));
     };
 }
 

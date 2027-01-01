@@ -482,7 +482,7 @@ def same_ops(actual, expected):
     assert len(actual) == len(expected), ("paint instruction count", len(actual), len(expected))
 
 
-def compare_paint(content, paper, graphic_index, spots):
+def compare_paint(content, paper, pictures, spots):
     view = [Fraction(x) for x in paper.attrib["viewBox"].split()]
     # The page's black is the built-in one, K100 (LANGUAGE §5).
     expected = [
@@ -507,7 +507,7 @@ def compare_paint(content, paper, graphic_index, spots):
     strokes = []
 
     def walk(nodes):
-        nonlocal expected, graphic_index, text_overprints
+        nonlocal expected, text_overprints
         for node in nodes:
             tag = node.tag.split("}")[-1]
             if tag == "rect" and node.attrib.get("class") == "paper":
@@ -517,6 +517,8 @@ def compare_paint(content, paper, graphic_index, spots):
                 text_overprints |= node.attrib.get("fill") is None or (ink or "").endswith(" black")
             elif tag == "svg" and "data-image" in node.attrib:
                 image = node.find("{http://www.w3.org/2000/svg}image")
+                # A picture has one number however often it stands: by its file's digest.
+                picture = node.attrib["data-image"].split()[2]
                 box = [Fraction(node.attrib[k]) for k in ["x", "y", "width", "height"]]
                 x, y, width, height = [
                     Fraction(image.attrib[k]) for k in ["x", "y", "width", "height"]
@@ -535,12 +537,11 @@ def compare_paint(content, paper, graphic_index, spots):
                         x,
                         y + height,
                         "cm",
-                        f"/im{graphic_index}",
+                        f"/im{pictures.setdefault(picture, len(pictures))}",
                         "Do",
                         "Q",
                     ]
                 )
-                graphic_index += 1
             elif tag == "path" and "data-text-stroke" in node.attrib:
                 outlines_well_formed(paths(node.attrib["d"], True))
                 strokes.append(pen_ops(node, "data-ink", spots))
@@ -633,7 +634,6 @@ def compare_paint(content, paper, graphic_index, spots):
                         # A filled outline is non-zero: `f`, never `f*`.
                         expected += ["f"]
                     expected += ["Q"]
-                    graphic_index += 1
                     continue
                 assert drawing[1][0] == "L"
                 if line:
@@ -646,7 +646,6 @@ def compare_paint(content, paper, graphic_index, spots):
                     right, bottom = drawing[2][1]
                     expected += list(start) + [right - start[0], bottom - start[1], "re", "f"]
                 expected += ["Q"]
-                graphic_index += 1
             elif tag == "clipPath":
                 # A group's clip outline, drawn where the group that names it opens.
                 outline = node.find("{http://www.w3.org/2000/svg}path")
@@ -664,10 +663,7 @@ def compare_paint(content, paper, graphic_index, spots):
                     for op, values in paths(d, True):
                         expected += list(values) + [{"M": "m", "L": "l", "C": "c", "Z": "h"}[op]]
                     expected += ["W", "n"]
-                # A scope is a graphic record where it opens and another where it closes.
-                graphic_index += 1
                 walk(node)
-                graphic_index += 1
                 expected += ["Q"]
             else:
                 raise AssertionError(("unexpected native paint element", tag))
@@ -685,7 +681,7 @@ def compare_paint(content, paper, graphic_index, spots):
 
     for got, want in zip(sorted(pens, key=near), sorted(strokes, key=near)):
         same_ops(got, want)
-    return graphic_index, "/ov" in expected or text_overprints
+    return "/ov" in expected or text_overprints
 
 
 # The rounded rectangles each scene draws (LANGUAGE §5), as its source writes them: a box in
@@ -1137,7 +1133,7 @@ def verify(prefix, label):
     sections = root.findall("section")
     assert len(pages) == len(sections) == (2 if label == "text" else 1)
     glyph_count = 0
-    graphic_index = 0
+    numbers = {}
     overprints = False
     for index, (record, section) in enumerate(zip(pages, sections), 1):
         content_id = int(re.search(rb"/Contents ([0-9]+) 0 R", record)[1])
@@ -1188,8 +1184,7 @@ def verify(prefix, label):
         # The PDF numbers outlines as the standalone SVG does; bleed differs only there.
         for use in paper.iter("{http://www.w3.org/2000/svg}use"):
             use.attrib["href"] = ordinal[use.attrib["href"]]
-        graphic_index, overprinted = compare_paint(content, paper, graphic_index, spots)
-        overprints = overprints or overprinted
+        overprints = compare_paint(content, paper, numbers, spots) or overprints
         # Every glyph the SVG uses, where the PDF shows one, to a millionth of an inch: compared in
         # place order, as reading order may show a line's glyphs in another.
         uses = [

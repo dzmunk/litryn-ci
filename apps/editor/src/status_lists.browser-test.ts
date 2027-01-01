@@ -154,6 +154,37 @@ test('of many problems, those near the view are drawn, and those in it given the
     await until(() => items()[0] && lineOf(items()[0]!) === 'Line 1', 'the first again');
 });
 
+test('what stands under the problems is shown once they are drawn, where it stays', async (root) => {
+    const { pane, ports, show, items } = setup(root, 2);
+    const ask = ports.queryProblems;
+    let tell = () => {};
+    const told = new Promise<void>((resolve) => (tell = resolve));
+    ports.queryProblems = async (...asked) => (await told, ask(...asked));
+    const button = document.createElement('button');
+    pane.append(button);
+    const shown = () => getComputedStyle(button).visibility === 'visible',
+        top = () => button.getBoundingClientRect().top;
+    show();
+    pane.hidden = false;
+    await frames();
+    await frames();
+    assert.ok(!shown(), 'not while the problems are asked about');
+    tell();
+    await until(shown, 'it is shown');
+    assert.equal(items().length, 2, 'with the problems drawn');
+    const at = top();
+    await frames();
+    await frames();
+    assert.equal(top(), at, 'it stays where it came');
+    // Seen again, its rows gone while it was closed.
+    pane.hidden = true;
+    await until(() => !items().length, 'the closed list drops its rows');
+    pane.hidden = false;
+    assert.ok(!shown(), 'nor at once when it opens again');
+    await until(shown, 'it is shown again');
+    assert.equal(items().length, 2, 'with its problems again');
+});
+
 test('the rows of problems that stay are kept and moved while the source changes', async (root) => {
     const { pane, view, told, mended, ports, next, show, items, fixes } = setup(root, 40);
     pane.hidden = false;

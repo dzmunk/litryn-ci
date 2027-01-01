@@ -47,7 +47,9 @@ export class ProblemList {
     private readonly blocks: Block[] = [];
     private readonly byList = new WeakMap<Element, Block>();
     private readonly watch: IntersectionObserver;
-    /** The first blocks in view are drawn. */
+    /** Nothing of the list is drawn since it came into view. */
+    private unseen = true;
+    /** What waits until something is. */
     private drawn = () => {};
 
     /** Lists problems in `host`, which `scroller` scrolls. */
@@ -62,7 +64,8 @@ export class ProblemList {
     }
 
     /** Lists `problems`, which `acts` acts on. Those shown stay, as they were last told of, until
-     * they are again. Done once those in view are drawn. */
+     * they are again. Done once those in view are drawn; until then `host` says that it is listing
+     * (`data-listing`), for what stands with it moves while they come. */
     show(problems: readonly Problem[], acts: ListActions): Promise<void> {
         this.problems = problems;
         this.acts = acts;
@@ -85,8 +88,14 @@ export class ProblemList {
                     return was ? [{ problem, details: was.details, acts }] : [];
                 }),
             );
-        if (near.length || !count) return this.describe(near);
-        return new Promise((drawn) => (this.drawn = drawn));
+        void this.describe(near);
+        if (this.mark()) return new Promise((drawn) => (this.drawn = drawn));
+        return Promise.resolve();
+    }
+
+    /** Says on `host` whether it is listing. */
+    private mark() {
+        return this.host.toggleAttribute('data-listing', this.unseen && this.blocks.length > 0);
     }
 
     private add() {
@@ -121,12 +130,17 @@ export class ProblemList {
         if (!acts || !blocks.length) return;
         // Without an answer (the source changes, the host is gone) the rows stand as they are.
         const told = await acts.details(asked.flat()).catch(() => null);
-        if (!told || problems !== this.problems || acts !== this.acts) return;
+        if (problems !== this.problems || acts !== this.acts) return;
         let at = 0;
         blocks.forEach((block, i) => {
+            if (!told) return;
             const rows = asked[i]!.map((problem) => ({ problem, details: told[at++]!, acts }));
             if (block.near) this.draw(block, rows);
         });
+        if (!blocks.some(({ near }) => near)) return;
+        this.unseen = false;
+        this.mark();
+        this.drawn();
     }
 
     private seen(entries: readonly IntersectionObserverEntry[]) {
@@ -138,12 +152,14 @@ export class ProblemList {
             if (isIntersecting) come.push(block);
             else if (!block.near && block.rows.length) this.leave(block, boundingClientRect.height);
         }
-        if (come.length) void this.describe(come).then(() => this.drawn());
+        void this.describe(come);
     }
 
     /** `block` keeps the height it had, unless the whole list is out of sight. */
     private leave(block: Block, height: number) {
         if (height) setHeight(block.list, height / block.rows.length);
+        else this.unseen = true;
         this.draw(block, []);
+        this.mark();
     }
 }

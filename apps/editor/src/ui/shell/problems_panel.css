@@ -19,3 +19,7 @@
     margin: 0;
     white-space: pre-wrap;
 }
+/* Shown once its problems are drawn: the rows and buttons round them would move while they come. */
+#problems:not(:focus-within):has([data-listing]) > * {
+    visibility: hidden;
+}
