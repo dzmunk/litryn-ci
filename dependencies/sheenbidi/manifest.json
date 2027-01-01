@@ -1,0 +1,939 @@
+{
+  "version": "3.0.0",
+  "tag": "v3.0.0",
+  "commit": "cfe430e7375a7845b679adae9d51dac6deaa8858",
+  "license": "Apache-2.0",
+  "unicode": "18.0.0",
+  "upstream_unicode": "17.0.0",
+  "litryn_patch": "unicode-18.0.0",
+  "uax9_revision": 52,
+  "uax24_unicode": "18.0.0",
+  "files": [
+    {
+      "path": "Headers/SheenBidi/SBAlgorithm.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "4a20df385c4274ea7f9c065e6a509615c784554a28b1d6cb765ff4859ef920ed"
+    },
+    {
+      "path": "Headers/SheenBidi/SBAllocator.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "babf97cce84bfe5305e53802311c57f58a6f48b957b1f61dbde69e898d1af941"
+    },
+    {
+      "path": "Headers/SheenBidi/SBAttributeInfo.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "b62635e3365c41ce6393f4c09c86f69dc230dc945a846a50ad4a1e00deab8fc8"
+    },
+    {
+      "path": "Headers/SheenBidi/SBAttributeList.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "325aefc4fd318ebe183dd3527f07cf095f7c5d9bf2fe27cdbd6360c4bf784d97"
+    },
+    {
+      "path": "Headers/SheenBidi/SBAttributeRegistry.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "0b314620c9cacde7ece0b18ea7ac2349e4e5ae7e5957bc0b44f094aa2493afb1"
+    },
+    {
+      "path": "Headers/SheenBidi/SBBase.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "377ead469704564097a54c65fd74f7c50ec678ed9d30fd187e344f576e024be4"
+    },
+    {
+      "path": "Headers/SheenBidi/SBBidiType.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "f5686674559043dbca3f71d80692a18dca819778f6fa07ff3224df29b0a153e5"
+    },
+    {
+      "path": "Headers/SheenBidi/SBCodepoint.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "0510b35d7ddbcc206ddfce5fd5b2a14a077acbdd2ea9687cab25e983ec6cf084"
+    },
+    {
+      "path": "Headers/SheenBidi/SBCodepointSequence.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "d9cd1b843609b83861b8cb72d09f947a654a8590d292ae900421d6c38d288ca0"
+    },
+    {
+      "path": "Headers/SheenBidi/SBConfig.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "4879a705a9f1c35f46d6389e00f332f228c6371948dd670cfd333c7938acc087"
+    },
+    {
+      "path": "Headers/SheenBidi/SBGeneralCategory.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "f7b88fb7b2d983d0b932b022d9649c8ae237322c47f2e38267269c5aab97aec3"
+    },
+    {
+      "path": "Headers/SheenBidi/SBLine.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "b1bb40f0ccd36f33ae4dbefe53e93600b96812d523fc50054b6574df1e3c7250"
+    },
+    {
+      "path": "Headers/SheenBidi/SBMirrorLocator.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "a86ff4c1f87142c929b82a15a0fd1143042c2c19146dbfaeac2bfcf7de2d68ba"
+    },
+    {
+      "path": "Headers/SheenBidi/SBParagraph.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "1e1470c1f0b73a39765af02df564ad12b2541c4d0d50328ac7880d97c96a93a3"
+    },
+    {
+      "path": "Headers/SheenBidi/SBRun.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "4307649a69345fff3eca219ed60e3806128273c58d424b2ec8a524e7e6d9f7f4"
+    },
+    {
+      "path": "Headers/SheenBidi/SBScript.h",
+      "classification": "LITRYN PATCH",
+      "upstream_sha256": "e9ef9bf62715ac0057fe7978f048d8195b40926640ffd78d271c50606c2b14ac"
+    },
+    {
+      "path": "Headers/SheenBidi/SBScriptLocator.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "1f239a2dd29411355200eee502604295a82e73cb6a6915c6ff1c318ef7c32f51"
+    },
+    {
+      "path": "Headers/SheenBidi/SBText.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "d0b0ee58ff028268cafabcafc67c49ecdcc3a17c9cd536a2fb0d3fdf5645e071"
+    },
+    {
+      "path": "Headers/SheenBidi/SBTextConfig.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "b5e3749a305a0502c94bfa2e54142434ff50e8ee1c1874fd3e6b3521e7cf2bfe"
+    },
+    {
+      "path": "Headers/SheenBidi/SBTextIterators.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "3fcc96283e34f030de4acd953ec4eb455b98db895f2179fdef827c224b22353d"
+    },
+    {
+      "path": "Headers/SheenBidi/SBTextType.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "48ee6ff92709aaaaab798db886936882b374c07642c5fe6486df3a40067e3107"
+    },
+    {
+      "path": "Headers/SheenBidi/SBVersion.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "53631523a4d47ecdee97f5309df6024fcf943e7ef4312cc9ea30df37cce8b489"
+    },
+    {
+      "path": "Headers/SheenBidi/SheenBidi.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "44a644a72edf2300838d32c3e32aa14a7cb66b584fb9da643b8311aa21991cbe"
+    },
+    {
+      "path": "LICENSE",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "Source/API/SBAlgorithm.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "1c92ab90d2e4ab56be4ddaea65b7ff731e49b1d533f8f9955e2b77355b9833e6"
+    },
+    {
+      "path": "Source/API/SBAlgorithm.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "9655de8ccb0ddaef4867e62f7827e7c4c1ce33b072d5dc6ad484d96aef00a8df"
+    },
+    {
+      "path": "Source/API/SBAllocator.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "d4631e0f2edff1e06f3b54b356e008e52098991148b95874c97b7d61c616709f"
+    },
+    {
+      "path": "Source/API/SBAllocator.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "3fb56f067246b9e30b6b4d9b3cdf6e4f6986d1f49e3be8a17f3249e28bff8d4e"
+    },
+    {
+      "path": "Source/API/SBAssert.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "c46f509445555b650c36473ab5308c0b3441962347ba356ae08dbe8d3c6a0c28"
+    },
+    {
+      "path": "Source/API/SBAttributeInfo.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "1326d9499760020a9ac3629b10259ff52c39acc5870c90e0719fd2acfbb7d8c3"
+    },
+    {
+      "path": "Source/API/SBAttributeList.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "3b5f72d3917f3b625de09ee1253542d32124dc548d5605feecaa096109a05816"
+    },
+    {
+      "path": "Source/API/SBAttributeList.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "023cbe58292db3f4c54681bf81e7ea31e38b902a1e6cbc6e255347a40e4a30c7"
+    },
+    {
+      "path": "Source/API/SBAttributeRegistry.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "a95b9d9e664e217458ba7a5e9c955717c725cf97c4dc148f0ca6221f12df5e3b"
+    },
+    {
+      "path": "Source/API/SBAttributeRegistry.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "77c354b7e71b92b5c2f200b86d792ef694e939fc18e4872b60f5f34aa3d48593"
+    },
+    {
+      "path": "Source/API/SBBase.c",
+      "classification": "LITRYN PATCH",
+      "upstream_sha256": "ba5431141e3e945870130819a1a97e69f6b82d0bb9639140fcbe67bce4df96be"
+    },
+    {
+      "path": "Source/API/SBBase.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "ee08120ecb6bda5cdca1436aff811b982c7cab73d79d0b921ce9679c09b33d0b"
+    },
+    {
+      "path": "Source/API/SBCodepoint.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "d2dd1b551c9a99b9f2478a5207046ef343e5cdd91984e7efffeb5afca18d4000"
+    },
+    {
+      "path": "Source/API/SBCodepoint.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "224ab384da012cbedeb9aa8e1a055962631c0b6af7d6cf5e44da36bd02676d90"
+    },
+    {
+      "path": "Source/API/SBCodepointSequence.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "ac0b309d2ca25581358f4293b3056349b5a49eea81258cbeeabcb36397d173cd"
+    },
+    {
+      "path": "Source/API/SBCodepointSequence.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "89180e3dfa96e7f6449b9f9e6737a156372bff4ae16df1554a79e2181be0b8eb"
+    },
+    {
+      "path": "Source/API/SBLine.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "20427edc4c1809956590eb10898d916d12bd88685722fa61ff46847bee42bea9"
+    },
+    {
+      "path": "Source/API/SBLine.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "9c4135414cb22f290dfd06e1c68ed64e3fa297a61d554487888a6350b02a9a95"
+    },
+    {
+      "path": "Source/API/SBLog.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "e5f4ba49b04e7c98c0cacd2549af0ce8599bf1be6282dfd2c87b046cbf196a16"
+    },
+    {
+      "path": "Source/API/SBLog.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "db0ab146971e4c722478264d4c79947dfdb1a56afd0037780078f347ba885250"
+    },
+    {
+      "path": "Source/API/SBMirrorLocator.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "0ae902ccc1fc40b290a6e256c60de41fe8f726d5107b1a857c6a661067d2b403"
+    },
+    {
+      "path": "Source/API/SBMirrorLocator.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "7cbcc24728d8c5a47f1e1a37ae1b3300b4bd26e5c3624b3a0d565fb4e6160d7c"
+    },
+    {
+      "path": "Source/API/SBParagraph.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "c536dd9e8df486a9b91125baffaa39bbe395c6c952a64c8be0aa1f3b17386791"
+    },
+    {
+      "path": "Source/API/SBParagraph.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "f53af4c4cdcf0e305a02f7e39f8e61d236b852c93118f8d5e040f732ca3d63c0"
+    },
+    {
+      "path": "Source/API/SBScriptLocator.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "464304369575312d9991abc44f4a312e343f452b56e1f204a310b797b1855088"
+    },
+    {
+      "path": "Source/API/SBScriptLocator.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "6bf89e95d9df604b1768c1ddcdee2184ed831b6ab955fbd95ff559c2256cc4c3"
+    },
+    {
+      "path": "Source/API/SBText.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "b1b63a787bc616b2bb5d593d338317c988444ddbeb8d2007943bd0d5a6bd8e22"
+    },
+    {
+      "path": "Source/API/SBText.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "d52cc3266cbc5c068d13567dde2aca9d7585e2859032075217957e43a237b7c6"
+    },
+    {
+      "path": "Source/API/SBTextConfig.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "8ebc3c2debe765e7ace33115ef5517df76c1f6f1f83124ba237e66ecd0aa1f47"
+    },
+    {
+      "path": "Source/API/SBTextConfig.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "4cdef53fc7c8658fb49cdddc1e965211f44cea06d0b42fd0fbd893c29ff26157"
+    },
+    {
+      "path": "Source/API/SBTextIterators.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "8bd6e4f5d9ea38cd1c9a4dda07e71781a89053a09f2e1b6b453eb122c6dbcf2b"
+    },
+    {
+      "path": "Source/API/SBTextIterators.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "0a2d7b6a01e84552e3dc726b03bdc9a558d942996f82ba22d7edf67fb236c65f"
+    },
+    {
+      "path": "Source/Core/AtomicFlag.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "ae81ea8c856476be88424c50b8d8881b3d3a54f42041a060b303591eceacb2e3"
+    },
+    {
+      "path": "Source/Core/AtomicPointer.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "added9bf90b0567dc6223540cf43dfde61dc7cfd74a1dfe7680d56e28c7b76ad"
+    },
+    {
+      "path": "Source/Core/AtomicUInt.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "d28d4de3b6e6f0787bca036633b2fca2155e9045b8ce8c89ea44102342935c4c"
+    },
+    {
+      "path": "Source/Core/List.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "559c1cb2711199b3b4559277fe0fef01fd06a889710b56eacee6c8447970d950"
+    },
+    {
+      "path": "Source/Core/List.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "e0b1e54154503ae866356b207d36570eb6ea9033c01a344d57f2ee4ab9e5ae64"
+    },
+    {
+      "path": "Source/Core/Memory.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "d2666c9609998fe81247c68c428ef5b6156b2b49e8b5ee060961c8f41bfbc7c7"
+    },
+    {
+      "path": "Source/Core/Memory.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "7b0414e6598b2ea1fe919c9aeeb26c38aa6dbbc5c79b11ec996b0c2e89cebbd3"
+    },
+    {
+      "path": "Source/Core/Object.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "702fdf5e5674f77d49f60c6231d22b60ee58b250d40763e6dd86881baa02e791"
+    },
+    {
+      "path": "Source/Core/Object.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "76e596844990e7844b0fa6d18da8684a55435e997f569ca71c5d2772cc7d2998"
+    },
+    {
+      "path": "Source/Core/Once.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "fe1c688de7efe43e21d6d513f8ddd73f86fccbc020adbd5abf5919947babeb28"
+    },
+    {
+      "path": "Source/Core/Once.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "80d3a072a9da0a7bb1fc9824a8f1b4d781e067293da634d427f28e70379d547f"
+    },
+    {
+      "path": "Source/Core/ThreadFence.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "15fd9628e8449fc310d304a39befab6773022c256fa3bf2ff570e896cf13c260"
+    },
+    {
+      "path": "Source/Core/ThreadLocalStorage.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "081add559c4177ae477f44de5b0e1c9bf04f674e4f2843cce6af76706000fb67"
+    },
+    {
+      "path": "Source/Data/BidiTypeLookup.c",
+      "classification": "GENERATED FROM UNICODE 18 DATA",
+      "upstream_sha256": "866bfe9a0f444dd7989b2120864ed9e59a108091f018c430a484e84f2275bdc3"
+    },
+    {
+      "path": "Source/Data/BidiTypeLookup.h",
+      "classification": "GENERATED FROM UNICODE 18 DATA",
+      "upstream_sha256": "071ac7b0e76e06fec89df65642270a6c6d228cadc61493351083ff0bd8941549"
+    },
+    {
+      "path": "Source/Data/GeneralCategoryLookup.c",
+      "classification": "GENERATED FROM UNICODE 18 DATA",
+      "upstream_sha256": "cd289a1dc6dc2fca255f491c47100abe49e83f66c34803f49b27e8bc9c5153f1"
+    },
+    {
+      "path": "Source/Data/GeneralCategoryLookup.h",
+      "classification": "GENERATED FROM UNICODE 18 DATA",
+      "upstream_sha256": "5e855420850acb3b4bcb14a64021449177eff2ef51cd5644946398f435d8857b"
+    },
+    {
+      "path": "Source/Data/PairingLookup.c",
+      "classification": "GENERATED FROM UNICODE 18 DATA",
+      "upstream_sha256": "29b91248f8bed8817cca0a0515c64d3e4b1649a4d3fd954a989705e72d61b0f5"
+    },
+    {
+      "path": "Source/Data/PairingLookup.h",
+      "classification": "GENERATED FROM UNICODE 18 DATA",
+      "upstream_sha256": "0d6f8c1fa0c0d58a11e484a9567e53bd28e057d5a96737246caa4793ee1c6436"
+    },
+    {
+      "path": "Source/Data/ScriptLookup.c",
+      "classification": "GENERATED FROM UNICODE 18 DATA",
+      "upstream_sha256": "9674c0798885f3ea74c0a653c366aada1e5e2c8713080df5d7d555013a4e81b8"
+    },
+    {
+      "path": "Source/Data/ScriptLookup.h",
+      "classification": "GENERATED FROM UNICODE 18 DATA",
+      "upstream_sha256": "aa61b01f3c92d8dacddefe947fe7e72bf90a0469527348b05a67de066bb3721b"
+    },
+    {
+      "path": "Source/Script/ScriptStack.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "ae93226940cde07c56c41d407bfc4a8c52ef5b38c8b0fea8dfa79818cca776d4"
+    },
+    {
+      "path": "Source/Script/ScriptStack.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "71fc72fcd3629176c71e1441dea7c6d47820a6e3e7a5998aa804d7d87f8f4176"
+    },
+    {
+      "path": "Source/SheenBidi.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "14f1708e5afda180ee89f263d2833ecebc8c92be33ee79a62eb860d950419ae2"
+    },
+    {
+      "path": "Source/Text/AttributeDictionary.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "9413886a9fa23dd5a5929e2609a45ced2ca8e7149591f917ef5c7631136bac32"
+    },
+    {
+      "path": "Source/Text/AttributeDictionary.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "697f4808fa02f54fcbe732dbec8f805eea4dfcb6e2a13ce17eb99331dc94363e"
+    },
+    {
+      "path": "Source/Text/AttributeManager.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "da8fd1d776649e773a88bef3d55e781680858061079fd2cc65807c4ac3b24dc9"
+    },
+    {
+      "path": "Source/Text/AttributeManager.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "ac08475cbefcd967f222f85896ad5b6081ba5f323f6649341f6a54f2b161506e"
+    },
+    {
+      "path": "Source/UBA/BidiChain.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "a2fbe39f618841813a2269c1f0ee6ce7bbb9bd39d218b9fd90fa005640654913"
+    },
+    {
+      "path": "Source/UBA/BidiChain.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "44f9ab34cdb6d59eb1888bed4f8f50e7ba6387de0d14733767b13db87c79f4a5"
+    },
+    {
+      "path": "Source/UBA/BracketQueue.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "7de2f72d33d57c12630f06652cbc12f2955cd66aac0375beee2abd2f578f1f24"
+    },
+    {
+      "path": "Source/UBA/BracketQueue.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "ec65cc30bd1766fe05998a1486797925d2c393cfd319d0916742d6659bbd2254"
+    },
+    {
+      "path": "Source/UBA/BracketType.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "490af81068cadd03102af545ceedaac627e77e01dce7a3b1c51dd0e0b335f666"
+    },
+    {
+      "path": "Source/UBA/IsolatingRun.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "1225ff3474433f43d38962ca7f4b6a6b3e79d8294a875bef5735aa830f19bf25"
+    },
+    {
+      "path": "Source/UBA/IsolatingRun.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "5b258701b3f104db59951159fb9adbb2a432f618d000fdfe7fb3002d1ab5e713"
+    },
+    {
+      "path": "Source/UBA/LevelRun.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "50c51699da7aea5cf79c5530230844e5e74661fbce277ea19bf6a299fceb7062"
+    },
+    {
+      "path": "Source/UBA/LevelRun.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "afba5a6c63884f9f426b78a9bcc02f244fe50b7ba945a064d77d662c7baa3e35"
+    },
+    {
+      "path": "Source/UBA/RunExtrema.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "23da5d0492e46e5c993db4051f72a022cd47e5f10bf99be5d249a272aa889722"
+    },
+    {
+      "path": "Source/UBA/RunKind.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "b68f3b8a9533b644b9ab3e8def4efa946d29410926b712f941320c812dd6d95b"
+    },
+    {
+      "path": "Source/UBA/RunQueue.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "c48b7f65c6027f30b295978c6cfb4558a01b2f5bd8d71880d508574fd9309860"
+    },
+    {
+      "path": "Source/UBA/RunQueue.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "0066113585362ba76efa96e6844ebcacae5caf4198c4166813e68d9c8cf352a8"
+    },
+    {
+      "path": "Source/UBA/StatusStack.c",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "e5cc2a6310e0b504f518568b48e95ef2616026bd17ec035f7c774de99cd7f325"
+    },
+    {
+      "path": "Source/UBA/StatusStack.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "348774283d029f4afa64b95ba9fe04240d754587b483a8bcc345e1d6e78c6261"
+    },
+    {
+      "path": "Tools/Generator/BidiTypeLookupGenerator.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "b689ced37d29ffdd20f9c40c2c175bbd7c2e4a01f1c7a76b3bc163da36a74964"
+    },
+    {
+      "path": "Tools/Generator/BidiTypeLookupGenerator.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "e0eb61cea149135d1b183d6658faa88a95f199bdcdb99b0a073dd1d260d6076e"
+    },
+    {
+      "path": "Tools/Generator/GeneralCategoryLookupGenerator.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "9adc79e58a8dfc77bff5d878c08a656efe9a7e99d5ba22c0048f26757604ba2c"
+    },
+    {
+      "path": "Tools/Generator/GeneralCategoryLookupGenerator.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "1b4444e378ef4fd3d5cfc99a3029e4f60b1c19aa47e2a1c40df70e7fa5e9de56"
+    },
+    {
+      "path": "Tools/Generator/PairingLookupGenerator.cpp",
+      "classification": "LITRYN PATCH",
+      "upstream_sha256": "1bdeff5f42f60085ba1998978f9f39a6710f3d31edcbde4df80a49f06184d34f"
+    },
+    {
+      "path": "Tools/Generator/PairingLookupGenerator.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "5b7bf9ddb42ddef064caeaaf4448c0927490a30cdbe0bef6cec11f8ec7802f15"
+    },
+    {
+      "path": "Tools/Generator/ScriptLookupGenerator.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "27c43c037fae599ee77839a950461d60cc9aeb92f20bab7b1d8eb8dc63c8d0cf"
+    },
+    {
+      "path": "Tools/Generator/ScriptLookupGenerator.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "7d11b1aa5ca168e025743d1eef74be1acddea6ade6ef72d8b0f52b22bf2bf75a"
+    },
+    {
+      "path": "Tools/Generator/Utilities/ArrayBuilder.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "bafd5d5fc4d9d628eba3698d89d8bce1c01423035b80935155316ce912db2ded"
+    },
+    {
+      "path": "Tools/Generator/Utilities/ArrayBuilder.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "ed8b649522acde99e3b87c747f05234aeda601a60953972b7e111d0d1a90e393"
+    },
+    {
+      "path": "Tools/Generator/Utilities/Converter.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "31625f50e9769cd43909ca68c8fd3bc53b01f88535bec05a23219a269f4adf20"
+    },
+    {
+      "path": "Tools/Generator/Utilities/Converter.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "341b03b7df8b5a6673294eb38a9fc8729cd05c64a09f3e1940a45bb0fccf2137"
+    },
+    {
+      "path": "Tools/Generator/Utilities/FileBuilder.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "1f33383898e8b99f9e1c45372e3663e3fefe89fe10140a23c8a90c0b32d579fd"
+    },
+    {
+      "path": "Tools/Generator/Utilities/FileBuilder.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "a66e0527c8660c49e977d0bcf43b46431ef43caa4ab835cc092a3d5bf9bea7c9"
+    },
+    {
+      "path": "Tools/Generator/Utilities/Math.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "12b616fd120175fee008d8a416b6d444438246ae03f3ef4acfec74b7c1948f05"
+    },
+    {
+      "path": "Tools/Generator/Utilities/Math.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "1586b993657a71bdc5124a8ff61fd99edb29c51913a5b24d12c4a4043cb00e1f"
+    },
+    {
+      "path": "Tools/Generator/Utilities/StreamBuilder.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "c524bc1c1befe10a430b6406f3de9c6bbdf52c83bca60a1616d4422ac5663773"
+    },
+    {
+      "path": "Tools/Generator/Utilities/StreamBuilder.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "42a2020278a39e124bb7d5df3c56db855b4b77f3c28b49d2dae5e41450031789"
+    },
+    {
+      "path": "Tools/Generator/Utilities/TextBuilder.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "0a38a368d6cebd50b89d0ba890cbed4ee9f859865ea4c005f59b2b3d02cf6de3"
+    },
+    {
+      "path": "Tools/Generator/Utilities/TextBuilder.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "87e1f9b2d12ffc9847bd43557c3d7f0aed024ba15ee6e5917f9585ec64bcb721"
+    },
+    {
+      "path": "Tools/Generator/main.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "f2ce3561dd3daea25d67761443766900f16727c459649f10502a2ca129bd17bb"
+    },
+    {
+      "path": "Tools/Parser/BidiBrackets.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "6f0a7b79fac799ee205179c48463a64e3ce89e637a23342bc7173c1ba55b10ab"
+    },
+    {
+      "path": "Tools/Parser/BidiBrackets.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "17dfdeb33e731261e5e04b4ebf61282228f7f9439d2a07ce57fe3817056e3b10"
+    },
+    {
+      "path": "Tools/Parser/BidiCharacterTest.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "83ce10ce2b633e054f75a9a387e187330aa34377a7627d46a274c6b904ce81ee"
+    },
+    {
+      "path": "Tools/Parser/BidiCharacterTest.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "4a6e70a96bd36b2472d5f73197e5e98fc24fb2aac08250a607d71a5c6d22afc5"
+    },
+    {
+      "path": "Tools/Parser/BidiMirroring.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "f7574702fd0bc6d5a092a485c52c56b98be6ac877c6d96b50f64c93957738c56"
+    },
+    {
+      "path": "Tools/Parser/BidiMirroring.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "f2e3cb6facd4ff0d4342edaf77f8b5216b23170d8d0ccd46300813d681e5f432"
+    },
+    {
+      "path": "Tools/Parser/BidiTest.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "845d4b864340c3405577e26d6683a9df9875e9793f10f943188e0c5237789e3f"
+    },
+    {
+      "path": "Tools/Parser/BidiTest.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "987728d9ba5243713b3d8444cfed5f938bcad32240e4f2153c899411e975b226"
+    },
+    {
+      "path": "Tools/Parser/DataFile.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "3c058ec21479aaa11f320fd30a43f6d0f402112bb20f64e7cc3bce6f59aca270"
+    },
+    {
+      "path": "Tools/Parser/DataFile.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "6356c5cf3ac0b2052542351e46dfd5b2dd831e6fbd1c8d6d725e010e0866115e"
+    },
+    {
+      "path": "Tools/Parser/DerivedBidiClass.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "aa792254a23bd3cf681d621b44a71ace98274b71d393b215c9f135a0e2175c12"
+    },
+    {
+      "path": "Tools/Parser/DerivedBidiClass.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "85c1de1ee651ffab89f00827a8fd7f323b8186aa4bb9bf23895478d1d87d812e"
+    },
+    {
+      "path": "Tools/Parser/DerivedCoreProperties.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "abbfc7ad25ff782bb2803a73d8419a42b8f639b132f4d1aa43554e104d048ee0"
+    },
+    {
+      "path": "Tools/Parser/DerivedCoreProperties.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "f5cce829efd15b72fb66d7c08d0f93e59e51716862909b556c166387251697b0"
+    },
+    {
+      "path": "Tools/Parser/DerivedGeneralCategory.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "3ba692c08e23312219bf83b2d7e74a5c4101c3dcccb29188aa0ee80e5abbd1a7"
+    },
+    {
+      "path": "Tools/Parser/DerivedGeneralCategory.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "65f58045ab86aaac1eccb4b34c1fe02f2faa6c32660b15c07d69030eaba2fc7d"
+    },
+    {
+      "path": "Tools/Parser/Makefile",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "72fb2ab057ecb443689df8be78baaee12b69ffcac110b0fe32f9b38bdb5bb200"
+    },
+    {
+      "path": "Tools/Parser/PropList.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "b7367d06e105b7651fac5503c9c6cab1487a310d5b6819f56c95194f440c4145"
+    },
+    {
+      "path": "Tools/Parser/PropList.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "68d8d00d0c0c0ecd52e1c3ad5e4aa768a2b2d7d614e49db9514355c738401601"
+    },
+    {
+      "path": "Tools/Parser/PropertyValueAliases.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "e0b7a93e95d9c12dc2e2c4468d6e9df1d790c437db38fc7364abc5598799964a"
+    },
+    {
+      "path": "Tools/Parser/PropertyValueAliases.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "89092919f249d8f63dd8900d6c064a78544916564401cfe20bea3b28764a0fc0"
+    },
+    {
+      "path": "Tools/Parser/Scripts.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "fc7a6e28feafd772559c77db61c3e440bd1de91852ca67a66c43fe11e0c966da"
+    },
+    {
+      "path": "Tools/Parser/Scripts.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "ba873ae72e866726357416bec4738c3718be6830e4114c6fffc65b58569c33c6"
+    },
+    {
+      "path": "Tools/Parser/UnicodeData.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "83e22864c9d0d9db9ddc266f9e70fb17ccf7c8073dbe2ed39851d9c6c1c54f84"
+    },
+    {
+      "path": "Tools/Parser/UnicodeData.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "7a230f480d2591efcf764509a74350b4465bcad3add556a54d0897572136542e"
+    },
+    {
+      "path": "Tools/Parser/UnicodeVersion.cpp",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "159f70ea0ccb032c7ad6083d1eae128e06e7bad470fc043da3cfa86358ab67b6"
+    },
+    {
+      "path": "Tools/Parser/UnicodeVersion.h",
+      "classification": "UPSTREAM UNMODIFIED",
+      "upstream_sha256": "2d2eaba7bc0bb189c18f9044e11201441fa921b68076e212d583c64b2a4772f7"
+    }
+  ],
+  "sha256": {
+    "Headers/SheenBidi/SBAlgorithm.h": "4a20df385c4274ea7f9c065e6a509615c784554a28b1d6cb765ff4859ef920ed",
+    "Headers/SheenBidi/SBAllocator.h": "babf97cce84bfe5305e53802311c57f58a6f48b957b1f61dbde69e898d1af941",
+    "Headers/SheenBidi/SBAttributeInfo.h": "b62635e3365c41ce6393f4c09c86f69dc230dc945a846a50ad4a1e00deab8fc8",
+    "Headers/SheenBidi/SBAttributeList.h": "325aefc4fd318ebe183dd3527f07cf095f7c5d9bf2fe27cdbd6360c4bf784d97",
+    "Headers/SheenBidi/SBAttributeRegistry.h": "0b314620c9cacde7ece0b18ea7ac2349e4e5ae7e5957bc0b44f094aa2493afb1",
+    "Headers/SheenBidi/SBBase.h": "377ead469704564097a54c65fd74f7c50ec678ed9d30fd187e344f576e024be4",
+    "Headers/SheenBidi/SBBidiType.h": "f5686674559043dbca3f71d80692a18dca819778f6fa07ff3224df29b0a153e5",
+    "Headers/SheenBidi/SBCodepoint.h": "0510b35d7ddbcc206ddfce5fd5b2a14a077acbdd2ea9687cab25e983ec6cf084",
+    "Headers/SheenBidi/SBCodepointSequence.h": "d9cd1b843609b83861b8cb72d09f947a654a8590d292ae900421d6c38d288ca0",
+    "Headers/SheenBidi/SBConfig.h": "4879a705a9f1c35f46d6389e00f332f228c6371948dd670cfd333c7938acc087",
+    "Headers/SheenBidi/SBGeneralCategory.h": "f7b88fb7b2d983d0b932b022d9649c8ae237322c47f2e38267269c5aab97aec3",
+    "Headers/SheenBidi/SBLine.h": "b1bb40f0ccd36f33ae4dbefe53e93600b96812d523fc50054b6574df1e3c7250",
+    "Headers/SheenBidi/SBMirrorLocator.h": "a86ff4c1f87142c929b82a15a0fd1143042c2c19146dbfaeac2bfcf7de2d68ba",
+    "Headers/SheenBidi/SBParagraph.h": "1e1470c1f0b73a39765af02df564ad12b2541c4d0d50328ac7880d97c96a93a3",
+    "Headers/SheenBidi/SBRun.h": "4307649a69345fff3eca219ed60e3806128273c58d424b2ec8a524e7e6d9f7f4",
+    "Headers/SheenBidi/SBScript.h": "3c8f214a2b59d2f2c91a9c5f13aca689ff8d778793f0fb02ad2b9924d5c8f19d",
+    "Headers/SheenBidi/SBScriptLocator.h": "1f239a2dd29411355200eee502604295a82e73cb6a6915c6ff1c318ef7c32f51",
+    "Headers/SheenBidi/SBText.h": "d0b0ee58ff028268cafabcafc67c49ecdcc3a17c9cd536a2fb0d3fdf5645e071",
+    "Headers/SheenBidi/SBTextConfig.h": "b5e3749a305a0502c94bfa2e54142434ff50e8ee1c1874fd3e6b3521e7cf2bfe",
+    "Headers/SheenBidi/SBTextIterators.h": "3fcc96283e34f030de4acd953ec4eb455b98db895f2179fdef827c224b22353d",
+    "Headers/SheenBidi/SBTextType.h": "48ee6ff92709aaaaab798db886936882b374c07642c5fe6486df3a40067e3107",
+    "Headers/SheenBidi/SBVersion.h": "53631523a4d47ecdee97f5309df6024fcf943e7ef4312cc9ea30df37cce8b489",
+    "Headers/SheenBidi/SheenBidi.h": "44a644a72edf2300838d32c3e32aa14a7cb66b584fb9da643b8311aa21991cbe",
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "Source/API/SBAlgorithm.c": "1c92ab90d2e4ab56be4ddaea65b7ff731e49b1d533f8f9955e2b77355b9833e6",
+    "Source/API/SBAlgorithm.h": "9655de8ccb0ddaef4867e62f7827e7c4c1ce33b072d5dc6ad484d96aef00a8df",
+    "Source/API/SBAllocator.c": "d4631e0f2edff1e06f3b54b356e008e52098991148b95874c97b7d61c616709f",
+    "Source/API/SBAllocator.h": "3fb56f067246b9e30b6b4d9b3cdf6e4f6986d1f49e3be8a17f3249e28bff8d4e",
+    "Source/API/SBAssert.h": "c46f509445555b650c36473ab5308c0b3441962347ba356ae08dbe8d3c6a0c28",
+    "Source/API/SBAttributeInfo.h": "1326d9499760020a9ac3629b10259ff52c39acc5870c90e0719fd2acfbb7d8c3",
+    "Source/API/SBAttributeList.c": "3b5f72d3917f3b625de09ee1253542d32124dc548d5605feecaa096109a05816",
+    "Source/API/SBAttributeList.h": "023cbe58292db3f4c54681bf81e7ea31e38b902a1e6cbc6e255347a40e4a30c7",
+    "Source/API/SBAttributeRegistry.c": "a95b9d9e664e217458ba7a5e9c955717c725cf97c4dc148f0ca6221f12df5e3b",
+    "Source/API/SBAttributeRegistry.h": "77c354b7e71b92b5c2f200b86d792ef694e939fc18e4872b60f5f34aa3d48593",
+    "Source/API/SBBase.c": "340fc46cb9585ea78f7ae8adf8cb125d96bcd5d83e9551a290e60dccc72b3b76",
+    "Source/API/SBBase.h": "ee08120ecb6bda5cdca1436aff811b982c7cab73d79d0b921ce9679c09b33d0b",
+    "Source/API/SBCodepoint.c": "d2dd1b551c9a99b9f2478a5207046ef343e5cdd91984e7efffeb5afca18d4000",
+    "Source/API/SBCodepoint.h": "224ab384da012cbedeb9aa8e1a055962631c0b6af7d6cf5e44da36bd02676d90",
+    "Source/API/SBCodepointSequence.c": "ac0b309d2ca25581358f4293b3056349b5a49eea81258cbeeabcb36397d173cd",
+    "Source/API/SBCodepointSequence.h": "89180e3dfa96e7f6449b9f9e6737a156372bff4ae16df1554a79e2181be0b8eb",
+    "Source/API/SBLine.c": "20427edc4c1809956590eb10898d916d12bd88685722fa61ff46847bee42bea9",
+    "Source/API/SBLine.h": "9c4135414cb22f290dfd06e1c68ed64e3fa297a61d554487888a6350b02a9a95",
+    "Source/API/SBLog.c": "e5f4ba49b04e7c98c0cacd2549af0ce8599bf1be6282dfd2c87b046cbf196a16",
+    "Source/API/SBLog.h": "db0ab146971e4c722478264d4c79947dfdb1a56afd0037780078f347ba885250",
+    "Source/API/SBMirrorLocator.c": "0ae902ccc1fc40b290a6e256c60de41fe8f726d5107b1a857c6a661067d2b403",
+    "Source/API/SBMirrorLocator.h": "7cbcc24728d8c5a47f1e1a37ae1b3300b4bd26e5c3624b3a0d565fb4e6160d7c",
+    "Source/API/SBParagraph.c": "c536dd9e8df486a9b91125baffaa39bbe395c6c952a64c8be0aa1f3b17386791",
+    "Source/API/SBParagraph.h": "f53af4c4cdcf0e305a02f7e39f8e61d236b852c93118f8d5e040f732ca3d63c0",
+    "Source/API/SBScriptLocator.c": "464304369575312d9991abc44f4a312e343f452b56e1f204a310b797b1855088",
+    "Source/API/SBScriptLocator.h": "6bf89e95d9df604b1768c1ddcdee2184ed831b6ab955fbd95ff559c2256cc4c3",
+    "Source/API/SBText.c": "b1b63a787bc616b2bb5d593d338317c988444ddbeb8d2007943bd0d5a6bd8e22",
+    "Source/API/SBText.h": "d52cc3266cbc5c068d13567dde2aca9d7585e2859032075217957e43a237b7c6",
+    "Source/API/SBTextConfig.c": "8ebc3c2debe765e7ace33115ef5517df76c1f6f1f83124ba237e66ecd0aa1f47",
+    "Source/API/SBTextConfig.h": "4cdef53fc7c8658fb49cdddc1e965211f44cea06d0b42fd0fbd893c29ff26157",
+    "Source/API/SBTextIterators.c": "8bd6e4f5d9ea38cd1c9a4dda07e71781a89053a09f2e1b6b453eb122c6dbcf2b",
+    "Source/API/SBTextIterators.h": "0a2d7b6a01e84552e3dc726b03bdc9a558d942996f82ba22d7edf67fb236c65f",
+    "Source/Core/AtomicFlag.h": "ae81ea8c856476be88424c50b8d8881b3d3a54f42041a060b303591eceacb2e3",
+    "Source/Core/AtomicPointer.h": "added9bf90b0567dc6223540cf43dfde61dc7cfd74a1dfe7680d56e28c7b76ad",
+    "Source/Core/AtomicUInt.h": "d28d4de3b6e6f0787bca036633b2fca2155e9045b8ce8c89ea44102342935c4c",
+    "Source/Core/List.c": "559c1cb2711199b3b4559277fe0fef01fd06a889710b56eacee6c8447970d950",
+    "Source/Core/List.h": "e0b1e54154503ae866356b207d36570eb6ea9033c01a344d57f2ee4ab9e5ae64",
+    "Source/Core/Memory.c": "d2666c9609998fe81247c68c428ef5b6156b2b49e8b5ee060961c8f41bfbc7c7",
+    "Source/Core/Memory.h": "7b0414e6598b2ea1fe919c9aeeb26c38aa6dbbc5c79b11ec996b0c2e89cebbd3",
+    "Source/Core/Object.c": "702fdf5e5674f77d49f60c6231d22b60ee58b250d40763e6dd86881baa02e791",
+    "Source/Core/Object.h": "76e596844990e7844b0fa6d18da8684a55435e997f569ca71c5d2772cc7d2998",
+    "Source/Core/Once.c": "fe1c688de7efe43e21d6d513f8ddd73f86fccbc020adbd5abf5919947babeb28",
+    "Source/Core/Once.h": "80d3a072a9da0a7bb1fc9824a8f1b4d781e067293da634d427f28e70379d547f",
+    "Source/Core/ThreadFence.h": "15fd9628e8449fc310d304a39befab6773022c256fa3bf2ff570e896cf13c260",
+    "Source/Core/ThreadLocalStorage.h": "081add559c4177ae477f44de5b0e1c9bf04f674e4f2843cce6af76706000fb67",
+    "Source/Data/BidiTypeLookup.c": "f9adf88bdf38c128e7fcbed4676a65319a74d48f006eb0c30ea2f7b22f410e53",
+    "Source/Data/BidiTypeLookup.h": "04fc5979b689cfb0ac1f90bdbf4e9137e4904ebe2b9469b775a7be80cdcfab5e",
+    "Source/Data/GeneralCategoryLookup.c": "1f1fe6a44a61d8d274df4bfbbe5e53f556ecebf6cc9bec510fb1086e069166d5",
+    "Source/Data/GeneralCategoryLookup.h": "66258a5a7b90f128649fb3a0c3d4df684618f31fef92d9fc7ac703b4b6b19f48",
+    "Source/Data/PairingLookup.c": "7ec3466ade3be5e6194e1e4b6ecacbce113897b944d42f48f21ff8c58c61abf8",
+    "Source/Data/PairingLookup.h": "f8fc915852ecd1615ef3ee7d452b1d1731cb01711d180e412b5b91d1b7d8d83e",
+    "Source/Data/ScriptLookup.c": "d6f5fd3183e77d53720c006489be7f375e4bbb29ef20f0bac0a62de11c902a01",
+    "Source/Data/ScriptLookup.h": "7dfc6d7a508a8c73c170082fc9c9457fce6253128ced63e98c378298e7b72b23",
+    "Source/Script/ScriptStack.c": "ae93226940cde07c56c41d407bfc4a8c52ef5b38c8b0fea8dfa79818cca776d4",
+    "Source/Script/ScriptStack.h": "71fc72fcd3629176c71e1441dea7c6d47820a6e3e7a5998aa804d7d87f8f4176",
+    "Source/SheenBidi.c": "14f1708e5afda180ee89f263d2833ecebc8c92be33ee79a62eb860d950419ae2",
+    "Source/Text/AttributeDictionary.c": "9413886a9fa23dd5a5929e2609a45ced2ca8e7149591f917ef5c7631136bac32",
+    "Source/Text/AttributeDictionary.h": "697f4808fa02f54fcbe732dbec8f805eea4dfcb6e2a13ce17eb99331dc94363e",
+    "Source/Text/AttributeManager.c": "da8fd1d776649e773a88bef3d55e781680858061079fd2cc65807c4ac3b24dc9",
+    "Source/Text/AttributeManager.h": "ac08475cbefcd967f222f85896ad5b6081ba5f323f6649341f6a54f2b161506e",
+    "Source/UBA/BidiChain.c": "a2fbe39f618841813a2269c1f0ee6ce7bbb9bd39d218b9fd90fa005640654913",
+    "Source/UBA/BidiChain.h": "44f9ab34cdb6d59eb1888bed4f8f50e7ba6387de0d14733767b13db87c79f4a5",
+    "Source/UBA/BracketQueue.c": "7de2f72d33d57c12630f06652cbc12f2955cd66aac0375beee2abd2f578f1f24",
+    "Source/UBA/BracketQueue.h": "ec65cc30bd1766fe05998a1486797925d2c393cfd319d0916742d6659bbd2254",
+    "Source/UBA/BracketType.h": "490af81068cadd03102af545ceedaac627e77e01dce7a3b1c51dd0e0b335f666",
+    "Source/UBA/IsolatingRun.c": "1225ff3474433f43d38962ca7f4b6a6b3e79d8294a875bef5735aa830f19bf25",
+    "Source/UBA/IsolatingRun.h": "5b258701b3f104db59951159fb9adbb2a432f618d000fdfe7fb3002d1ab5e713",
+    "Source/UBA/LevelRun.c": "50c51699da7aea5cf79c5530230844e5e74661fbce277ea19bf6a299fceb7062",
+    "Source/UBA/LevelRun.h": "afba5a6c63884f9f426b78a9bcc02f244fe50b7ba945a064d77d662c7baa3e35",
+    "Source/UBA/RunExtrema.h": "23da5d0492e46e5c993db4051f72a022cd47e5f10bf99be5d249a272aa889722",
+    "Source/UBA/RunKind.h": "b68f3b8a9533b644b9ab3e8def4efa946d29410926b712f941320c812dd6d95b",
+    "Source/UBA/RunQueue.c": "c48b7f65c6027f30b295978c6cfb4558a01b2f5bd8d71880d508574fd9309860",
+    "Source/UBA/RunQueue.h": "0066113585362ba76efa96e6844ebcacae5caf4198c4166813e68d9c8cf352a8",
+    "Source/UBA/StatusStack.c": "e5cc2a6310e0b504f518568b48e95ef2616026bd17ec035f7c774de99cd7f325",
+    "Source/UBA/StatusStack.h": "348774283d029f4afa64b95ba9fe04240d754587b483a8bcc345e1d6e78c6261",
+    "Tools/Generator/BidiTypeLookupGenerator.cpp": "b689ced37d29ffdd20f9c40c2c175bbd7c2e4a01f1c7a76b3bc163da36a74964",
+    "Tools/Generator/BidiTypeLookupGenerator.h": "e0eb61cea149135d1b183d6658faa88a95f199bdcdb99b0a073dd1d260d6076e",
+    "Tools/Generator/GeneralCategoryLookupGenerator.cpp": "9adc79e58a8dfc77bff5d878c08a656efe9a7e99d5ba22c0048f26757604ba2c",
+    "Tools/Generator/GeneralCategoryLookupGenerator.h": "1b4444e378ef4fd3d5cfc99a3029e4f60b1c19aa47e2a1c40df70e7fa5e9de56",
+    "Tools/Generator/PairingLookupGenerator.cpp": "f484dfce0c2bb74dbdd11f835fb15f09c9268eb62c671959383fb5acfc0a58fb",
+    "Tools/Generator/PairingLookupGenerator.h": "5b7bf9ddb42ddef064caeaaf4448c0927490a30cdbe0bef6cec11f8ec7802f15",
+    "Tools/Generator/ScriptLookupGenerator.cpp": "27c43c037fae599ee77839a950461d60cc9aeb92f20bab7b1d8eb8dc63c8d0cf",
+    "Tools/Generator/ScriptLookupGenerator.h": "7d11b1aa5ca168e025743d1eef74be1acddea6ade6ef72d8b0f52b22bf2bf75a",
+    "Tools/Generator/Utilities/ArrayBuilder.cpp": "bafd5d5fc4d9d628eba3698d89d8bce1c01423035b80935155316ce912db2ded",
+    "Tools/Generator/Utilities/ArrayBuilder.h": "ed8b649522acde99e3b87c747f05234aeda601a60953972b7e111d0d1a90e393",
+    "Tools/Generator/Utilities/Converter.cpp": "31625f50e9769cd43909ca68c8fd3bc53b01f88535bec05a23219a269f4adf20",
+    "Tools/Generator/Utilities/Converter.h": "341b03b7df8b5a6673294eb38a9fc8729cd05c64a09f3e1940a45bb0fccf2137",
+    "Tools/Generator/Utilities/FileBuilder.cpp": "1f33383898e8b99f9e1c45372e3663e3fefe89fe10140a23c8a90c0b32d579fd",
+    "Tools/Generator/Utilities/FileBuilder.h": "a66e0527c8660c49e977d0bcf43b46431ef43caa4ab835cc092a3d5bf9bea7c9",
+    "Tools/Generator/Utilities/Math.cpp": "12b616fd120175fee008d8a416b6d444438246ae03f3ef4acfec74b7c1948f05",
+    "Tools/Generator/Utilities/Math.h": "1586b993657a71bdc5124a8ff61fd99edb29c51913a5b24d12c4a4043cb00e1f",
+    "Tools/Generator/Utilities/StreamBuilder.cpp": "c524bc1c1befe10a430b6406f3de9c6bbdf52c83bca60a1616d4422ac5663773",
+    "Tools/Generator/Utilities/StreamBuilder.h": "42a2020278a39e124bb7d5df3c56db855b4b77f3c28b49d2dae5e41450031789",
+    "Tools/Generator/Utilities/TextBuilder.cpp": "0a38a368d6cebd50b89d0ba890cbed4ee9f859865ea4c005f59b2b3d02cf6de3",
+    "Tools/Generator/Utilities/TextBuilder.h": "87e1f9b2d12ffc9847bd43557c3d7f0aed024ba15ee6e5917f9585ec64bcb721",
+    "Tools/Generator/main.cpp": "f2ce3561dd3daea25d67761443766900f16727c459649f10502a2ca129bd17bb",
+    "Tools/Parser/BidiBrackets.cpp": "6f0a7b79fac799ee205179c48463a64e3ce89e637a23342bc7173c1ba55b10ab",
+    "Tools/Parser/BidiBrackets.h": "17dfdeb33e731261e5e04b4ebf61282228f7f9439d2a07ce57fe3817056e3b10",
+    "Tools/Parser/BidiCharacterTest.cpp": "83ce10ce2b633e054f75a9a387e187330aa34377a7627d46a274c6b904ce81ee",
+    "Tools/Parser/BidiCharacterTest.h": "4a6e70a96bd36b2472d5f73197e5e98fc24fb2aac08250a607d71a5c6d22afc5",
+    "Tools/Parser/BidiMirroring.cpp": "f7574702fd0bc6d5a092a485c52c56b98be6ac877c6d96b50f64c93957738c56",
+    "Tools/Parser/BidiMirroring.h": "f2e3cb6facd4ff0d4342edaf77f8b5216b23170d8d0ccd46300813d681e5f432",
+    "Tools/Parser/BidiTest.cpp": "845d4b864340c3405577e26d6683a9df9875e9793f10f943188e0c5237789e3f",
+    "Tools/Parser/BidiTest.h": "987728d9ba5243713b3d8444cfed5f938bcad32240e4f2153c899411e975b226",
+    "Tools/Parser/DataFile.cpp": "3c058ec21479aaa11f320fd30a43f6d0f402112bb20f64e7cc3bce6f59aca270",
+    "Tools/Parser/DataFile.h": "6356c5cf3ac0b2052542351e46dfd5b2dd831e6fbd1c8d6d725e010e0866115e",
+    "Tools/Parser/DerivedBidiClass.cpp": "aa792254a23bd3cf681d621b44a71ace98274b71d393b215c9f135a0e2175c12",
+    "Tools/Parser/DerivedBidiClass.h": "85c1de1ee651ffab89f00827a8fd7f323b8186aa4bb9bf23895478d1d87d812e",
+    "Tools/Parser/DerivedCoreProperties.cpp": "abbfc7ad25ff782bb2803a73d8419a42b8f639b132f4d1aa43554e104d048ee0",
+    "Tools/Parser/DerivedCoreProperties.h": "f5cce829efd15b72fb66d7c08d0f93e59e51716862909b556c166387251697b0",
+    "Tools/Parser/DerivedGeneralCategory.cpp": "3ba692c08e23312219bf83b2d7e74a5c4101c3dcccb29188aa0ee80e5abbd1a7",
+    "Tools/Parser/DerivedGeneralCategory.h": "65f58045ab86aaac1eccb4b34c1fe02f2faa6c32660b15c07d69030eaba2fc7d",
+    "Tools/Parser/Makefile": "72fb2ab057ecb443689df8be78baaee12b69ffcac110b0fe32f9b38bdb5bb200",
+    "Tools/Parser/PropList.cpp": "b7367d06e105b7651fac5503c9c6cab1487a310d5b6819f56c95194f440c4145",
+    "Tools/Parser/PropList.h": "68d8d00d0c0c0ecd52e1c3ad5e4aa768a2b2d7d614e49db9514355c738401601",
+    "Tools/Parser/PropertyValueAliases.cpp": "e0b7a93e95d9c12dc2e2c4468d6e9df1d790c437db38fc7364abc5598799964a",
+    "Tools/Parser/PropertyValueAliases.h": "89092919f249d8f63dd8900d6c064a78544916564401cfe20bea3b28764a0fc0",
+    "Tools/Parser/Scripts.cpp": "fc7a6e28feafd772559c77db61c3e440bd1de91852ca67a66c43fe11e0c966da",
+    "Tools/Parser/Scripts.h": "ba873ae72e866726357416bec4738c3718be6830e4114c6fffc65b58569c33c6",
+    "Tools/Parser/UnicodeData.cpp": "83e22864c9d0d9db9ddc266f9e70fb17ccf7c8073dbe2ed39851d9c6c1c54f84",
+    "Tools/Parser/UnicodeData.h": "7a230f480d2591efcf764509a74350b4465bcad3add556a54d0897572136542e",
+    "Tools/Parser/UnicodeVersion.cpp": "159f70ea0ccb032c7ad6083d1eae128e06e7bad470fc043da3cfa86358ab67b6",
+    "Tools/Parser/UnicodeVersion.h": "2d2eaba7bc0bb189c18f9044e11201441fa921b68076e212d583c64b2a4772f7"
+  },
+  "unicode_inputs": [
+    {
+      "path": "../../tests/unicode/data/BidiBrackets.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/BidiBrackets.txt",
+      "sha256": "4b3b62e4a14b84ee752808c810c602534921c09a4a1bf78cfbee566d66c125b3"
+    },
+    {
+      "path": "../../tests/unicode/data/BidiMirroring.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/BidiMirroring.txt",
+      "sha256": "cd54810ebf52f0e61a730c8b9cb25975de6c85f6d788a559b416afd548923fd6"
+    },
+    {
+      "path": "../../tests/unicode/data/Scripts.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/Scripts.txt",
+      "sha256": "0071fd81b6aeae25f6e8bce8efec3066a6476a91b49bdb2f52dc76e817862a6a"
+    },
+    {
+      "path": "../../tests/unicode/data/PropertyValueAliases.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/PropertyValueAliases.txt",
+      "sha256": "06c4c8eaf7b0bf34abe73b113da1215bd784ac254d4c223600b90267caa4bbbd"
+    },
+    {
+      "path": "../../tests/unicode/data/PropList.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/PropList.txt",
+      "sha256": "f438f532e8737bb8a2702126cdf9c4af5e357c58c7acf9d9eb2fc7c1a1d955d6"
+    },
+    {
+      "path": "../../tests/unicode/data/DerivedBidiClass.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedBidiClass.txt",
+      "sha256": "d9e23222522551348ea1ccfbb4f62efbf98982afb95840f8959c08ed992c5607"
+    },
+    {
+      "path": "../../tests/unicode/data/DerivedGeneralCategory.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedGeneralCategory.txt",
+      "sha256": "d6b151d2d40ee9b1876d26f417980f45ffae47b6055ccf7203cb31f07a030f94"
+    },
+    {
+      "path": "../../tests/unicode/data/DerivedCoreProperties.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt",
+      "sha256": "09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9"
+    }
+  ]
+}
