@@ -88,14 +88,15 @@ invent targets from glyph coordinates.
   the group's box with `clip: bounds`; `fit` takes `fit` `none`, `contain`, `cover` or `stretch` and,
   except with `none`, an optional `contentAlign` (`top-left` … `bottom-right`, `center` when
   omitted). An image row states `parent` and `group` (node indices or null): the group holding it
-  alone, and that group when a crop or fit edits it in place. An image has no id: an existing
-  one's `imageId` is `#N`, its node in the state's graph at that revision, and `create` takes an
-  empty `imageId`; a name refuses. A drawn shape has no id either: `graphic-edit` takes
-  `{operation, graphicId, pageId, shape, lengths, rgb}`, `graphicId` empty for `create` and `#N`
-  for `update`, `shape` `rectangle`, `ellipse` or `line`, `lengths` `[x, y, width, height, stroke]`
-  of signed exact inches (a line's width and height its run, its `to:`, its stroke its width; zero for the
+  alone, and that group when a crop or fit edits it in place. An existing image's `imageId` is its
+  id or, without one, `#N`, its node in the state's graph at that revision; `create` takes an empty
+  `imageId`. A drawn shape is named alike: `graphic-edit` takes `{operation, graphicId, pageId,
+  shape, lengths, rgb}`, `graphicId` empty for `create` and the shape's id or `#N` for `update`,
+  `shape` `rectangle`, `ellipse` or `line`, `lengths` `[x, y, width, height, stroke]` of signed
+  exact inches (a line's width and height its run, its `to:`, its stroke its width; zero for the
   others), and `rgb` the fill, or a line's stroke. `create` writes `\rectangle`, `\ellipse` or
-  `\line(x:, y:, to: (x:, y:), stroke:)` ([PUBLISHING](PUBLISHING.md#drawn-shapes)). In `graph()` an object
+  `\line(x:, y:, to: (x:, y:), stroke:)` ([PUBLISHING](PUBLISHING.md#drawn-shapes)). In `graph()` an
+  object
   with no id has an empty `id` and its `node` gives N; a shared value's binding names it as `#N`.
   `page-tree` takes `{action, ids, target?, before?, name?, dx?, dy?}`, each id an authored id or
   `#N`, and its result carries `treeRefusal`; `group` writes a group with no id and refuses a

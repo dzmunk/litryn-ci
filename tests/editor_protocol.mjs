@@ -1999,7 +1999,7 @@ try {
         const source = await fs.readFile('examples/decorations.litryn', 'utf8');
         r = await worker.request(1, 13, BigInt(r.highWater) + 1n, r.revision, Buffer.from(source));
         assert.equal(r.status, 0);
-        // A new shape has no id; an existing one is `#N`.
+        // A new shape has no id; an existing one without one is `#N`.
         let key = '';
         // Its key and page, then operation 0, kind 8, five signed lengths 16 and RGB 136; a new
         // shape's words start at 24, after its empty key and `opening`. A new one names no
@@ -2099,7 +2099,7 @@ try {
         r = await worker.request(4, 13, 6, r.revision);
         assert.equal(r.source, original);
         assert.equal(r.cursor, 0);
-        // A name never creates a shape: a drawn shape has no id.
+        // A name never creates a shape: a new one has none yet.
         const named = Buffer.concat([object('shape'), payload().subarray(8)]);
         r = await worker.request(40, 13, 7, r.revision, named);
         assert.notEqual(r.status, 0);
@@ -2120,8 +2120,8 @@ try {
         // Literal offsets independent of the production encoder and generated constants: the
         // key and page, names, then operation 0, digest 8, x y width height 40, specified 136,
         // fit 144, content-align 152, window 160, 256 bytes, then the PNG; a new image's words
-        // start at 24, after its empty key and `page`. An image has no id: a new one has none,
-        // and the one created here is node 2, after the page's frames.
+        // start at 24, after its empty key and `page`. A new image has no id, and the one created
+        // here is node 2, after the page's frames.
         const payload = (operation = 0, bytes = png, key = operation ? '#2' : '') => {
             const b = Buffer.alloc(256);
             b.writeBigUInt64BE(BigInt(operation), 0);
@@ -2166,10 +2166,9 @@ try {
         unknownFit.writeBigUInt64BE(5n, 168);
         for (const [bytes, count] of [
             [payload(), 1],
-            // A name is never an image's, nor is a node a new one's.
+            // A new image has neither a name nor a node yet.
             [payload(0, png, 'photo'), 0],
             [payload(0, png, '#2'), 0],
-            [payload(2, png, 'photo'), 0],
             [payload().subarray(0, 279), 0],
             [badId, 0],
             [digestOnce, 0],
@@ -2276,6 +2275,12 @@ try {
         r = await worker.request(4, 14, 8, r.revision);
         assert.equal(r.source, original);
         assert.equal(r.cursor, 0);
+        // An image may have a name: one that none has is refused as a command.
+        r = await worker.request(41, 14, 9, r.revision, payload(2, png, 'photo'));
+        assert.notEqual(r.status, 0);
+        assert(!r.committed);
+        assert.equal(r.highWater, '9');
+        assert.equal(r.source, original);
         {
             // A fresh Open of the saved source, then its file at the path the image names: the
             // project's closure travels by path. The digest-keyed Open and inventory query are no
