@@ -1,0 +1,9 @@
+Hyphenation patterns for Hungarian (hu), version 2011-08-15.
+Copyright (C) 2003 Bence Nagy
+Authors: Bence Nagy.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-hu.tex is the original source, and upstream/hyph-hu.pat.txt its plain patterns, copied unchanged.
+Litryn's packs/hu.hyph is generated from hyph-hu.pat.txt by tools/compile_hyphenation.py.
+
+Licence: LGPL-2.1-only, chosen among those the file offers (LGPL-2.1-only, GPL-2.0-only); see LICENSE.
