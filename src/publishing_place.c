@@ -2560,7 +2560,8 @@ litryn_result litryn_publish_still_picture(collector *c, litryn_authored_handle 
 {
     if (used)
     {
-        return litryn_publish_input_use(c, h, out);
+        bool text;
+        return litryn_publish_text_input_use(c, h, out, &text);
     }
     const char *command = "";
     bool simple = false;
@@ -2747,12 +2748,6 @@ litryn_result litryn_publish_text_input_use(collector *c, litryn_authored_handle
     *text = holds_text(c->model, artwork);
     *out = *out || *text;
     return LITRYN_OK;
-}
-
-litryn_result litryn_publish_input_use(collector *c, litryn_authored_handle h, bool *out)
-{
-    bool text;
-    return litryn_publish_text_input_use(c, h, out, &text);
 }
 
 /* Draws use `h` as an unnamed artwork holding it alone (litryn_publish_draw_site), marked `used`.

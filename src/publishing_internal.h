@@ -1697,8 +1697,6 @@ litryn_result litryn_publish_drawn_pictures(collector *c);
 litryn_result litryn_publish_text_input_use(collector *c, litryn_authored_handle h, bool *out,
                                             bool *text);
 
-litryn_result litryn_publish_input_use(collector *c, litryn_authored_handle h, bool *out);
-
 bool litryn_publish_in_repeated(const collector *c, litryn_authored_origin at);
 
 litryn_result litryn_publish_draw_use(collector *c, litryn_authored_handle h, bool in_text);
