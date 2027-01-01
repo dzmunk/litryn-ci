@@ -1,0 +1,9 @@
+{
+    "name": "litryn-test",
+    "publisher": "litryn",
+    "version": "0.0.0",
+    "private": true,
+    "engines": {
+        "vscode": "^1.91.0"
+    }
+}
