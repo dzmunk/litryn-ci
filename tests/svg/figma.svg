@@ -1,0 +1,14 @@
+<svg width="64" height="48" viewBox="0 0 64 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+<!-- An original Litryn test drawing shaped like a Figma export: fill none at the root, a clip in
+     defs, a rounded frame. -->
+<g clip-path="url(#clip0_1_2)">
+<rect width="64" height="48" rx="6" fill="#F1FAEE"/>
+<path fill-rule="evenodd" clip-rule="evenodd" d="M12 10H52V38H12V10ZM20 18H44V30H20V18Z" fill="#1D3557"/>
+<circle cx="56" cy="8" r="5" fill="#E63946"/>
+</g>
+<defs>
+<clipPath id="clip0_1_2">
+<rect width="64" height="48" rx="6" fill="white"/>
+</clipPath>
+</defs>
+</svg>

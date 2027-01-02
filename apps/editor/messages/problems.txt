@@ -1,0 +1,14 @@
+# Problems: what the pages show in the place of one until it is repaired (LANGUAGE "Problems and
+# their stand-ins"), one text for each class of stand-in.
+problems.stands-text On the page stands its source, as it is written.
+problems.stands-closed The page reads it as if it closed here.
+problems.stands-option It is left out, with what cannot stand without it.
+problems.stands-declaration It is left out, and each use of it is marked where it stands.
+problems.stands-object It is not drawn: a mark shows its place on the page.
+problems.stands-file What names the file is left out until the file is here.
+problems.stands-font Its text is set in another font until the file is here.
+problems.stands-missing-font The text is set in the nearest font there is, a character none has as a box.
+problems.stands-layout It is set without what does not fit there.
+problems.stands-reference The page shows its target as written, or ? for a number it lacks.
+problems.stands-export The pages stand as they should: only that export is refused.
+problems.stands-document Your source is kept, and the pages stand as they last could be set.
