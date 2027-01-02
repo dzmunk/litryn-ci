@@ -1,0 +1,120 @@
+/* The Export dialog, written in index.html on the kit's dialog classes: a section for each reader of
+ * a file, what the file holds and its buttons, over the answer to the last one pressed. The dialog
+ * stands at the top of the window, so an answer that comes moves no button. */
+#export-dialog {
+    width: min(var(--export-width), 92vw);
+    max-width: var(--export-width);
+    max-height: 90vh;
+    margin-block: 5vh auto;
+}
+#export-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+#export-dialog > .export__body {
+    min-height: 0;
+    overflow: auto;
+}
+.export__files {
+    display: grid;
+    gap: var(--s-4);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+.export__file {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--s-6);
+    align-items: start;
+}
+.export__file > * {
+    grid-column: 1;
+    margin: 0;
+}
+.export__for {
+    font-size: var(--fs-sm);
+    font-weight: var(--w-strong);
+}
+.export__holds {
+    color: var(--c-fg-2);
+    font-size: var(--fs-xs);
+}
+.export__why {
+    margin: 0;
+    color: var(--c-danger);
+    font-size: var(--fs-xs);
+}
+.export__why:empty {
+    display: none;
+}
+.export__buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-3);
+}
+.export__file > .export__buttons {
+    grid-row: 1 / span 3;
+    grid-column: 2;
+    flex-direction: column;
+    align-items: stretch;
+}
+.export__page {
+    display: flex;
+    gap: var(--s-3);
+    align-items: center;
+    justify-content: flex-end;
+}
+.export__page > input {
+    width: var(--export-page-width);
+}
+.export__answer {
+    display: grid;
+    flex: none;
+    gap: var(--s-4);
+    max-height: 45vh;
+    padding: var(--s-4) var(--s-6);
+    overflow: auto;
+    border-top: var(--line-width) solid var(--c-line);
+    background: var(--c-bar);
+}
+.export__answer:not(:has(> :not(:empty, [hidden]))) {
+    display: none;
+}
+.export__answer .export__said {
+    padding: 0;
+}
+/* Asked once its problems are drawn: its answers would move while they come. */
+#publishing-proof-problems:has([data-listing]) {
+    visibility: hidden;
+}
+/* The question stays in view under its problems, however many they are. */
+#publishing-proof-problems > .export__buttons {
+    position: sticky;
+    bottom: calc(-1 * var(--s-4));
+    margin-bottom: calc(-1 * var(--s-4));
+    padding-block: var(--s-4);
+    background: var(--c-bar);
+}
+.export__blockers {
+    display: grid;
+    gap: var(--s-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.export__blockers:empty {
+    display: none;
+}
+@media (max-width: 34rem) {
+    .export__file {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: var(--s-3);
+    }
+    .export__file > .export__buttons {
+        grid-row: auto;
+        grid-column: 1;
+        flex-direction: row;
+    }
+}
