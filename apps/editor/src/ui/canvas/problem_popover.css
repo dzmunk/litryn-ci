@@ -1,0 +1,14 @@
+/* A problem's mark offers its problems and quick fixes beside it on the page. */
+#problem-popover {
+    position: fixed;
+    z-index: 40;
+    max-width: 28rem;
+    padding: 0 var(--s-5);
+    border: var(--line-width) solid var(--c-danger);
+    border-radius: var(--r-3);
+    background: var(--c-panel);
+    box-shadow: var(--shadow-pop);
+}
+#problem-popover[hidden] {
+    display: none;
+}
